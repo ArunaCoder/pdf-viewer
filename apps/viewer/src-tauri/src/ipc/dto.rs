@@ -709,10 +709,13 @@ pub enum RecentStateDto {
     Unreachable,
 }
 
-/// Um arquivo gravado.
+/// Um documento gravado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedFile {
     pub path: String,
+    /// Se é o arquivo de onde o documento veio. O texto do caminho não o diria: o mesmo
+    /// arquivo se escolhe por outra unidade, por outra caixa ou por um atalho.
+    pub original: bool,
 }
 
 /// O que veio do pedido de fechar a janela.
@@ -767,8 +770,8 @@ mod tests {
     use super::{
         AttachmentDto, AttachmentListing, CloseOutcome, DocumentInfo, DocumentPreviewDto, FootnoteKindDto,
         IntegrityDto, KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto,
-        PageScopeDto, RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch, Session, UnreadableDto,
-        UnreadableReasonDto,
+        PageScopeDto, RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch, SavedFile, Session,
+        UnreadableDto, UnreadableReasonDto,
     };
     use crate::error::{IpcError, IpcErrorCode};
 
@@ -855,6 +858,19 @@ mod tests {
                 r#"{"attachments":[],"unreadable":[],"incomplete":true,"portfolio":true,
                     "openPanel":true,"initialId":2}"#
             )?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn saved_file_wire_form() -> TestResult {
+        let saved = SavedFile {
+            path: "C:\\a.pdf".to_owned(),
+            original: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&saved)?,
+            json(r#"{"path":"C:\\a.pdf","original":true}"#)?
         );
         Ok(())
     }

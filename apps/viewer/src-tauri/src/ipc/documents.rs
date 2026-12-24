@@ -166,10 +166,11 @@ pub async fn save_document_copy<R: Runtime>(
             return Ok(None);
         };
         let writing = state.closing.writing(display_name(&path));
-        copy_unchanged(&state.documents, document_id, &path)?;
+        let original = copy_unchanged(&state.documents, document_id, &path)?;
         writing.done();
         Ok(Some(SavedFile {
             path: path.display().to_string(),
+            original,
         }))
     })
     .await

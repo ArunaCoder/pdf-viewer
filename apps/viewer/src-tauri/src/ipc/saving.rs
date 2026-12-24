@@ -69,6 +69,7 @@ pub async fn save_document<R: Runtime>(edited: EditedDocument, app: AppHandle<R>
         log::info!("saved document {}", edited.id);
         Ok(SavedFile {
             path: path.display().to_string(),
+            original: true,
         })
     })
     .await
@@ -89,10 +90,11 @@ pub async fn save_edited_copy<R: Runtime>(
             return Ok(None);
         };
         let writing = state.closing.writing(display_name(&path));
-        saving::save_copy(&state.documents, edited.id, &path, edited.bytes)?;
+        let original = saving::save_copy(&state.documents, edited.id, &path, edited.bytes)?;
         writing.done();
         Ok(Some(SavedFile {
             path: path.display().to_string(),
+            original,
         }))
     })
     .await

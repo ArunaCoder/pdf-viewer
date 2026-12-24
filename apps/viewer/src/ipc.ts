@@ -218,9 +218,12 @@ export type RecentState = "available" | "missing" | "unreachable";
 
 export interface SavedFile {
   path: string;
+  /** Se é o arquivo de onde o documento veio, por mais que o caminho se escreva diferente. */
+  original: boolean;
 }
 
-export interface SavedAttachment extends SavedFile {
+export interface SavedAttachment {
+  path: string;
   /** Se o arquivo leva a marca de "veio da internet", que faz o Windows avisar ao abri-lo. */
   marked: boolean;
   integrity: Integrity;

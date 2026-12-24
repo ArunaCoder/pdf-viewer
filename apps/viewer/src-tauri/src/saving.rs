@@ -129,12 +129,13 @@ fn through_link(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// Grava `bytes` como cópia em `path`, o lugar que a pessoa escolheu. Escolher o próprio
-/// arquivo do documento é salvar no original, com as recusas de [`save_original`].
+/// arquivo do documento é salvar no original, com as recusas de [`save_original`]. Devolve se
+/// foi isso o que aconteceu.
 ///
 /// # Errors
 ///
 /// As recusas de [`check_edit`], as do original e a falha do disco.
-pub fn save_copy(documents: &Documents, id: DocumentId, path: &Path, bytes: Vec<u8>) -> Result<(), IpcError> {
+pub fn save_copy(documents: &Documents, id: DocumentId, path: &Path, bytes: Vec<u8>) -> Result<bool, IpcError> {
     let document = documents.get(id)?;
     check_edit(&document, &bytes)?;
     write_chosen(documents, &document, path, bytes.into())
@@ -142,19 +143,25 @@ pub fn save_copy(documents: &Documents, id: DocumentId, path: &Path, bytes: Vec<
 
 /// Grava em `path` uma cópia do documento como ele está. O próprio arquivo do documento tem
 /// as mesmas recusas de [`save_copy`]: regravar o que está aberto por cima do que outro
-/// programa gravou também perde trabalho.
+/// programa gravou também perde trabalho. Devolve se foi ele que se gravou.
 ///
 /// # Errors
 ///
 /// As recusas do original e a falha do disco.
-pub fn copy_unchanged(documents: &Documents, id: DocumentId, path: &Path) -> Result<(), IpcError> {
+pub fn copy_unchanged(documents: &Documents, id: DocumentId, path: &Path) -> Result<bool, IpcError> {
     let document = documents.get(id)?;
     write_chosen(documents, &document, path, Arc::clone(&document.bytes))
 }
 
-fn write_chosen(documents: &Documents, document: &OpenDocument, path: &Path, bytes: Arc<[u8]>) -> Result<(), IpcError> {
+fn write_chosen(
+    documents: &Documents,
+    document: &OpenDocument,
+    path: &Path,
+    bytes: Arc<[u8]>,
+) -> Result<bool, IpcError> {
     if !matches!(&document.source, Source::File(original) if is_same_file(original, path)) {
-        return write_copy(document, path, &bytes);
+        write_copy(document, path, &bytes)?;
+        return Ok(false);
     }
     // O original que sumiu do disco não tem versão de ninguém a proteger: a cópia o traz de
     // volta. Na dúvida, ele está lá.
@@ -164,7 +171,7 @@ fn write_chosen(documents: &Documents, document: &OpenDocument, path: &Path, byt
         replace_original(path, &document.bytes, &bytes)?;
     }
     adopt(documents, document.id, bytes, path);
-    Ok(())
+    Ok(true)
 }
 
 /// Faz de `bytes`, já gravado em `path`, o conteúdo do documento aberto.
@@ -308,11 +315,11 @@ mod tests {
         )?;
         still_open(
             "cópia por cima do original",
-            save_copy(&documents, id, &path, EDITED_AGAIN.to_vec()),
+            save_copy(&documents, id, &path, EDITED_AGAIN.to_vec()).map(|_| ()),
         )?;
         still_open(
             "cópia sem alteração por cima do original",
-            copy_unchanged(&documents, id, &path),
+            copy_unchanged(&documents, id, &path).map(|_| ()),
         )?;
 
         // O que outro programa grava depois continua sendo outra versão.
@@ -445,14 +452,22 @@ mod tests {
             documents,
             id,
         } = opened()?;
-        let same_file = dir.path().join(".").join("requerimento.pdf");
-        save_copy(&documents, id, &same_file, EDITED.to_vec())?;
+        let same_file = dir.path().join("..").join(dir.path().file_name().ok_or("pasta")?);
+        let same_file = same_file.join("requerimento.pdf");
+        assert!(
+            save_copy(&documents, id, &same_file, EDITED.to_vec())?,
+            "outro texto de caminho, o mesmo arquivo"
+        );
         assert_eq!(fs::read(&path)?, EDITED);
         assert_eq!(
             documents.get(id)?.bytes.as_ref(),
             EDITED,
             "senão a próxima gravação acusaria o arquivo de ter mudado"
         );
+        assert!(copy_unchanged(&documents, id, &same_file)?);
+        let elsewhere = dir.path().join("copia.pdf");
+        assert!(!save_copy(&documents, id, &elsewhere, EDITED_AGAIN.to_vec())?);
+        assert!(!copy_unchanged(&documents, id, &elsewhere)?);
         Ok(())
     }
 
@@ -514,10 +529,11 @@ mod tests {
             ("com alteração", Some(EDITED), EDITED),
         ] {
             fs::remove_file(&path)?;
-            match saved {
+            let is_original = match saved {
                 Some(bytes) => save_copy(&documents, id, &path, bytes.to_vec())?,
                 None => copy_unchanged(&documents, id, &path)?,
-            }
+            };
+            assert!(is_original, "{case}");
             assert_eq!(fs::read(&path)?, expected, "{case}");
             let again = documents.open_file(documents.reserve(), &path)?;
             assert_eq!(again.id, id, "{case}: o arquivo que voltou é o da aba aberta");

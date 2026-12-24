@@ -337,8 +337,12 @@ export class DocumentSaver {
     const { edited, result: saved } = written;
     if (saved === null) return "cancelled";
     // Escolhido no seletor o próprio arquivo do documento, a "cópia" foi para o original.
-    if (edited && saved.path === this.info.path) this.wroteOriginal(edited);
-    else if (edited) this.settle(edited.mark);
+    if (edited && saved.original) {
+      this.wroteOriginal(edited);
+      this.announceSaved();
+      return "saved";
+    }
+    if (edited) this.settle(edited.mark);
     toast("success", `Cópia salva em ${saved.path}`);
     return "saved";
   }
