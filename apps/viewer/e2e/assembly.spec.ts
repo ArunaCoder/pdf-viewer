@@ -1,8 +1,18 @@
 import type { Locator } from "@playwright/test";
 import { getDocument, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 
+import {
+  annotationsIn,
+  editors,
+  pickTool,
+  selectLine,
+  sentBytes,
+  titlePoint,
+  unsavedMark,
+} from "./annotating";
 import { expect, type LaunchOptions, test, type ViewerApp } from "./app";
 import { buildPdf, type PdfSpec, type Rect, textPdf } from "./pdf";
+import { pageAt } from "./view";
 
 const FIELD: Rect = { x: 60, y: 500, width: 220, height: 24 };
 /** As páginas chamam-se i, ii, 1, 2, 3. */
@@ -99,6 +109,59 @@ test.describe("extrair páginas", () => {
     const fields = await pdf.getFieldObjects();
     expect(JSON.stringify([...(fields as Map<string, unknown>).values()])).toContain("Maria");
     await expect(app.page, "e segue por salvar").toHaveTitle(/^• /);
+  });
+
+  test("as anotações vão como estão na tela: as novas, a apagada e a que ainda se escreve", async ({
+    app,
+  }) => {
+    const highlight = (contents: string, y: number) => ({
+      subtype: "Highlight" as const,
+      rect: { x: 71, y, width: 102, height: 16 },
+      text: contents,
+    });
+    const first = {
+      lines: ["Título", "Segunda linha"],
+      marks: [highlight("apagar", 766), highlight("manter", 600)],
+    };
+    const bytes = buildPdf({ pages: [first, { lines: ["dois"] }, { lines: ["três"] }] });
+    await app.launch({ documents: [doc("contrato.pdf", bytes)] });
+    await pageAt(app, 1).click({ button: "right", position: await titlePoint(app) });
+    await app.page.getByRole("menuitem", { name: "Apagar" }).click();
+    await selectLine(app, "Segunda linha");
+    await app.page.keyboard.press("Control+h");
+    await app.page.keyboard.press("Control+e");
+    await pickTool(app, "Texto");
+    await pageAt(app, 1).click({ position: { x: 300, y: 300 } });
+    await expect(editors(app, "freeText")).toHaveCount(1);
+    await app.page.keyboard.type("Conferir");
+
+    await app.page.keyboard.press("Control+Shift+E");
+    await expect(dialog(app)).toContainText("O que você preencheu ou anotou nele vai junto");
+    await dialog(app).getByRole("textbox", { name: "Intervalo de páginas" }).fill("1-2");
+    await dialog(app).getByRole("button", { name: "Extrair" }).click();
+    await expect.poll(() => app.calls("save_new_file")).toHaveLength(1);
+    const found = await annotationsIn(await sentBytes(app, "save_new_file"));
+    expect(found.map(({ page, subtype, contents }) => [page, subtype, contents]).sort()).toEqual([
+      [1, "FreeText", "Conferir"],
+      [1, "Highlight", ""],
+      [1, "Highlight", "manter"],
+    ]);
+    await expect(unsavedMark(app, "contrato.pdf"), "e seguem por salvar").toBeVisible();
+  });
+
+  test("o documento já anotado que ninguém mudou vai como está no arquivo", async ({ app }) => {
+    const mark = { subtype: "Highlight" as const, rect: FIELD, text: "do arquivo" };
+    const bytes = buildPdf({ pages: [{ lines: ["um"], marks: [mark] }, { lines: ["dois"] }] });
+    await app.launch({ documents: [doc("anotado.pdf", bytes)] });
+    // A barra carrega as anotações do arquivo para poder mudá-las, e isso não as muda.
+    await app.page.keyboard.press("Control+e");
+    await expect(editors(app, "highlight")).toHaveCount(1);
+    await app.page.keyboard.press("Control+Shift+E");
+    await expect(dialog(app).locator(".form-hint")).toHaveText("Este documento não muda.");
+    await dialog(app).getByRole("button", { name: "Extrair" }).click();
+    await expect.poll(() => app.calls("save_new_file")).toHaveLength(1);
+    const found = await annotationsIn(await sentBytes(app, "save_new_file"));
+    expect(found.map(({ contents }) => contents)).toEqual(["do arquivo"]);
   });
 
   test("intervalo que não existe é explicado, com o foco de volta no campo", async ({ app }) => {
