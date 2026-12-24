@@ -5,7 +5,7 @@
 
 import { AttachmentsPanel } from "./attachments";
 import { copyDocumentText } from "./copy";
-import { askPassword, showProperties } from "./dialogs";
+import { askPassword } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
 import { el } from "./dom";
@@ -45,6 +45,7 @@ import {
   viewerLib,
 } from "./pdfjs";
 import { printDocument } from "./print";
+import { showProperties } from "./properties";
 import { ReadingMemory } from "./reading-memory";
 import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
@@ -781,8 +782,11 @@ export class DocumentView {
   }
 
   async properties(): Promise<void> {
-    const { name, path, size } = this.info;
-    if (this.pdf && size !== null) await showProperties(this.pdf, name, path, size);
+    const { pdf, signatures, info } = this;
+    const { name, path, size } = info;
+    if (!pdf || size === null) return;
+    const password = this.password !== null;
+    await showProperties({ pdf, name, path, size, password, signatures });
   }
 
   /** Seleciona o documento inteiro, com as páginas ainda não desenhadas, e nada da casca. */

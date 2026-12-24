@@ -56,6 +56,10 @@ export interface PdfSpec {
   /** O dicionário `/PageLabels` já escrito, por exemplo `<< /Nums [0 << /S /r >>] >>`. */
   pageLabels?: string;
   title?: string;
+  /** Os metadados XMP, como eles vão no arquivo. */
+  xmp?: string;
+  /** Mais entradas do catálogo, já escritas, por exemplo `/Lang (pt-BR)`. */
+  catalog?: string;
   /** A senha que abre o documento. */
   password?: string;
   /** Além de pedir `password`, cifra de verdade os textos e os conteúdos, com AES-256. */
@@ -238,6 +242,10 @@ export function buildPdf(spec: PdfSpec): Buffer {
     parts.push(`/OpenAction [${pageIds[spec.openAction.page - 1]} 0 R /XYZ null null 4]`);
   }
   if (spec.pageLabels) parts.push(`/PageLabels ${spec.pageLabels}`);
+  if (spec.xmp) {
+    parts.push(`/Metadata ${table.add(stream(spec.xmp, "/Type /Metadata /Subtype /XML"))} 0 R`);
+  }
+  if (spec.catalog) parts.push(spec.catalog);
   if (fieldIds.length > 0) {
     const refs = fieldIds.map((id) => `${id} 0 R`).join(" ");
     parts.push(

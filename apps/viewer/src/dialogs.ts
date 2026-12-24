@@ -1,11 +1,8 @@
-// Os diálogos do documento: a pergunta com alternativas, a senha do PDF protegido e as
-// propriedades.
+// As peças de diálogo que o app repete: a pergunta com alternativas, a senha do PDF protegido e
+// a lista de nome e valor.
 
-import { withLocalZone } from "./annotation-data";
 import { el } from "./dom";
-import { formatBytes, formatDate } from "./format";
 import type { IconName } from "./icons";
-import { type PDFDocumentProxy, pdfjsLib } from "./pdfjs";
 import { button, modal, toast } from "./ui";
 
 export interface Question<Value extends string> {
@@ -172,99 +169,7 @@ function revealButton(input: HTMLInputElement): HTMLButtonElement {
   return toggle;
 }
 
-interface InfoDictionary {
-  Title?: unknown;
-  Author?: unknown;
-  Subject?: unknown;
-  Keywords?: unknown;
-  Creator?: unknown;
-  Producer?: unknown;
-  CreationDate?: unknown;
-  ModDate?: unknown;
-  PDFFormatVersion?: unknown;
-  IsLinearized?: unknown;
-  IsAcroFormPresent?: unknown;
-  IsXFAPresent?: unknown;
-  IsSignaturesPresent?: unknown;
-}
-
-function text(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
-
-function pdfDate(value: unknown): string | null {
-  return typeof value === "string"
-    ? formatDate(pdfjsLib.PDFDateString.toDateObject(withLocalZone(value)))
-    : null;
-}
-
-function yesNo(value: unknown): string {
-  return value === true ? "Sim" : "Não";
-}
-
-/** As propriedades do documento: metadados do PDF e do arquivo. */
-export async function showProperties(
-  pdf: PDFDocumentProxy,
-  name: string,
-  path: string | null,
-  size: number,
-): Promise<void> {
-  const { body, footer, close } = modal({
-    title: "Propriedades",
-    subtitle: name,
-    icon: "info",
-    size: "md",
-  });
-  body.append(el("p", { class: "modal-text", text: "Lendo as propriedades…" }));
-  footer.append(button({ label: "Fechar", variant: "primary", onClick: close }));
-
-  const file: Row[] = [
-    ["Tamanho do arquivo", formatBytes(size)],
-    ["Local", path ?? "Aberto a partir de um anexo"],
-  ];
-  try {
-    body.replaceChildren(propertyList([...(await documentRows(pdf)), ...file]));
-  } catch {
-    // O PDF com defeito não diz nada de si; o que se sabe do arquivo continua valendo.
-    body.replaceChildren(
-      el("p", {
-        class: "modal-text",
-        text: "Não foi possível ler as propriedades deste PDF: a estrutura dele está danificada.",
-        attrs: { role: "alert" },
-      }),
-      propertyList(file),
-    );
-  }
-}
-
 type Row = [label: string, value: string | null];
-
-async function documentRows(pdf: PDFDocumentProxy): Promise<Row[]> {
-  const [{ info }, firstPage] = await Promise.all([pdf.getMetadata(), pdf.getPage(1)]);
-  const dictionary = info as InfoDictionary;
-  const viewport = firstPage.getViewport({ scale: 1 });
-  // 72 pontos por polegada, 25,4 mm por polegada.
-  const millimetres = (points: number): string => String(Math.round((points / 72) * 25.4));
-  return [
-    ["Título", text(dictionary.Title)],
-    ["Autor", text(dictionary.Author)],
-    ["Assunto", text(dictionary.Subject)],
-    ["Palavras-chave", text(dictionary.Keywords)],
-    ["Criado em", pdfDate(dictionary.CreationDate)],
-    ["Modificado em", pdfDate(dictionary.ModDate)],
-    ["Aplicativo", text(dictionary.Creator)],
-    ["Produtor do PDF", text(dictionary.Producer)],
-    ["Versão do PDF", text(dictionary.PDFFormatVersion)],
-    ["Páginas", String(pdf.numPages)],
-    ["Tamanho da página", `${millimetres(viewport.width)} × ${millimetres(viewport.height)} mm`],
-    ["Formulário", yesNo(dictionary.IsAcroFormPresent)],
-    [
-      "Assinaturas digitais",
-      dictionary.IsSignaturesPresent === true ? "Presentes (validade não conferida)" : "Não",
-    ],
-    ["Otimizado para web", yesNo(dictionary.IsLinearized)],
-  ];
-}
 
 /** Uma lista de nome e valor; o valor que não existe aparece como travessão. */
 export function propertyList(rows: readonly Row[]): HTMLElement {
