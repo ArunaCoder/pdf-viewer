@@ -22,6 +22,9 @@ office-preview = { path = "../../../crates/office-preview" }
 # As imagens da prévia de documento vão ao webview como `data:` (o CSP já permite em
 # `img-src`). A linha 0.22 já é compilada pelo Tauri, então não acrescenta crate à árvore.
 base64 = "0.22.1"
+# O SHA-256 das cópias de anexo abertas em outro programa: é por ele que a limpeza sabe que
+# a cópia não foi editada. É a versão que o `lopdf` já compila, então não acrescenta crate.
+sha2 = "0.11.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
@@ -38,6 +41,16 @@ tauri-plugin-opener = { workspace = true }
 # Um processo por vez: abrir um PDF com o app já aberto (duplo clique, "Abrir com") entrega
 # o arquivo à janela existente, numa aba nova, em vez de abrir uma segunda janela.
 tauri-plugin-single-instance = { workspace = true }
+
+# A caixa de mensagem do sistema para a falha que acontece antes de existir janela. O plugin
+# de diálogo só serve ao app já montado; esta é a crate que ele usa por baixo, na mesma
+# versão e com as features que ele escolhe.
+rfd = { version = "0.16.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# O volume e o número do arquivo no NTFS, por uma função sem `unsafe`: é como se sabe que
+# dois caminhos são o mesmo arquivo. Já vem na árvore com o `tauri-utils` (`walkdir`).
+winapi-util = "0.1.11"
 
 [dev-dependencies]
 # Monta os PDFs de teste dos comandos de anexo.

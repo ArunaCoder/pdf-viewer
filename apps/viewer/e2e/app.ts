@@ -8,8 +8,9 @@ import type {
   Attachment,
   AttachmentListing,
   DocumentInfo,
-  OpenOutcome,
   RecentEntry,
+  RecentState,
+  Session,
   Signature,
 } from "../src/ipc";
 
@@ -23,11 +24,20 @@ export interface FakeDocument {
   signatures?: Signature[];
   /** Documento que veio de um anexo, sem arquivo próprio em disco. */
   fromAttachment?: boolean;
+  /** Ainda não abriu quando a página sobe; chega com `deliver`. */
+  later?: boolean;
+}
+
+/** Um recente que o Rust simulado lista; sem `state`, o arquivo está no lugar. */
+export interface FakeRecent {
+  name: string;
+  folder: string;
+  state?: RecentState;
 }
 
 export interface LaunchOptions {
   documents?: FakeDocument[];
-  recent?: RecentEntry[];
+  recent?: FakeRecent[];
   /** Respostas fixas por comando, que vencem as da bancada. */
   responses?: Record<string, unknown>;
   /** Comandos que falham, com o código do erro. */
@@ -47,11 +57,11 @@ export interface IpcCall {
 }
 
 interface MockSetup {
-  outcome: OpenOutcome;
+  session: Session;
   listings: Record<number, AttachmentListing>;
   signatures: Record<number, Signature[]>;
   emptyListing: AttachmentListing;
-  recent: RecentEntry[];
+  recent: Array<RecentEntry & { state: RecentState }>;
   responses: Record<string, unknown>;
   failures: Record<string, string>;
   delays: Record<string, number>;
@@ -73,19 +83,30 @@ function installFakeRust(setup: MockSetup): void {
   const listeners = new Map<string, number[]>();
   let nextCallback = 1;
   let fullscreen = false;
-  let pending = setup.outcome;
+  let recent = setup.recent;
   window.ipcCalls = [];
   window.emitFromRust = (event, payload) => {
     for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
   };
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
-    take_pending_documents: () => {
-      const outcome = pending;
-      pending = { opened: [], failed: [] };
-      return outcome;
+    // A página recarregada instala este simulado de novo, e os documentos continuam nele,
+    // como continuam no Rust.
+    start_session: () => setup.session,
+    recent_documents: () => recent.map(({ id, name, folder }) => ({ id, name, folder })),
+    recent_state: ({ recentId }) => recent.find(({ id }) => id === recentId)?.state ?? "available",
+    open_recent: ({ recentId }) => {
+      const state = recent.find(({ id }) => id === recentId)?.state;
+      const code = state === "unreachable" ? "location_unavailable" : "file_not_found";
+      throw { code, message: "simulated failure" };
     },
-    pick_documents: () => ({ opened: [], failed: [] }),
-    recent_documents: () => setup.recent,
+    remove_recent: ({ recentId }) => {
+      recent = recent.filter(({ id }) => id !== recentId);
+      return null;
+    },
+    clear_recent: () => {
+      recent = [];
+      return null;
+    },
     document_bytes: async ({ documentId }) => {
       const response = await fetch(`/__document/${String(documentId)}`);
       return response.arrayBuffer();
@@ -197,6 +218,8 @@ export function listing(fields: Partial<AttachmentListing> = {}): AttachmentList
 export class ViewerApp {
   /** Erros do webview durante o teste; todo cenário termina conferindo que não houve. */
   readonly errors: string[] = [];
+  /** Os documentos do cenário, abertos ou por chegar. */
+  private infos: DocumentInfo[] = [];
 
   constructor(readonly page: Page) {
     page.on("pageerror", (error) => this.errors.push(error.message));
@@ -208,15 +231,16 @@ export class ViewerApp {
     responses = {},
     failures = {},
     delays = {},
-    waitForPage = documents.length > 0,
+    waitForPage = documents.some(({ later }) => !later),
   }: LaunchOptions = {}): Promise<void> {
-    const opened: DocumentInfo[] = documents.map(({ name, bytes, fromAttachment }, index) => ({
+    this.infos = documents.map(({ name, bytes, fromAttachment }, index) => ({
       id: index + 1,
       name,
       size: bytes.length,
       path: fromAttachment ? null : `C:\\Documentos\\${name}`,
       parentId: fromAttachment ? 0 : null,
     }));
+    const opened = this.infos.filter((_, index) => !documents[index]?.later);
     const listings = Object.fromEntries(
       documents.flatMap(({ listing: found }, index) => (found ? [[index + 1, found]] : [])),
     );
@@ -231,17 +255,39 @@ export class ViewerApp {
       );
     });
     await this.page.addInitScript(installFakeRust, {
-      outcome: { opened, failed: [] },
+      session: { documents: opened, failed: [], opening: [] },
       listings,
       signatures,
       emptyListing: listing(),
-      recent,
+      recent: recent.map(({ name, folder, state = "available" }, index) => ({
+        id: index + 1,
+        name,
+        folder,
+        state,
+      })),
       responses,
       failures,
       delays,
     });
     await this.page.goto("/");
     if (waitForPage) await this.waitForPage();
+  }
+
+  /** O Rust entrega o documento `name`, como na segunda instância e no arrastar. */
+  async deliver(name: string, { background = false } = {}): Promise<void> {
+    const opened = this.infos.filter((info) => info.name === name);
+    await this.emit("documents-opened", { opened, failed: [], background });
+  }
+
+  /** O Rust emite um evento ao webview — só depois de ele dizer que está ouvindo. */
+  async emit(event: string, payload: unknown): Promise<void> {
+    await this.page.waitForFunction(() =>
+      window.ipcCalls.some(({ command }) => command === "start_session"),
+    );
+    await this.page.evaluate(({ event, payload }) => window.emitFromRust(event, payload), {
+      event,
+      payload,
+    });
   }
 
   /** A área do documento da aba ativa. */

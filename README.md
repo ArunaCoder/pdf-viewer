@@ -7,7 +7,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Leitura completa**: rolagem contínua, horizontal, em grade ou página a página; páginas lado a lado; zoom (Ctrl+roda, presets, ajustar à largura/página); rotação; seleção e cópia de texto; links internos.
 - **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) expansível, campo de página, voltar e avançar.
 - **Busca** no texto com destaque de todas as ocorrências, contador, maiúsculas e palavras inteiras.
-- **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova.
+- **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova, e o que já está aberto volta para a frente. O recente de um pendrive ou servidor fora do ar continua na lista, com o motivo.
 - **Formulários**: preencher e **salvar no próprio arquivo** ou numa cópia. O original só é trocado depois de o novo estar inteiro no disco, e nunca por cima do que outro programa gravou no meio-tempo; fechar a aba ou a janela com alterações pergunta antes.
 - **Assinaturas digitais**: aviso de documento assinado e lista com nome, data, motivo, local e o que cada assinatura abrange — se o documento foi alterado depois dela. A **validade não é conferida**, e o app diz isso.
 - **PDF protegido** por senha (a mesma senha libera a leitura dos anexos).
@@ -16,7 +16,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - **pré-visualização** de imagem e texto; anexo PDF abre **em nova aba** (e os anexos dele também);
   - **pré-visualização de leitura** de `.docx` e `.odt` — títulos, numeração das cláusulas, tabelas, caixas de texto, notas, cabeçalho e rodapé, alterações controladas e imagens —, que avisa o que não mostra e o número que não pôde calcular, com o formato decidido pelo conteúdo, macros só avisadas e nada externo buscado;
   - **salvar** um ou **todos** de uma vez, sem nunca sobrescrever arquivo existente;
-  - **abrir no app padrão**: recusado para o que executa código, inclusive Office com macro e imagem de disco; páginas da web, compactados e Office antigo abrem só depois de uma confirmação;
+  - **abrir no app padrão**: recusado para o que executa código, inclusive Office com macro e imagem de disco; páginas da web, compactados e Office antigo abrem só depois de uma confirmação. A cópia aberta é somente leitura, e a que alguém editou nunca é apagada pelo app;
   - **conferência** contra o tamanho e o MD5 que o PDF declara, com aviso quando o anexo está danificado ou incompleto;
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
 - **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
@@ -54,6 +54,10 @@ apps/viewer/              o app
 ```
 
 Por que o pdf.js renderiza e o Rust lê os anexos: os motores de renderização maduros em Rust embrulham C/C++ (MuPDF, PDFium), que a estação de build não compila. O pdf.js é o renderizador mais completo disponível no webview, e os anexos — onde mora o risco de segurança — ficam com o Rust, testado e com as réguas no núcleo.
+
+## Requisitos
+
+Windows com o Microsoft Edge WebView2 na versão 147 ou mais nova. O instalador o atualiza quando precisa, e o app explica o que fazer se encontrar um mais antigo.
 
 ## Desenvolvimento
 

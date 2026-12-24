@@ -48,6 +48,10 @@ const COPY_SOLVES: ReadonlySet<IpcErrorCode> = new Set<IpcErrorCode>([
   "read_only_file",
   "access_denied",
   "file_not_found",
+  "file_in_use",
+  "disk_full",
+  "read_only_location",
+  "location_unavailable",
   "io",
 ]);
 

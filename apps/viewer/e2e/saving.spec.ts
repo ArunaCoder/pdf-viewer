@@ -253,7 +253,11 @@ test("salvar sobre um documento assinado pede confirmação uma vez, e o aviso s
 for (const [code, reason] of [
   ["file_changed", "O arquivo foi alterado por outro programa depois de aberto aqui."],
   ["read_only_file", "O arquivo é somente leitura."],
-  ["access_denied", "O Windows negou acesso ao arquivo."],
+  ["access_denied", "O Windows não deu permissão para usar este arquivo ou pasta."],
+  ["file_in_use", "O arquivo está em uso por outro programa."],
+  ["disk_full", "Não há espaço livre no disco."],
+  ["read_only_location", "Este disco ou pasta não aceita gravação."],
+  ["location_unavailable", "A unidade ou a rede onde o arquivo está não responde."],
 ] as const) {
   test(`quando o original não pode ser gravado (${code}), a saída é uma cópia`, async ({ app }) => {
     await app.launch({

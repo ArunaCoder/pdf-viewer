@@ -1,4 +1,4 @@
-//! A guarda de navegação: nenhum webview sai das páginas do próprio app.
+//! A guarda de navegação: nenhum webview sai da página do próprio app.
 //!
 //! **A CSP não cobre isto.** Ela governa o que a página carrega, não para onde a janela
 //! vai. Um PDF é documento hostil cheio de links, e o pdf.js os desenha como `<a href>`:
@@ -15,7 +15,7 @@ use tauri::{Manager as _, Runtime, Url};
 
 const PLUGIN_NAME: &str = "navigation-guard";
 
-/// O plugin que recusa toda navegação para fora das páginas do app.
+/// O plugin que recusa toda navegação para fora da página do app.
 ///
 /// A origem do `devUrl` só vale no build de `tauri dev` (`cfg(dev)`): no instalado, um
 /// servidor qualquer na porta de desenvolvimento não é o app.
@@ -38,15 +38,23 @@ pub fn guard<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// Se `url` é uma página do app: a empacotada, servida por `tauri://localhost` (no Windows,
-/// `http(s)://tauri.localhost`), ou a da origem inteira de `dev_url` — esquema, host e
-/// porta, comparados pelo parser, nunca por prefixo de texto.
+/// Se `url` é a página do app: a empacotada, servida por `tauri://localhost` (no Windows,
+/// `http(s)://tauri.localhost`), ou qualquer uma da origem inteira de `dev_url` — esquema,
+/// host e porta, comparados pelo parser, nunca por prefixo de texto.
+///
+/// A empacotada é uma só. Os outros endereços da mesma origem são os arquivos dela —
+/// script, estilo, fonte —, e ir para um deles deixaria a janela sem o app. Voltar para a
+/// própria página é a recarga, que devolve as abas (`state::AppState::start_session`).
 fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
-    let bundled = match url.scheme() {
-        "http" | "https" => url.host_str() == Some("tauri.localhost"),
-        "tauri" => url.host_str() == Some("localhost"),
-        _ => false,
+    let bundled_host = match url.scheme() {
+        "http" | "https" => Some("tauri.localhost"),
+        "tauri" => Some("localhost"),
+        _ => None,
     };
+    let bundled = bundled_host.is_some()
+        && url.host_str() == bundled_host
+        && url.port().is_none()
+        && matches!(url.path(), "" | "/" | "/index.html");
     bundled || dev_url.is_some_and(|dev| dev.origin() == url.origin())
 }
 
@@ -66,15 +74,18 @@ mod tests {
     }
 
     #[test]
-    fn only_the_bundled_pages_are_the_app() -> TestResult {
+    fn only_the_bundled_page_is_the_app() -> TestResult {
         for url in [
             "http://tauri.localhost/index.html",
             "https://tauri.localhost/",
+            "tauri://localhost",
             "tauri://localhost/",
         ] {
             assert!(allowed(url, None)?, "{url} é o app");
         }
         for url in [
+            "http://tauri.localhost:8080/",
+            "http://tauri.localhost/pdfjs/cmaps/Adobe-Japan1-0.bcmap",
             "http://tauri.localhost.evil.example/",
             "http://evil.example/tauri.localhost",
             "file:///C:/Users/ana/Documents/senhas.html",

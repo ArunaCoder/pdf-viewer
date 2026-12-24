@@ -226,18 +226,39 @@ function dropOldest(root: HTMLElement): void {
   for (const item of order.slice(0, excess)) item.remove();
 }
 
-/** Mostra `message` enquanto `work` corre, quando ele passa de um instante. */
-export async function withProgress<T>(message: string, work: Promise<T>): Promise<T> {
+/** Um trabalho em andamento, na pilha de avisos. */
+export interface Progress {
+  update: (message: string) => void;
+  end: () => void;
+}
+
+/** Mostra `message` até `end`, se o trabalho passar de um instante. */
+export function showProgress(message: string): Progress {
+  const text = el("span", { class: "toast-text", text: message });
   const note = el("div", { class: "toast toast-progress" }, [
     el("span", { class: "toast-icon" }, [el("span", { class: "spinner" })]),
-    el("span", { class: "toast-text", text: message }),
+    text,
   ]);
   const timer = window.setTimeout(() => placeToasts().status.append(note), PROGRESS_DELAY_MS);
+  return {
+    update: (next) => {
+      // Reescrito igual, o leitor de tela o leria de novo.
+      if (text.textContent !== next) text.textContent = next;
+    },
+    end: () => {
+      window.clearTimeout(timer);
+      note.remove();
+    },
+  };
+}
+
+/** Mostra `message` enquanto `work` corre, quando ele passa de um instante. */
+export async function withProgress<T>(message: string, work: Promise<T>): Promise<T> {
+  const progress = showProgress(message);
   try {
     return await work;
   } finally {
-    window.clearTimeout(timer);
-    note.remove();
+    progress.end();
   }
 }
 

@@ -1,4 +1,6 @@
-// Entrada do webview: estilos, tema, o registro de erros no log do app e a casca.
+// Entrada do webview: estilos, tema, o registro de erros no log do app e a casca. A casca vem
+// num `import()`, depois de conferido o que ela exige do motor: importada daqui de cima, ela
+// quebraria antes de existir quem mostrasse o motivo.
 
 import "pdfjs-dist/web/pdf_viewer.css";
 import "./styles/tokens.css";
@@ -6,8 +8,9 @@ import "./styles/app.css";
 
 import { error as logError } from "@tauri-apps/plugin-log";
 
-import { App } from "./app";
 import { byId } from "./dom";
+import { webviewIsRecentEnough } from "./requirements";
+import { failedStartScreen, outdatedWebviewScreen } from "./startup-screen";
 import { applyTheme, storedTheme } from "./theme";
 import { toast } from "./ui";
 
@@ -33,7 +36,16 @@ function reportFailure(): void {
   );
 }
 
-void new App(byId("app")).start().catch((error: unknown) => {
-  void logError(`webview failed to start: ${String(error)}`);
-  toast("error", "O visualizador não terminou de iniciar. Feche e abra o app de novo.");
-});
+const mount = byId("app");
+
+if (webviewIsRecentEnough()) {
+  import("./app")
+    .then(({ App }) => new App(mount).start())
+    .catch((error: unknown) => {
+      void logError(`webview failed to start: ${String(error)}`);
+      mount.replaceChildren(failedStartScreen());
+    });
+} else {
+  void logError(`webview is too old: ${navigator.userAgent}`);
+  mount.replaceChildren(outdatedWebviewScreen());
+}

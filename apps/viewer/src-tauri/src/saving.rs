@@ -12,12 +12,14 @@
 //! - a troca é **de uma vez**: o arquivo novo é escrito inteiro ao lado e só então toma o
 //!   lugar do antigo. Qualquer falha antes disso deixa o original como estava.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::documents::{DocumentId, Documents, MAX_DOCUMENT_BYTES, OpenDocument, Source};
 use crate::error::{IpcError, IpcErrorCode};
+use crate::file_version::FileVersion;
 use crate::fs_ops::{carry_internet_mark, has_content, replace_with, write_downloaded};
 
 const WHAT: &str = "saving the document";
@@ -69,7 +71,7 @@ pub fn save_original(documents: &Documents, id: DocumentId, bytes: Vec<u8>) -> R
     };
     check_edit(&document, &bytes)?;
     replace_original(path, &document.bytes, &bytes)?;
-    if let Err(error) = documents.replace_content(id, bytes) {
+    if let Err(error) = documents.replace_content(id, bytes, version_of(path)) {
         // Gravado e fechado no meio-tempo: não há mais documento para atualizar.
         log::info!("the document was closed while it was saved: {error}");
     }
@@ -78,8 +80,9 @@ pub fn save_original(documents: &Documents, id: DocumentId, bytes: Vec<u8>) -> R
 
 fn replace_original(path: &Path, known: &[u8], bytes: &[u8]) -> Result<(), IpcError> {
     let io_error = |error: io::Error| IpcError::io(WHAT, &error);
-    let target = through_link(path).map_err(io_error)?;
-    let metadata = fs::metadata(&target).map_err(io_error)?;
+    let reach_error = |error: io::Error| IpcError::reading(path, &error);
+    let target = through_link(path).map_err(reach_error)?;
+    let metadata = fs::metadata(&target).map_err(reach_error)?;
     if metadata.permissions().readonly() {
         return Err(IpcError::new(
             IpcErrorCode::ReadOnlyFile,
@@ -143,13 +146,27 @@ pub fn save_copy(documents: &Documents, id: DocumentId, path: &Path, bytes: Vec<
     write_copy(&document, path, &bytes)
 }
 
+/// Grava em `path` uma cópia do documento como ele está. Escolher o próprio arquivo do
+/// documento o regrava, e o arquivo novo continua sendo o dele.
+///
+/// # Errors
+///
+/// A falha de gravar a cópia.
+pub fn copy_unchanged(documents: &Documents, document: &OpenDocument, path: &Path) -> Result<(), IpcError> {
+    write_copy(document, path, &document.bytes)?;
+    if matches!(&document.source, Source::File(original) if is_same_file(original, path)) {
+        documents.replace_content(document.id, Arc::clone(&document.bytes), version_of(path))?;
+    }
+    Ok(())
+}
+
 /// Grava `bytes` em `path` com a marca de origem do documento: a cópia do que veio de um
 /// anexo ou da internet continua sendo de lá.
 ///
 /// # Errors
 ///
 /// A falha de gravar a cópia.
-pub fn write_copy(document: &OpenDocument, path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
+fn write_copy(document: &OpenDocument, path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
     let written = match &document.source {
         Source::File(original) => replace_with(path, bytes, |temporary| -> io::Result<()> {
             // Antes da troca: a pessoa pode ter escolhido o próprio original, que some com ela.
@@ -159,6 +176,13 @@ pub fn write_copy(document: &OpenDocument, path: &Path, bytes: &[u8]) -> Result<
         Source::Attachment { .. } => write_downloaded(path, bytes).map(|_| ()),
     };
     written.map_err(|error| IpcError::io("saving the document copy", &error))
+}
+
+/// A versão do arquivo que acabou de ser gravado em `path`, lida depois da troca: o número do
+/// arquivo só é o definitivo com ele no lugar. Sem ela, o documento só deixa de ser
+/// reconhecido quando o arquivo for pedido de novo.
+fn version_of(path: &Path) -> Option<FileVersion> {
+    File::open(path).and_then(|file| FileVersion::of(&file)).ok()
 }
 
 fn is_same_file(one: &Path, other: &Path) -> bool {
@@ -178,7 +202,7 @@ mod tests {
 
     use pdf_attachments::AttachmentId;
 
-    use super::{check_edit, check_size, save_copy, save_original};
+    use super::{check_edit, check_size, copy_unchanged, save_copy, save_original, version_of};
     use crate::documents::{DocumentId, Documents};
     use crate::error::{IpcError, IpcErrorCode};
 
@@ -200,7 +224,7 @@ mod tests {
         let path = dir.path().join("requerimento.pdf");
         fs::write(&path, ORIGINAL)?;
         let documents = Documents::default();
-        let id = documents.open_file(&path)?.id;
+        let id = documents.open_file(documents.reserve(), &path)?.id;
         Ok(Opened {
             dir,
             path,
@@ -238,6 +262,48 @@ mod tests {
         // dele, e substitui a primeira.
         save_original(&documents, id, EDITED_AGAIN.to_vec())?;
         assert_eq!(fs::read(&path)?, EDITED_AGAIN);
+        Ok(())
+    }
+
+    #[test]
+    fn the_file_the_app_saved_is_still_the_open_document() -> TestResult {
+        let Opened {
+            dir: _dir,
+            path,
+            documents,
+            id,
+        } = opened()?;
+        let asked_again = || {
+            documents
+                .open_file(documents.reserve(), &path)
+                .map(|document| document.id)
+        };
+        let mut before = version_of(&path);
+        let mut still_open = |case: &str, saved: Result<(), IpcError>| -> TestResult {
+            saved?;
+            let after = version_of(&path);
+            assert_ne!(after, before, "{case}: o arquivo é outro para o sistema");
+            assert_eq!(asked_again()?, id, "{case}: pedido de novo, leva à aba aberta");
+            before = after;
+            Ok(())
+        };
+        still_open(
+            "no original",
+            save_original(&documents, id, EDITED.to_vec()).map(|_| ()),
+        )?;
+        still_open(
+            "cópia por cima do original",
+            save_copy(&documents, id, &path, EDITED_AGAIN.to_vec()),
+        )?;
+        let unchanged = documents.get(id)?;
+        still_open(
+            "cópia sem alteração por cima do original",
+            copy_unchanged(&documents, &unchanged, &path),
+        )?;
+
+        // O que outro programa grava depois continua sendo outra versão.
+        fs::write(&path, [EDITED, b"de outro programa"].concat())?;
+        assert_ne!(asked_again()?, id);
         Ok(())
     }
 
@@ -401,7 +467,7 @@ mod tests {
         } = opened()?;
         let link = dir.path().join("atalho.pdf");
         std::os::unix::fs::symlink(&path, &link)?;
-        let id = documents.open_file(&link)?.id;
+        let id = documents.open_file(documents.reserve(), &link)?.id;
         save_original(&documents, id, EDITED.to_vec())?;
         assert_eq!(fs::read(&path)?, EDITED);
         assert!(fs::symlink_metadata(&link)?.is_symlink());

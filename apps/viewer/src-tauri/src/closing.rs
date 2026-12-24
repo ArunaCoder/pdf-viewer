@@ -63,6 +63,15 @@ impl Closing {
         }
     }
 
+    /// Uma página acabou de subir, com os documentos como estão em arquivo. As alterações
+    /// eram da página anterior, se havia uma: perguntar por elas seria perguntar pelo que já
+    /// não existe.
+    pub fn page_arrived(&self) {
+        let mut gate = self.gate();
+        gate.unsaved.clear();
+        gate.unanswered = None;
+    }
+
     /// O webview recebeu a pergunta e está cuidando dela.
     pub fn acknowledge(&self) {
         self.gate().unanswered = None;
@@ -156,7 +165,11 @@ fn ask_natively<R: Runtime>(window: &Window<R>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::{Closing, Decision};
+    use crate::error::IpcError;
+    use crate::state::AppState;
 
     #[test]
     fn without_unsaved_changes_the_window_just_closes() {
@@ -184,6 +197,26 @@ mod tests {
             "se ele travou depois de responder, um pedido novo descobre"
         );
         assert!(closing.is_unanswered(2));
+    }
+
+    #[test]
+    fn a_page_that_reloads_leaves_nothing_to_ask_about() -> Result<(), IpcError> {
+        // Nada disto vai ao disco.
+        let state = AppState::new(PathBuf::from("recent.json"), PathBuf::from("opened"));
+        let closing = state.closing.clone();
+        closing.set_unsaved(1, true);
+        assert_eq!(closing.request(), Decision::Ask(1));
+        state.start_session()?;
+        assert!(!closing.is_unanswered(1), "a página que responderia não existe mais");
+        assert_eq!(closing.request(), Decision::Close);
+
+        closing.set_unsaved(1, true);
+        assert_eq!(
+            closing.request(),
+            Decision::Ask(2),
+            "a página nova também segura a janela"
+        );
+        Ok(())
     }
 
     #[test]

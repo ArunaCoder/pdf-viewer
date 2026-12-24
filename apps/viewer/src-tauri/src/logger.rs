@@ -10,6 +10,8 @@ use tauri::Runtime;
 use tauri::plugin::TauriPlugin;
 use tauri_plugin_log::{Builder, RotationStrategy, Target, TargetKind};
 
+use crate::failure::{self, Failure};
+
 /// O teto de cada arquivo de log antes da rotação.
 const MAX_FILE_BYTES: u128 = 2 * 1024 * 1024;
 
@@ -36,7 +38,9 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// Registra o panic no log, mantendo o gancho padrão — que escreve no console — depois.
+/// Registra o panic no log, mantendo o gancho padrão — que escreve no console — depois. O da
+/// thread da janela encerra o app, e a pessoa é avisada; o de uma tarefa vira erro do
+/// comando que a pediu.
 pub fn log_panics() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info: &PanicHookInfo<'_>| {
@@ -51,5 +55,8 @@ pub fn log_panics() {
             .unwrap_or_default();
         log::error!("panic{location}: {payload}");
         default_hook(info);
+        if std::thread::current().name() == Some("main") {
+            failure::show(Failure::Crash);
+        }
     }));
 }

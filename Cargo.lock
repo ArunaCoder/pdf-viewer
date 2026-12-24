@@ -2737,8 +2737,10 @@ dependencies = [
  "lopdf",
  "office-preview",
  "pdf-attachments",
+ "rfd",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "strum",
  "tauri",
  "tauri-build",
@@ -2748,6 +2750,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "thiserror 2.0.21",
+ "winapi-util",
 ]
 
 [[package]]

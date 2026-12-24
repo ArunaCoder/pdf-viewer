@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::file_version::same_path;
 use crate::fs_ops::write_replacing;
 
 /// Quantos recentes a lista guarda.
@@ -36,33 +37,47 @@ struct Stored {
     entries: Vec<RecentEntry>,
 }
 
+/// A identidade de um recente nesta sessão do app. Não vai para o disco: é como o webview
+/// nomeia o item sem conhecer o caminho, e sem errar de item se a lista mudar entre ele
+/// desenhar e a pessoa clicar.
+pub type RecentId = u64;
+
+/// Um item da lista em memória.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentItem {
+    /// A identidade nesta sessão.
+    pub id: RecentId,
+    /// O que persiste.
+    pub entry: RecentEntry,
+}
+
 /// A lista de recentes e o arquivo onde ela persiste.
 pub struct RecentFiles {
     file: PathBuf,
-    entries: Vec<RecentEntry>,
+    next_id: RecentId,
+    /// `None` até a primeira consulta.
+    items: Option<Vec<RecentItem>>,
 }
 
 impl RecentFiles {
-    /// Carrega a lista de `file`; ausente ou inválido, a lista começa vazia.
-    pub fn load(file: PathBuf) -> Self {
-        let entries = match fs::read(&file) {
-            Ok(bytes) => parse(&bytes).unwrap_or_else(|reason| {
-                log::warn!("discarding the recent files list {}: {reason}", file.display());
-                preserve_corrupt(&file);
-                Vec::new()
-            }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => {
-                log::warn!("could not read the recent files list {}: {error}", file.display());
-                Vec::new()
-            }
-        };
-        Self { file, entries }
+    /// A lista guardada em `file`, lida na primeira consulta: o processo que só entrega os
+    /// argumentos à janela já aberta e sai não toca no arquivo dela.
+    pub const fn new(file: PathBuf) -> Self {
+        Self {
+            file,
+            next_id: 1,
+            items: None,
+        }
     }
 
     /// Os recentes, do mais novo para o mais antigo.
-    pub fn entries(&self) -> &[RecentEntry] {
-        &self.entries
+    pub fn items(&mut self) -> &[RecentItem] {
+        self.loaded()
+    }
+
+    /// O recente `id`, se ainda está na lista.
+    pub fn get(&mut self, id: RecentId) -> Option<&RecentEntry> {
+        self.loaded().iter().find(|item| item.id == id).map(|item| &item.entry)
     }
 
     /// Põe `path` no topo da lista e a grava.
@@ -71,27 +86,31 @@ impl RecentFiles {
     ///
     /// A falha de gravar; a lista em memória já mudou mesmo assim.
     pub fn record(&mut self, path: &Path, name: &str) -> io::Result<()> {
-        self.entries.retain(|entry| !same_path(&entry.path, path));
-        self.entries.insert(
+        let id = self.next_id;
+        self.next_id += 1;
+        let items = self.loaded();
+        items.retain(|item| !same_path(&item.entry.path, path));
+        items.insert(
             0,
-            RecentEntry {
-                path: path.to_path_buf(),
-                name: name.to_owned(),
+            RecentItem {
+                id,
+                entry: RecentEntry {
+                    path: path.to_path_buf(),
+                    name: name.to_owned(),
+                },
             },
         );
-        self.entries.truncate(MAX_ENTRIES);
+        items.truncate(MAX_ENTRIES);
         self.save()
     }
 
-    /// Tira da lista o item `index` (o arquivo que sumiu do disco).
+    /// Tira o recente `id` da lista. O que já não está nela não é erro.
     ///
     /// # Errors
     ///
     /// A falha de gravar.
-    pub fn remove(&mut self, index: usize) -> io::Result<()> {
-        if index < self.entries.len() {
-            self.entries.remove(index);
-        }
+    pub fn remove(&mut self, id: RecentId) -> io::Result<()> {
+        self.loaded().retain(|item| item.id != id);
         self.save()
     }
 
@@ -101,21 +120,52 @@ impl RecentFiles {
     ///
     /// A falha de gravar.
     pub fn clear(&mut self) -> io::Result<()> {
-        self.entries.clear();
+        self.items = Some(Vec::new());
         self.save()
     }
 
-    fn save(&self) -> io::Result<()> {
+    fn loaded(&mut self) -> &mut Vec<RecentItem> {
+        let (file, next_id) = (&self.file, &mut self.next_id);
+        self.items.get_or_insert_with(|| {
+            read(file)
+                .into_iter()
+                .map(|entry| {
+                    let id = *next_id;
+                    *next_id += 1;
+                    RecentItem { id, entry }
+                })
+                .collect()
+        })
+    }
+
+    fn save(&mut self) -> io::Result<()> {
+        let entries = self.loaded().iter().map(|item| item.entry.clone()).collect();
         if let Some(dir) = self.file.parent() {
             fs::create_dir_all(dir)?;
         }
         let stored = Stored {
             version: SCHEMA_VERSION,
-            entries: self.entries.clone(),
+            entries,
         };
         let mut bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
         bytes.push(b'\n');
         write_replacing(&self.file, &bytes)
+    }
+}
+
+/// Lê a lista de `file`; ausente ou inválido, ela começa vazia.
+fn read(file: &Path) -> Vec<RecentEntry> {
+    match fs::read(file) {
+        Ok(bytes) => parse(&bytes).unwrap_or_else(|reason| {
+            log::warn!("discarding the recent files list {}: {reason}", file.display());
+            preserve_corrupt(file);
+            Vec::new()
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => {
+            log::warn!("could not read the recent files list {}: {error}", file.display());
+            Vec::new()
+        }
     }
 }
 
@@ -137,11 +187,6 @@ fn preserve_corrupt(file: &Path) {
     }
 }
 
-/// Se os dois caminhos são o mesmo arquivo para o Windows, que não distingue caixa.
-fn same_path(a: &Path, b: &Path) -> bool {
-    a.as_os_str().to_string_lossy().to_lowercase() == b.as_os_str().to_string_lossy().to_lowercase()
-}
-
 #[cfg(test)]
 mod tests {
     use std::error::Error;
@@ -152,38 +197,55 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn Error>>;
 
-    fn names(recent: &RecentFiles) -> Vec<&str> {
-        recent.entries().iter().map(|entry| entry.name.as_str()).collect()
+    fn names(recent: &mut RecentFiles) -> Vec<String> {
+        recent.items().iter().map(|item| item.entry.name.clone()).collect()
     }
 
     #[test]
     fn recording_moves_to_the_top_without_duplicates_and_persists() -> TestResult {
         let dir = tempfile::tempdir()?;
         let file = dir.path().join("config").join("recent.json");
-        let mut recent = RecentFiles::load(file.clone());
+        let mut recent = RecentFiles::new(file.clone());
         recent.record(Path::new("C:\\docs\\a.pdf"), "a.pdf")?;
         recent.record(Path::new("C:\\docs\\b.pdf"), "b.pdf")?;
         recent.record(Path::new("c:\\DOCS\\A.pdf"), "A.pdf")?;
         assert_eq!(
-            names(&recent),
+            names(&mut recent),
             ["A.pdf", "b.pdf"],
             "o mesmo arquivo em outra caixa sobe, não duplica"
         );
 
-        let reloaded = RecentFiles::load(file);
-        assert_eq!(names(&reloaded), ["A.pdf", "b.pdf"]);
+        let mut reloaded = RecentFiles::new(file);
+        assert_eq!(names(&mut reloaded), ["A.pdf", "b.pdf"]);
         Ok(())
     }
 
     #[test]
     fn the_list_is_capped() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let mut recent = RecentFiles::load(dir.path().join("recent.json"));
+        let mut recent = RecentFiles::new(dir.path().join("recent.json"));
         for n in 0..MAX_ENTRIES + 5 {
             recent.record(Path::new(&format!("C:\\{n}.pdf")), &format!("{n}.pdf"))?;
         }
-        assert_eq!(recent.entries().len(), MAX_ENTRIES);
-        assert_eq!(names(&recent).first(), Some(&"16.pdf"));
+        assert_eq!(recent.items().len(), MAX_ENTRIES);
+        assert_eq!(names(&mut recent).first().map(String::as_str), Some("16.pdf"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_is_removed_by_identity_even_after_the_list_moved() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("recent.json");
+        let mut recent = RecentFiles::new(file.clone());
+        recent.record(Path::new("E:\\a.pdf"), "a.pdf")?;
+        let a = recent.items().first().ok_or("lista vazia")?.id;
+        recent.record(Path::new("E:\\b.pdf"), "b.pdf")?;
+
+        assert_eq!(recent.get(a).map(|entry| entry.name.as_str()), Some("a.pdf"));
+        recent.remove(a)?;
+        assert_eq!(recent.get(a), None);
+        assert_eq!(names(&mut recent), ["b.pdf"]);
+        assert_eq!(names(&mut RecentFiles::new(file)), ["b.pdf"], "e a remoção persiste");
         Ok(())
     }
 
@@ -195,8 +257,8 @@ mod tests {
             &file,
             br#"{"version":1,"entries":[{"path":"x","name":"x","extra":true}]}"#,
         )?;
-        let recent = RecentFiles::load(file.clone());
-        assert!(recent.entries().is_empty());
+        let mut recent = RecentFiles::new(file.clone());
+        assert!(recent.items().is_empty());
         assert!(
             dir.path().join("recent.json.corrupt").is_file(),
             "o arquivo ruim foi preservado"
@@ -210,7 +272,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let file = dir.path().join("recent.json");
         fs::write(&file, br#"{"version":2,"entries":[]}"#)?;
-        assert!(RecentFiles::load(file).entries().is_empty());
+        assert!(RecentFiles::new(file).items().is_empty());
         Ok(())
     }
 
@@ -218,7 +280,7 @@ mod tests {
     fn the_wire_form_on_disk_is_stable() -> TestResult {
         let dir = tempfile::tempdir()?;
         let file = dir.path().join("recent.json");
-        let mut recent = RecentFiles::load(file.clone());
+        let mut recent = RecentFiles::new(file.clone());
         recent.record(Path::new("C:\\a.pdf"), "a.pdf")?;
         assert_eq!(
             fs::read_to_string(file)?,

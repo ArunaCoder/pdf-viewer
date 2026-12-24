@@ -185,6 +185,14 @@ fn write_mark(path: &Path, mark: &[u8]) -> bool {
     }
 }
 
+/// Apaga a marca de um arquivo que já foi apagado. No NTFS ela é um fluxo do próprio arquivo e
+/// some com ele; nos outros sistemas é um arquivo ao lado, e ficaria.
+pub fn remove_internet_mark(path: &Path) {
+    if cfg!(not(windows)) {
+        let _ = fs::remove_file(mark_stream(path));
+    }
+}
+
 /// O fluxo alternativo da marca de `path`.
 fn mark_stream(path: &Path) -> PathBuf {
     let mut stream = path.as_os_str().to_owned();
@@ -209,9 +217,7 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
 /// importa é o da escrita.
 fn discard(path: &Path) {
     let _ = fs::remove_file(path);
-    if cfg!(not(windows)) {
-        let _ = fs::remove_file(mark_stream(path));
-    }
+    remove_internet_mark(path);
 }
 
 /// Um caminho temporário, ainda inexistente, na mesma pasta de `path` — a mesma pasta é o

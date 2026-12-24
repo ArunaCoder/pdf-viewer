@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { decodeText } from "./attachments";
 import { errorMessage, IpcFailure, toFailure } from "./ipc";
 import { comboOf } from "./shortcuts";
-import { cycleIndex, indexAfterClose, insertionIndex } from "./tab-order";
+import { cycleIndex, indexAfterClose, insertionIndex, restoredOrder } from "./tab-order";
 
 describe("ordem das abas", () => {
   it("ativa a da direita ao fechar, ou a da esquerda quando era a última", () => {
@@ -18,9 +18,28 @@ describe("ordem das abas", () => {
     expect(cycleIndex(0, 0, 1)).toBe(0);
   });
 
+  const file = (id: number) => ({ id, parentId: null });
+  const attachment = (id: number, parentId: number) => ({ id, parentId });
+
   it("põe o anexo aberto ao lado do documento de onde ele saiu", () => {
-    expect(insertionIndex(1, 4)).toBe(2);
-    expect(insertionIndex(null, 4)).toBe(4);
+    const tabs = [file(1), file(2), file(3)];
+    expect(insertionIndex(attachment(4, 2), tabs)).toBe(2);
+    expect(insertionIndex(attachment(4, 9), tabs)).toBe(3);
+  });
+
+  it("põe o arquivo na ordem em que foi pedido, mesmo que abra por último", () => {
+    expect(insertionIndex(file(2), [file(1), attachment(5, 1), file(3)])).toBe(2);
+    expect(insertionIndex(file(6), [file(1), attachment(5, 1), file(3)])).toBe(3);
+    expect(insertionIndex(file(1), [file(2)])).toBe(0);
+  });
+
+  it("devolve as abas de antes da recarga, com o que abriu no meio dela", () => {
+    const documents = [file(1), file(2), attachment(3, 1), file(4)];
+    const ids = (order: number[]) =>
+      restoredOrder(documents, { order, active: null }).map((info) => info.id);
+    expect(ids([2, 1, 3])).toEqual([2, 1, 3, 4]);
+    expect(ids([])).toEqual([1, 3, 2, 4]);
+    expect(ids([7, 4, 3, 2, 1])).toEqual([4, 3, 2, 1]);
   });
 });
 

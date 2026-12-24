@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Violeta PDF",
         "width": 1360,
         "height": 900,
@@ -38,6 +39,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "windows": {
+      "minimumWebview2Version": "147.0.0.0"
+    },
     "fileAssociations": [
       {
         "ext": ["pdf"],

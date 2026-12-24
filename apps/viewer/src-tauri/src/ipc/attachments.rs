@@ -232,8 +232,8 @@ fn save_one_into(
     Ok((file, extracted.integrity))
 }
 
-/// Abre o anexo com o programa padrão do sistema, a partir de uma cópia na pasta própria do
-/// app, e devolve o que a conferência dele concluiu.
+/// Abre o anexo com o programa padrão do sistema, a partir de uma cópia somente leitura na
+/// pasta própria do app (vide `opened_copies`), e devolve o que a conferência dele concluiu.
 ///
 /// A régua é a de [`authorize_open`], e vale aqui, e não no webview, porque é aqui que o
 /// arquivo é entregue ao sistema. Sem a marca de "veio da internet" ele também não abre: é
@@ -254,22 +254,18 @@ pub async fn open_attachment_externally<R: Runtime>(
         authorize_open(&name, confirmed)?;
         let extracted = index.extract(attachment.id, ExtractLimits::default())?;
         warn_on_integrity(attachment, extracted.integrity);
-        // Uma pasta por anexo: dois anexos de mesmo nome não se sobrescrevem abertos.
-        let dir = state.opened_dir.join(format!("{document_id}-{attachment_id}"));
-        std::fs::create_dir_all(&dir)
-            .map_err(|error| IpcError::io("preparing the opened attachments folder", &error))?;
-        let file = write_downloaded(&dir.join(name.as_str()), &extracted.bytes)
-            .map_err(|error| IpcError::io("writing the attachment to open", &error))?;
-        if !file.is_marked {
-            // A cópia sem marca não fica na pasta à espera de outro que a abra.
-            let _ = std::fs::remove_file(&file.path);
-            return Err(IpcError::new(
-                IpcErrorCode::DownloadMarkFailed,
-                format!("{name} could not be marked as downloaded"),
-            ));
-        }
+        let path = state
+            .opened_copies
+            .place((document_id, attachment_id), &name, &extracted.bytes)
+            .map_err(|error| IpcError::io("writing the attachment to open", &error))?
+            .ok_or_else(|| {
+                IpcError::new(
+                    IpcErrorCode::DownloadMarkFailed,
+                    format!("{name} could not be marked as downloaded"),
+                )
+            })?;
         app.opener()
-            .open_path(file.path.to_string_lossy(), None::<&str>)
+            .open_path(path.to_string_lossy(), None::<&str>)
             .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("opening the attachment: {error}")))?;
         Ok(extracted.integrity.into())
     })
