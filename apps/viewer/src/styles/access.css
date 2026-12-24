@@ -1,0 +1,90 @@
+/* ── Preferências de acessibilidade do sistema ───────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  /* As duas têm duração própria, fora dos tokens, e uma não termina nunca. */
+  .hero-mark,
+  .attachments-button.has-attachments {
+    animation: none;
+  }
+
+  .btn:active:not(:disabled),
+  .attachment:hover,
+  .recent-item:hover {
+    transform: none;
+  }
+
+  /* O giro diz que há trabalho em andamento; devagar, continua dizendo. */
+  .spinner,
+  .btn.busy::before {
+    animation-duration: 2.4s;
+  }
+}
+
+/* No alto contraste do Windows o sistema troca as cores e apaga fundo, sombra e degradê. O
+ * que a interface só dizia com eles — onde está o foco, o que está ligado, qual é o atual —
+ * passa a ser dito com contorno e com as cores de seleção do sistema. */
+@media (forced-colors: active) {
+  :focus-visible,
+  .menu-item:focus,
+  .page-input:focus,
+  .input:focus,
+  .search-box:has(.search-input:focus) {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+
+  .menu-item:focus,
+  .tab:focus-visible,
+  .viewer-container:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .btn.active,
+  .tab.active,
+  .segment.active,
+  .menu-item.checked,
+  .outline-item[aria-selected="true"],
+  .thumb.current .thumb-label,
+  .attachments-button.active {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .tab.active .tab-icon,
+  .segment.active > svg {
+    color: inherit;
+  }
+
+  .thumb.current .thumb-frame,
+  .attachment.revealed {
+    outline: 3px solid Highlight;
+  }
+
+  /* A borda transparente do sistema de botões vira o contorno deles. */
+  .btn,
+  .badge,
+  .toast,
+  .toolbar-note:not(:empty) {
+    border: 1px solid ButtonBorder;
+  }
+
+  .btn:disabled,
+  .menu-item:disabled {
+    opacity: 1;
+    color: GrayText;
+  }
+
+  /* Letra pintada com degradê fica transparente quando o degradê some. */
+  .brand-name,
+  .hero-title span {
+    background: none;
+    color: CanvasText;
+  }
+
+  .input[aria-invalid="true"],
+  .page-input[aria-invalid="true"],
+  .search-box.not-found {
+    border-style: dashed;
+  }
+}

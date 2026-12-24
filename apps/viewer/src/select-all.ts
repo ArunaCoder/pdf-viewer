@@ -15,23 +15,3 @@ export function selectionEdge(): HTMLElement {
     attrs: { "aria-hidden": "true" },
   });
 }
-
-/** Ctrl+A fora de campo e de diálogo: seleciona o que `selectAll` disser, e nada da casca. */
-export function installSelectAll(selectAll: () => void): void {
-  window.addEventListener("keydown", (event) => {
-    const { ctrlKey, metaKey, shiftKey, altKey, key, target, defaultPrevented } = event;
-    if (defaultPrevented || key.toLowerCase() !== "a") return;
-    if (!(ctrlKey || metaKey) || shiftKey || altKey || isEditable(target)) return;
-    if (document.querySelector("dialog[open]")) return;
-    event.preventDefault();
-    selectAll();
-  });
-}
-
-function isEditable(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLElement && target.isContentEditable)
-  );
-}

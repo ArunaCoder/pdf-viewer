@@ -6,6 +6,7 @@
 import { AttachmentsPanel } from "./attachments";
 import { askPassword, showProperties } from "./dialogs";
 import { el } from "./dom";
+import { formatBytes } from "./format";
 import { icon } from "./icons";
 import {
   type DocumentInfo,
@@ -47,6 +48,12 @@ export interface ViewState {
   nightMode: boolean;
   attachmentCount: number | null;
   attachmentsFailed: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  /** O rótulo da página atual (`iv`), quando o documento os tem. */
+  pageLabel: string | null;
+  /** Se o documento tem texto; `null` enquanto não se sabe. */
+  hasText: boolean | null;
   find: { status: FindStatus; current: number; total: number };
 }
 
@@ -78,6 +85,7 @@ export class DocumentView {
   private readonly findController: PDFFindController;
   private readonly viewer: PDFViewer;
   private readonly panel: AttachmentsPanel;
+  private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
   private loadingTask: PDFDocumentLoadingTask | null = null;
   private pdf: PDFDocumentProxy | null = null;
@@ -85,6 +93,10 @@ export class DocumentView {
   private password: string | null = null;
   private lastQuery = "";
   private destroyed = false;
+  /** Acaba com a aba: o que ainda perguntava algo sobre o documento desiste. */
+  private readonly lifetime = new AbortController();
+  /** Tira da tela o aviso de que há anexos. */
+  private dismissNotice: (() => void) | null = null;
 
   constructor(
     readonly info: DocumentInfo,
@@ -104,6 +116,10 @@ export class DocumentView {
       nightMode: false,
       attachmentCount: null,
       attachmentsFailed: false,
+      canGoBack: false,
+      canGoForward: false,
+      pageLabel: null,
+      hasText: null,
       find: { status: "idle", current: 0, total: 0 },
     };
     const viewerElement = el("div", { class: "pdfViewer" });
@@ -112,13 +128,17 @@ export class DocumentView {
       { class: "viewer-container", attrs: { tabindex: "0", "aria-label": "Documento" } },
       [selectionEdge(), viewerElement, selectionEdge()],
     );
+    this.loadingNote = el("div", { class: "load-note", attrs: { role: "status" } }, [
+      el("span", { class: "spinner" }),
+      el("span", { text: `Abrindo ${info.name} · ${formatBytes(info.size)}` }),
+    ]);
     this.panel = new AttachmentsPanel(
       { documentId: info.id, openDocument: (opened) => host.openDocument(opened) },
       () => this.setDrawer(false),
     );
     this.root = el("section", { class: "workspace", dataset: { doc: String(info.id) } }, [
       this.sidebarSlot,
-      el("div", { class: "viewer-wrap" }, [this.container]),
+      el("div", { class: "viewer-wrap" }, [this.container, this.loadingNote]),
       this.panel.root,
     ]);
 
@@ -155,7 +175,8 @@ export class DocumentView {
       this.loadingTask = task;
       task.onPassword = (update: (password: string) => void, reason: number) => {
         const retry = reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD;
-        void askPassword(this.info.name, retry).then((password) => {
+        void askPassword(this.info.name, retry, this.lifetime.signal).then((password) => {
+          if (this.destroyed) return;
           if (password === null) {
             this.host.close(this);
             return;
@@ -171,9 +192,14 @@ export class DocumentView {
       }
       this.pdf = pdf;
       this.viewer.setDocument(pdf);
+      // A primeira página ilegível falha aqui, depois de o documento já ter sido aceito.
+      this.viewer.pagesPromise?.catch((error: unknown) => {
+        if (!this.destroyed) this.showLoadError(error);
+      });
       this.linkService.setDocument(pdf, null);
       this.state.pages = pdf.numPages;
       this.state.loaded = true;
+      this.loadingNote.remove();
       this.sidebar = new Sidebar(pdf, {
         goToPage: (page) => this.goToPage(page),
         goToDestination: (dest) => void this.linkService.goToDestination(dest as string),
@@ -181,10 +207,10 @@ export class DocumentView {
       });
       this.sidebarSlot.append(this.sidebar.root);
       this.host.changed(this);
-      this.container.focus({ preventScroll: true });
       void this.loadAttachments();
     } catch (error) {
       if (this.destroyed) return;
+      this.panel.setFailure(toFailure(isIpcFailure(error) ? error : UNREADABLE));
       this.showLoadError(error);
     }
   }
@@ -197,10 +223,14 @@ export class DocumentView {
       this.state.attachmentCount = listing.attachments.length;
       if (listing.attachments.length > 0) {
         const count = listing.attachments.length;
-        toast("info", `${this.info.name} tem ${count === 1 ? "1 anexo" : `${count} anexos`}.`, {
-          label: "Ver anexos",
-          run: () => this.setDrawer(true),
-        });
+        this.dismissNotice = toast(
+          "info",
+          `${this.info.name} tem ${count === 1 ? "1 anexo" : `${count} anexos`}.`,
+          {
+            label: "Ver anexos",
+            run: () => this.setDrawer(true),
+          },
+        );
       }
     } catch (error) {
       if (this.destroyed) return;
@@ -212,14 +242,17 @@ export class DocumentView {
   }
 
   private showLoadError(error: unknown): void {
+    this.loadingNote.remove();
+    this.state.loaded = false;
+    this.host.changed(this);
     const invalid = error instanceof pdfjsLib.InvalidPDFException;
     const message = invalid
       ? "O arquivo está danificado ou não é um PDF válido."
-      : error instanceof Error && "code" in error
+      : isIpcFailure(error)
         ? toFailure(error).message
         : "Não foi possível abrir este documento.";
     this.container.replaceChildren(
-      el("div", { class: "load-error" }, [
+      el("div", { class: "load-error", attrs: { role: "alert" } }, [
         el("span", { class: "empty-icon" }, [icon("alert", 30)]),
         el("strong", { text: "Não foi possível abrir" }),
         el("p", { text: message }),
@@ -281,8 +314,23 @@ export class DocumentView {
         this.host.changed(this);
       },
     );
-    // O clipe de papel desenhado na página: o anexo dele está no painel.
-    bus.on("fileattachmentannotation", () => this.setDrawer(true));
+    // O pdf.js avisa quando desenha um clipe na página, não quando alguém o aciona: o gesto
+    // se escuta no elemento dele.
+    bus.on(
+      "fileattachmentannotation",
+      ({ source, filename }: { source: { container: HTMLElement }; filename: string }) => {
+        const reveal = (): void => this.revealClip(source.container, filename);
+        source.container.setAttribute("role", "button");
+        source.container.setAttribute("aria-label", `Ver o anexo ${filename}`);
+        source.container.addEventListener("click", reveal);
+        source.container.addEventListener("keydown", (event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          // O foco vai para o anexo; sem isto, a mesma tecla o abriria.
+          event.preventDefault();
+          reveal();
+        });
+      },
+    );
 
     // Link para fora do documento: o pdf.js o desenha como `<a href>`, e seguir o href
     // trocaria a janela do app por uma página da web. Ele é entregue ao Rust, que só abre
@@ -327,6 +375,22 @@ export class DocumentView {
     if (!this.state.loaded) return;
     const clamped = Math.min(Math.max(1, Math.round(page)), this.state.pages);
     this.viewer.currentPageNumber = clamped;
+  }
+
+  /** Vai à página do texto digitado; `false` quando não há página assim. */
+  goToLabel(text: string): boolean {
+    const page = /^\d+$/.test(text) ? Number(text) : 0;
+    if (page < 1 || page > this.state.pages) return false;
+    this.goToPage(page);
+    return true;
+  }
+
+  goBack(): void {
+    // Sem histórico de leitura, `canGoBack` é sempre falso, e não há aonde voltar.
+  }
+
+  goForward(): void {
+    // Idem.
   }
 
   nextPage(): void {
@@ -389,13 +453,25 @@ export class DocumentView {
   }
 
   setSidebar(open: boolean): void {
+    if (!open && this.sidebarSlot.contains(document.activeElement)) this.focus();
     this.state.sidebarOpen = open;
     this.applyLayout();
   }
 
   setDrawer(open: boolean): void {
+    // O painel que se fecha com o foco dentro o devolve ao documento.
+    if (!open && this.panel.root.contains(document.activeElement)) this.focus();
+    // Com a gaveta aberta, o convite para abri-la sobra.
+    if (open) this.dismissNotice?.();
     this.state.drawerOpen = open;
     this.applyLayout();
+  }
+
+  /** Abre a gaveta com o anexo do clipe da página em destaque. */
+  private revealClip(clip: HTMLElement, name: string): void {
+    const page = Number(clip.closest<HTMLElement>("[data-page-number]")?.dataset.pageNumber);
+    this.setDrawer(true);
+    this.panel.reveal({ name, page });
   }
 
   setNightMode(on: boolean): void {
@@ -433,6 +509,8 @@ export class DocumentView {
   /** Libera o pdf.js (worker, páginas, fontes) e os bytes do lado Rust. */
   async destroy(): Promise<void> {
     this.destroyed = true;
+    this.lifetime.abort();
+    this.dismissNotice?.();
     this.sidebar?.destroy();
     this.viewer.cleanup();
     this.viewer.setDocument(null);
@@ -443,6 +521,13 @@ export class DocumentView {
     this.pdf = null;
     this.root.remove();
   }
+}
+
+/** O que o painel de anexos diz do PDF que nem o pdf.js abriu. */
+const UNREADABLE = { code: "malformed_pdf", message: "the document failed to load" };
+
+function isIpcFailure(error: unknown): boolean {
+  return error instanceof Error && "code" in error;
 }
 
 function safeUrl(href: string): URL | null {

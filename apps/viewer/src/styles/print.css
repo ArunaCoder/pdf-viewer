@@ -118,13 +118,6 @@
   background: var(--gradient-brand);
 }
 
-/* A janela estreita não comporta mais um botão na barra; o item fica no menu. */
-@media (max-width: 860px) {
-  .print-button {
-    display: none;
-  }
-}
-
 /* ── O papel ─────────────────────────────────────────────────────────────── */
 
 #print-sheets {

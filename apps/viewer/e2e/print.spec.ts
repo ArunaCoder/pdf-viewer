@@ -167,9 +167,31 @@ test("Ctrl+P imprime uma folha por página, ajustada ao papel, e devolve tudo ao
   expect(await app.page.title()).toBe(title);
 });
 
+test("o diálogo começa na primeira escolha, e Esc o fecha e devolve o foco", async ({ app }) => {
+  await open(app, MIXED);
+  const { page } = app;
+  const button = page.getByRole("button", { name: "Imprimir", exact: true });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Imprimir" })).toBeVisible();
+  await expect(dialog(app).getByLabel("Todas (4 páginas)")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(dialog(app).getByLabel("Página atual (1)")).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(dialog(app)).toHaveCount(0);
+  await expect(button, "pelo teclado, ao botão que abriu").toBeFocused();
+
+  await button.click();
+  await expect(dialog(app)).toBeVisible();
+  await page.keyboard.press("Escape");
+  const container = app.workspace.locator(".viewer-container");
+  await expect(container, "pelo mouse, ao documento").toBeFocused();
+  expect(await printRequests(app)).toBe(0);
+});
+
 test("no tamanho real, cada folha tem o tamanho da sua página", async ({ app }) => {
   await open(app, MIXED);
-  await app.page.getByRole("button", { name: "Imprimir (Ctrl+P)" }).click();
+  await app.page.getByRole("button", { name: "Imprimir", exact: true }).click();
   await dialog(app).getByLabel("Tamanho real de cada página").check();
   await confirm(app);
   const pages = await printed(app.page);
@@ -247,7 +269,7 @@ test("o preenchido e a rotação vão para o papel; a leitura noturna, não", as
   await app.workspace.locator(".annotationLayer input").fill("José da Conceição");
   await app.page.getByRole("button", { name: "Girar à direita" }).click();
   await app.page.getByRole("button", { name: "Mais opções" }).click();
-  await app.page.getByRole("menuitemradio", { name: "Leitura noturna" }).click();
+  await app.page.getByRole("menuitemcheckbox", { name: "Leitura noturna" }).click();
   await expect(app.workspace).toHaveClass(/night/);
   await app.page.keyboard.press("Control+p");
   await confirm(app);

@@ -5,7 +5,7 @@
 // clique não faz nada.
 
 import type { DocumentView } from "./document-view";
-import { type MenuEntry, type MenuPoint, showMenu, toast } from "./ui";
+import { commandEntry, type MenuEntry, type MenuPoint, showMenu, toast } from "./ui";
 
 /** O que o menu pede à casca. */
 export interface ContextHost {
@@ -32,11 +32,7 @@ export function installContextMenu(host: ContextHost): void {
     if (entries.length === 0) return;
     const focused =
       document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
-    showMenu(
-      focused,
-      entries.map((entry) => returningFocus(entry, focused)),
-      pointer ?? besideFocus(target),
-    );
+    showMenu(focused, entries, pointer ?? besideFocus(target));
   });
 }
 
@@ -57,19 +53,10 @@ function entriesFor(target: Element, pointer: MenuPoint | null, host: ContextHos
   return pageEntries(view);
 }
 
-/** O item devolve o foco a quem o tinha antes de agir: copiar e colar valem para o foco. */
-function returningFocus(entry: MenuEntry, focused: HTMLElement): MenuEntry {
-  if (!("run" in entry)) return entry;
-  return {
-    ...entry,
-    run: () => {
-      focused.focus({ preventScroll: true });
-      entry.run();
-    },
-  };
-}
-
 // ── Os itens ────────────────────────────────────────────────────────────────
+
+// Copiar, recortar e colar são do navegador, e não comandos do app: por isso as teclas deles
+// estão escritas aqui, e não na tabela de `commands.ts`.
 
 function copyEntry(enabled: boolean): MenuEntry {
   return {
@@ -119,45 +106,23 @@ function pageEntries(view: DocumentView): MenuEntry[] {
   const scale = view.state.scaleValue;
   return [
     copyEntry(selectedText() !== ""),
-    { label: "Selecionar tudo", shortcut: "Ctrl+A", run: () => view.selectAll() },
+    commandEntry("selectAll", { run: () => view.selectAll() }),
     { separator: true },
-    {
-      label: "Ajustar à largura",
+    commandEntry("fitWidth", {
       icon: "fit-width",
       checked: scale === "page-width",
       run: () => view.setScale("page-width"),
-    },
-    {
-      label: "Página inteira",
+    }),
+    commandEntry("fitPage", {
       icon: "fit-page",
       checked: scale === "page-fit",
       run: () => view.setScale("page-fit"),
-    },
-    {
-      label: "Girar à direita",
-      icon: "rotate-cw",
-      shortcut: "Ctrl+R",
-      run: () => view.rotate(90),
-    },
-    {
-      label: "Girar à esquerda",
-      icon: "rotate-ccw",
-      shortcut: "Ctrl+Shift+R",
-      run: () => view.rotate(-90),
-    },
+    }),
+    commandEntry("rotateRight", { icon: "rotate-cw", run: () => view.rotate(90) }),
+    commandEntry("rotateLeft", { icon: "rotate-ccw", run: () => view.rotate(-90) }),
     { separator: true },
-    {
-      label: "Imprimir…",
-      icon: "printer",
-      shortcut: "Ctrl+P",
-      run: () => void view.print(),
-    },
-    {
-      label: "Propriedades",
-      icon: "info",
-      shortcut: "Ctrl+D",
-      run: () => void view.properties(),
-    },
+    commandEntry("print", { icon: "printer", run: () => void view.print() }),
+    commandEntry("properties", { icon: "info", run: () => void view.properties() }),
   ];
 }
 
@@ -188,12 +153,7 @@ function fieldEntries(field: TextField): MenuEntry[] {
       run: () => void paste(field),
     },
     { separator: true },
-    {
-      label: "Selecionar tudo",
-      shortcut: "Ctrl+A",
-      disabled: field.value === "",
-      run: () => field.select(),
-    },
+    commandEntry("selectAll", { disabled: field.value === "", run: () => field.select() }),
   ];
 }
 

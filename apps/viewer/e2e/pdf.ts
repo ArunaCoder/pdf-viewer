@@ -1,7 +1,7 @@
 // Um gerador mínimo de PDF para os testes de interface: cada cenário monta o documento de
 // que precisa em memória, sem arquivo binário no repositório e sem dependência nova.
 
-import { permissionsTrailer } from "./permissions";
+import { encryptionTrailer } from "./encryption";
 
 export interface Rect {
   x: number;
@@ -28,6 +28,8 @@ export interface PageSpec {
   notes?: Array<{ rect: Rect; text: string }>;
   /** Clipes de arquivo desenhados na página. */
   clips?: Array<{ rect: Rect; name: string }>;
+  /** A árvore cita a página, mas ela não está no arquivo: ninguém consegue lê-la. */
+  missing?: boolean;
   /** Uma fotografia de página inteira, que não se comprime como texto. */
   photo?: boolean;
 }
@@ -44,7 +46,9 @@ export interface PdfSpec {
   /** O dicionário `/PageLabels` já escrito, por exemplo `<< /Nums [0 << /S /r >>] >>`. */
   pageLabels?: string;
   title?: string;
-  /** As permissões do autor, o valor `/P` do PDF; o documento abre sem pedir senha. */
+  /** A senha que abre o documento. */
+  password?: string;
+  /** As permissões do autor, o valor `/P` do PDF; sozinhas, o documento abre sem pedir senha. */
   permissions?: number;
 }
 
@@ -198,10 +202,8 @@ export function buildPdf(spec: PdfSpec): Buffer {
       `<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 ${font} 0 R >> ${images} >> /Contents ${content} 0 R /Annots [${annotations.map((id) => `${id} 0 R`).join(" ")}] >>`,
     );
   });
-  table.set(
-    tree,
-    `<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] >>`,
-  );
+  const kids = pageIds.map((id, index) => `${spec.pages[index]?.missing ? 9999 : id} 0 R`);
+  table.set(tree, `<< /Type /Pages /Count ${pageIds.length} /Kids [${kids.join(" ")}] >>`);
   const parts = [`/Type /Catalog /Pages ${tree} 0 R`];
   if (spec.outline && spec.outline.length > 0) {
     const outline = table.reserve();
@@ -218,8 +220,8 @@ export function buildPdf(spec: PdfSpec): Buffer {
   }
   table.set(catalog, `<< ${parts.join(" ")} >>`);
   const info = table.add(`<< /Title ${literal(spec.title ?? "Documento de teste")} >>`);
-  const trailer = spec.permissions === undefined ? "" : permissionsTrailer(spec.permissions);
-  return table.serialize(catalog, info, trailer);
+  const protectedFile = spec.password !== undefined || spec.permissions !== undefined;
+  return table.serialize(catalog, info, protectedFile ? encryptionTrailer(spec) : "");
 }
 
 /** Um documento de `count` páginas de texto; cada uma diz `<name>, página <n>`. */

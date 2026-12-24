@@ -152,6 +152,20 @@ test("Ctrl+A seleciona o documento ativo, e não a interface", async ({ app }) =
   await expect(search, "no campo, o Ctrl+A é do campo").toHaveValue("x");
 });
 
+test("Ctrl+A não seleciona a interface com um menu aberto nem sem documento", async ({ app }) => {
+  const selected = () => app.page.evaluate(() => document.getSelection()?.toString() ?? "");
+  await open(app, { pages: [{ lines: ["texto"] }] });
+  await app.page.getByRole("button", { name: "Mais opções" }).click();
+  await expect(menu(app)).toBeVisible();
+  await app.page.keyboard.press("Control+a");
+  expect(await selected()).toBe("");
+  await app.page.keyboard.press("Escape");
+  await app.page.keyboard.press("Control+w");
+  await expect(app.page.locator(".welcome")).toBeVisible();
+  await app.page.keyboard.press("Control+a");
+  expect(await selected()).toBe("");
+});
+
 test("o clique direito em outro ponto leva o menu para lá", async ({ app }) => {
   await open(app, { pages: [{ lines: ["texto"] }] });
   await app.page.mouse.click(600, 500, { button: "right" });
@@ -270,6 +284,10 @@ for (const key of ["Shift+F10", "ContextMenu"]) {
     await expect(container).toBeFocused();
     await app.page.keyboard.press(key);
     await expect(items(app)).toContainText(["Selecionar tudo", "Imprimir…"]);
+    const focused = app.page.locator(".menu-item:focus .menu-label");
+    await expect(focused, "o primeiro que se pode escolher").toHaveText("Selecionar tudo");
+    await app.page.keyboard.press("ArrowDown");
+    await expect(focused).toHaveText("Ajustar à largura");
     await app.page.keyboard.press("Escape");
     await expect(menu(app)).toHaveCount(0);
     await expect(container).toBeFocused();

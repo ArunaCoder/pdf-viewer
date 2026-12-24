@@ -4,7 +4,13 @@
 
 import { test as base, expect, type Page } from "@playwright/test";
 
-import type { AttachmentListing, DocumentInfo, OpenOutcome, RecentEntry } from "../src/ipc";
+import type {
+  Attachment,
+  AttachmentListing,
+  DocumentInfo,
+  OpenOutcome,
+  RecentEntry,
+} from "../src/ipc";
 
 export { expect };
 
@@ -22,6 +28,10 @@ export interface LaunchOptions {
   responses?: Record<string, unknown>;
   /** Comandos que falham, com o código do erro. */
   failures?: Record<string, string>;
+  /** Comandos que demoram, em milissegundos. */
+  delays?: Record<string, number>;
+  /** Se espera a primeira página; não, quando o cenário é o que vem antes dela. */
+  waitForPage?: boolean;
 }
 
 export interface IpcCall {
@@ -35,6 +45,7 @@ interface MockSetup {
   recent: RecentEntry[];
   responses: Record<string, unknown>;
   failures: Record<string, string>;
+  delays: Record<string, number>;
 }
 
 declare global {
@@ -89,6 +100,8 @@ function installFakeRust(setup: MockSetup): void {
   };
   const invoke = async (command: string, args: Record<string, unknown> = {}): Promise<unknown> => {
     window.ipcCalls.push({ command, args });
+    const delay = setup.delays[command];
+    if (delay !== undefined) await new Promise((resolve) => setTimeout(resolve, delay));
     const code = setup.failures[command];
     if (code !== undefined) throw { code, message: "simulated failure" };
     if (command in setup.responses) return setup.responses[command];
@@ -114,6 +127,25 @@ function installFakeRust(setup: MockSetup): void {
   });
 }
 
+/** Um anexo da lista que o Rust simulado devolve; cada cenário diz só o que lhe importa. */
+export function attachment(fields: Partial<Attachment> = {}): Attachment {
+  return {
+    id: 1,
+    name: "nota.xml",
+    description: null,
+    mimeType: "text/xml",
+    declaredSize: 2048,
+    created: null,
+    modified: null,
+    hasChecksum: false,
+    relationship: null,
+    origin: { kind: "document" },
+    kind: "text",
+    executable: false,
+    ...fields,
+  };
+}
+
 /** O app aberto, com os atalhos que os cenários repetem. */
 export class ViewerApp {
   /** Erros do webview durante o teste; todo cenário termina conferindo que não houve. */
@@ -128,6 +160,8 @@ export class ViewerApp {
     recent = [],
     responses = {},
     failures = {},
+    delays = {},
+    waitForPage = documents.length > 0,
   }: LaunchOptions = {}): Promise<void> {
     const opened: DocumentInfo[] = documents.map(({ name, bytes }, index) => ({
       id: index + 1,
@@ -152,9 +186,10 @@ export class ViewerApp {
       recent,
       responses,
       failures,
+      delays,
     });
     await this.page.goto("/");
-    if (documents.length > 0) await this.waitForPage();
+    if (waitForPage) await this.waitForPage();
   }
 
   /** A área do documento da aba ativa. */
