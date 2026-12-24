@@ -66,6 +66,10 @@
   --gradient-brand-soft: linear-gradient(135deg, rgb(124 58 237 / 0.22), rgb(217 70 239 / 0.14));
   --badge: #a21caf;
 
+  /* ── Busca: o fundo de cada ocorrência no texto, e o da ocorrência atual ── */
+  --match: rgb(168 85 247 / 0.32);
+  --match-current: rgb(217 70 239 / 0.62);
+
   /* ── Papel: a folha da prévia de documento, clara nos dois temas, como a página do PDF ── */
   --paper: #ffffff;
   --paper-text: #1c1230;

@@ -69,6 +69,16 @@
     color: MarkText;
   }
 
+  ::highlight(preview-match) {
+    background-color: Mark;
+    color: MarkText;
+  }
+
+  ::highlight(preview-match-current) {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
   .thumb.current .thumb-frame,
   .comment-row.current,
   .attachment.revealed {

@@ -51,6 +51,7 @@ import { comboOf } from "./shortcuts";
 import { showShortcuts } from "./shortcuts-dialog";
 import { cycleIndex, indexAfterClose, insertionIndex, restoredOrder } from "./tab-order";
 import { TabStrip } from "./tab-strip";
+import type { Term } from "./text-search";
 import { currentTheme, watchTheme } from "./theme";
 import { Toolbar, type ToolbarActions } from "./toolbar";
 import {
@@ -261,14 +262,16 @@ export class App {
   }
 
   /** A aba do documento: a que já existe, se ele já está aberto, ou uma nova. */
-  private add(info: DocumentInfo, activate: boolean): void {
+  private add(info: DocumentInfo, activate: boolean, found: Term | null = null): void {
     this.countDelivery(info);
     const open = this.views.find((view) => view.info.id === info.id);
     const tabs = this.views.map((view) => view.info);
     const view = open ?? this.insert(info, insertionIndex(info, tabs));
+    // Antes de a aba vir à frente, que é quando a barra lê dela o termo.
+    if (found) view.findFromStart(found);
     if (activate || !this.active) this.activate(view);
     else void this.refresh();
-    if (!open && activate) void this.tellResumed(view);
+    if (!open && activate && !found) void this.tellResumed(view);
   }
 
   /** O documento que não abre na primeira página diz por quê, e como ir a ela. */
@@ -292,7 +295,7 @@ export class App {
 
   private insert(info: DocumentInfo, index: number): DocumentView {
     const view = new DocumentView(info, {
-      openDocument: (opened) => this.add(opened, true),
+      openDocument: (opened, found) => this.add(opened, true, found),
       changed: (changed) => this.changed(changed),
       close: (closing) => void this.close(closing),
       activate: (chosen) => this.activate(chosen),

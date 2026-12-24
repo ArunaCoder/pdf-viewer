@@ -10,6 +10,7 @@ import type {
   Bookmark,
   ChosenFile,
   DocumentInfo,
+  DocumentPreview,
   ReadingView,
   RecentEntry,
   RecentState,
@@ -39,6 +40,20 @@ export interface FakeDocument {
   view?: ReadingView;
 }
 
+/** O que há dentro de um anexo, e como o Rust simulado o entrega. */
+export interface FakeContent {
+  /** O arquivo, quando é PDF ou texto. */
+  bytes?: Buffer;
+  /** O `.docx` ou `.odt`, já lido. */
+  document?: DocumentPreview;
+  /** O código do erro com que a leitura para a busca falha. */
+  failure?: string;
+  /** Quanto a leitura para a busca demora, em milissegundos. */
+  delay?: number;
+  /** Só uma parte dele foi recuperada de dentro do PDF. */
+  damaged?: boolean;
+}
+
 /** Um recente que o Rust simulado lista; sem `state`, o arquivo está no lugar. */
 export interface FakeRecent {
   name: string;
@@ -50,6 +65,8 @@ export interface FakeRecent {
 
 export interface LaunchOptions {
   documents?: FakeDocument[];
+  /** O conteúdo dos anexos, pelo id de cada um. */
+  contents?: Record<number, FakeContent>;
   recent?: FakeRecent[];
   /** Os PDFs que a pessoa escolhe, de uma vez, no seletor de juntar. */
   toJoin?: Array<{ name: string; bytes: Buffer }>;
@@ -90,6 +107,8 @@ interface MockSetup {
   listings: Record<number, AttachmentListing>;
   signatures: Record<number, Signature[]>;
   emptyListing: AttachmentListing;
+  /** Os bytes vêm de `/__content/<id>`; aqui fica o resto. */
+  contents: Record<number, Omit<FakeContent, "bytes"> & { size: number }>;
   bookmarks: Record<number, Bookmark[]>;
   /** Os documentos que vieram de um arquivo, e não de um anexo. */
   files: number[];
@@ -158,6 +177,18 @@ function installFakeRust(setup: MockSetup): void {
   };
   const remembers = (id: number): boolean =>
     settings.privacy.rememberDocuments && !forgotten.has(id) && setup.files.includes(id);
+  const contentBytes = async (id: unknown): Promise<ArrayBuffer> =>
+    (await fetch(`/__content/${String(id)}`)).arrayBuffer();
+  /** O anexo como a busca o lê: no tempo dele, e com a falha dele. */
+  const readForSearch = async (id: unknown) => {
+    const content = setup.contents[Number(id)];
+    if (content?.delay !== undefined) {
+      const { delay } = content;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    if (content?.failure) throw { code: content.failure, message: "simulated failure" };
+    return content;
+  };
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     start_session: () => ({
       ...setup.session,
@@ -218,8 +249,30 @@ function installFakeRust(setup: MockSetup): void {
       return response.arrayBuffer();
     },
     list_attachments: ({ documentId }) => setup.listings[Number(documentId)] ?? setup.emptyListing,
-    attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
-    verify_attachment: () => ({ status: "not_declared" }),
+    attachment_bytes: async ({ attachmentId }) =>
+      setup.contents[Number(attachmentId)]
+        ? contentBytes(attachmentId)
+        : new TextEncoder().encode("<nota/>").buffer,
+    attachment_document_preview: ({ attachmentId }) =>
+      setup.contents[Number(attachmentId)]?.document,
+    searchable_bytes: async ({ attachmentId }) => {
+      await readForSearch(attachmentId);
+      return contentBytes(attachmentId);
+    },
+    searchable_document: async ({ attachmentId }) => (await readForSearch(attachmentId))?.document,
+    verify_attachment: ({ attachmentId }) => ({
+      status: setup.contents[Number(attachmentId)]?.damaged ? "damaged" : "not_declared",
+    }),
+    open_attachment_as_document: ({ documentId, attachmentId }) => ({
+      id: 100 + Number(attachmentId),
+      name:
+        setup.listings[Number(documentId)]?.attachments.find(({ id }) => id === attachmentId)
+          ?.name ?? "anexo.pdf",
+      size: setup.contents[Number(attachmentId)]?.size ?? 0,
+      path: null,
+      parentId: documentId,
+      view: null,
+    }),
     list_bookmarks: ({ documentId }) => ({
       bookmarks: setup.bookmarks[Number(documentId)] ?? [],
       kept: remembers(Number(documentId)),
@@ -362,6 +415,7 @@ export class ViewerApp {
 
   async launch({
     documents = [],
+    contents = {},
     recent = [],
     toJoin = [],
     settings = {},
@@ -392,7 +446,13 @@ export class ViewerApp {
     const signatures = Object.fromEntries(
       documents.map(({ signatures: found }, index) => [index + 1, found ?? []]),
     );
-    await this.serve("__document", (id) => documents[id - 1]);
+    const contentOf = (id: number) => {
+      const bytes = contents[id]?.bytes;
+      return bytes && { bytes };
+    };
+    // O anexo aberto em aba tem o id dele mais cem.
+    await this.serve("__document", (id) => documents[id - 1] ?? contentOf(id - 100));
+    await this.serve("__content", contentOf);
     await this.serve("__chosen", (id) => toJoin[id]);
     await this.page.route("**/__image", (route) => route.fulfill({ body: image }));
     await this.page.addInitScript(installFakeRust, {
@@ -410,6 +470,12 @@ export class ViewerApp {
       listings,
       signatures,
       emptyListing: listing(),
+      contents: Object.fromEntries(
+        Object.entries(contents).map(([id, { bytes, ...rest }]) => [
+          id,
+          { ...rest, size: bytes?.length ?? 0 },
+        ]),
+      ),
       files: this.infos.filter(({ path }) => path !== null).map(({ id }) => id),
       bookmarks: Object.fromEntries(
         documents.map(({ bookmarks: found }, index) => [index + 1, found ?? []]),

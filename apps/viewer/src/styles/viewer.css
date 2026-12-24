@@ -133,8 +133,8 @@
 }
 
 .viewer-container .textLayer .highlight {
-  --highlight-bg-color: rgb(168 85 247 / 0.32);
-  --highlight-selected-bg-color: rgb(217 70 239 / 0.62);
+  --highlight-bg-color: var(--match);
+  --highlight-selected-bg-color: var(--match-current);
 }
 
 /* O balão do comentário: a cor de fundo vem da anotação, sempre clara; por isso o texto usa a

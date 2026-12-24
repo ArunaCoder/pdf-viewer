@@ -1,10 +1,11 @@
 // A lista de anexos na tela: uma grade que é uma parada só do Tab. As setas andam pelas linhas e
 // pelos botões de cada uma, e só existem no DOM as linhas à vista e a do teclado.
 
-import type { ListRow } from "./attachment-list";
+import type { ListRow, RowHit } from "./attachment-list";
 import { isBlocked, RUNS_CODE } from "./attachment-notes";
 import { attachmentIcon } from "./attachment-preview";
 import { el } from "./dom";
+import { excerptLine } from "./find-panel";
 import { attachmentMeta, countLabel, splitFileName, typeLabel } from "./format";
 import { oncePerFrame } from "./frame";
 import { icon } from "./icons";
@@ -26,9 +27,13 @@ export interface GridHost {
   selectShown(): void;
 }
 
-/** A altura de uma linha, com o espaço até a seguinte, e a da que tem lugar para a descrição. */
+/**
+ * A altura de uma linha, com o espaço até a seguinte; a da que tem lugar para a descrição; e a
+ * da que tem lugar para o trecho que a busca achou.
+ */
 const ROW = 62;
 const DESCRIBED_ROW = 80;
+const HIT_ROW = 102;
 
 /** Quantas linhas além das visíveis já ficam prontas, para a rolagem não mostrar vazio. */
 const OVERSCAN = 3;
@@ -91,26 +96,46 @@ export class AttachmentGrid {
   show(rows: ListRow[], selectable: boolean): void {
     const current = this.idAt(this.active);
     const focused = this.root.contains(document.activeElement);
+    this.reuse(rows, selectable === this.selectable);
     this.rows = rows;
     this.selectable = selectable;
     this.stops = rows.flatMap(({ kind }, index) => (kind === "attachment" ? [index] : []));
     this.active = this.indexOf(current) ?? this.stops[0] ?? -1;
     this.late = null;
     if (!selectable && this.cell === "select") this.cell = "name";
-    const described = rows.some(
-      (row) => row.kind === "attachment" && row.attachment.description !== null,
-    );
-    this.rowHeight = described ? DESCRIBED_ROW : ROW;
+    this.rowHeight = heightFor(rows);
     this.root.style.setProperty("--row", `${this.rowHeight}px`);
     this.root.style.height = `${contentHeight(rows.length, this.rowHeight)}px`;
     this.root.hidden = rows.length === 0;
     this.root.setAttribute("aria-rowcount", String(rows.length));
     if (selectable) this.root.setAttribute("aria-multiselectable", "true");
     else this.root.removeAttribute("aria-multiselectable");
-    this.drawn.clear();
-    this.root.replaceChildren();
     this.draw();
-    if (focused) this.cellAt(this.active)?.focus({ preventScroll: true });
+    if (focused && !this.root.contains(document.activeElement)) {
+      this.cellAt(this.active)?.focus({ preventScroll: true });
+    }
+  }
+
+  /**
+   * Leva para a posição nova o que já está desenhado e continua igual. A busca refaz a lista a
+   * cada anexo que termina: a linha recriada debaixo do mouse perderia o clique que começou nela.
+   */
+  private reuse(rows: ListRow[], sameCells: boolean): void {
+    const before = new Map<Attachment, { hit: RowHit | null; node: HTMLElement }>();
+    for (const [index, node] of this.drawn) {
+      const row = this.rows[index];
+      if (sameCells && row?.kind === "attachment") before.set(row.attachment, { ...row, node });
+      else node.remove();
+    }
+    this.drawn.clear();
+    rows.forEach((row, index) => {
+      const old = row.kind === "attachment" ? before.get(row.attachment) : undefined;
+      if (row.kind !== "attachment" || !old || old.hit !== row.hit) return;
+      before.delete(row.attachment);
+      old.node.setAttribute("aria-rowindex", String(index + 1));
+      this.drawn.set(index, old.node);
+    });
+    for (const { node } of before.values()) node.remove();
   }
 
   /** Os anexos da lista, na ordem em que aparecem. */
@@ -227,13 +252,15 @@ export class AttachmentGrid {
   private build(index: number): HTMLElement {
     const row = this.rows[index];
     const node =
-      row?.kind === "attachment" ? this.attachmentRow(row.attachment) : folderRow(row ?? null);
+      row?.kind === "attachment"
+        ? this.attachmentRow(row.attachment, row.hit)
+        : folderRow(row ?? null);
     node.setAttribute("aria-rowindex", String(index + 1));
     this.drawn.set(index, node);
     return node;
   }
 
-  private attachmentRow(attachment: Attachment): HTMLElement {
+  private attachmentRow(attachment: Attachment, hit: RowHit | null): HTMLElement {
     const { id, name, description, folder } = attachment;
     const blocked = isBlocked(attachment);
     const about = `${this.prefix}-${id}`;
@@ -288,7 +315,8 @@ export class AttachmentGrid {
               folder.length > 0
                 ? el("span", { class: "visually-hidden", text: `, na pasta ${folder.join(", ")}` })
                 : null,
-              description === null
+              ...(hit === null ? [] : hitLines(hit)),
+              description === null || hit !== null
                 ? null
                 : el("span", { class: "attachment-desc", text: description }),
             ]),
@@ -406,6 +434,26 @@ export class AttachmentGrid {
     const names = this.stops.map((stop) => this.attachmentAt(stop)?.name ?? "");
     this.focusAt(this.stops[this.typeahead.next(letter, names, this.stops.indexOf(index))]);
   }
+}
+
+function heightFor(rows: ListRow[]): number {
+  const some = (test: (row: Extract<ListRow, { kind: "attachment" }>) => boolean): boolean =>
+    rows.some((row) => row.kind === "attachment" && test(row));
+  if (some(({ hit }) => hit !== null)) return HIT_ROW;
+  return some(({ attachment }) => attachment.description !== null) ? DESCRIBED_ROW : ROW;
+}
+
+/** Quantas vezes o termo aparece no anexo, onde começa e o trecho. */
+function hitLines({ text, page, excerpt }: RowHit): HTMLElement[] {
+  const count = el("span", { class: "attachment-hit" }, [
+    text,
+    page === null
+      ? null
+      : el("span", { class: "visually-hidden", text: ", a primeira na página " }),
+    page === null ? null : el("span", { attrs: { "aria-hidden": "true" }, text: " · p. " }),
+    page === null ? null : page.toLocaleString("pt-BR"),
+  ]);
+  return excerpt === null ? [count] : [count, excerptLine(excerpt)];
 }
 
 function selectCell(name: string): HTMLElement {

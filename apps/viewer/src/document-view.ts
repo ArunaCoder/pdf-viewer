@@ -62,6 +62,7 @@ import { settings } from "./settings";
 import { Sidebar, type SidebarHost } from "./sidebar";
 import { MATCHES } from "./sidebar-sections";
 import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
+import type { Term } from "./text-search";
 import { button, toast } from "./ui";
 import { modeName, SCROLL_MODES, SPREAD_MODES } from "./view-modes";
 import { ViewportFit } from "./viewport-fit";
@@ -105,7 +106,8 @@ export interface ViewState {
 }
 
 export interface DocumentHost {
-  openDocument(info: DocumentInfo): void;
+  /** Abre o documento numa aba; com `found`, já com a busca por ele feita. */
+  openDocument(info: DocumentInfo, found: Term | null): void;
   changed(view: DocumentView): void;
   close(view: DocumentView): void;
   /** Traz a aba para a frente. */
@@ -251,7 +253,7 @@ export class DocumentView {
       close: () => this.closeAnnotations(),
     });
     this.panel = new AttachmentsPanel(
-      { documentId: info.id, openDocument: (opened) => host.openDocument(opened) },
+      { documentId: info.id, openDocument: (opened, found) => host.openDocument(opened, found) },
       () => this.setDrawer(false),
     );
     this.area = formArea([this.container, this.loadingNote]);
@@ -783,6 +785,11 @@ export class DocumentView {
 
   find(query: string, options: { again: boolean; previous: boolean }): void {
     this.withSearch(() => this.search.run(query, options));
+  }
+
+  /** Procura `term` e vai à primeira ocorrência; serve à aba que ainda está carregando. */
+  findFromStart(term: Term): void {
+    this.withSearch(() => this.search.runFromStart(term));
   }
 
   clearFind(): void {
