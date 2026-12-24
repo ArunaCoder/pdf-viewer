@@ -59,13 +59,10 @@
   --fuchsia-400: #e879f9;
   --fuchsia-500: #d946ef;
 
-  --gradient-brand: linear-gradient(135deg, #6d28d9 0%, #a855f7 52%, #d946ef 100%);
+  /* O degradê e o selo levam texto branco: cada parada dele passa de 4,5:1 com o branco. */
+  --gradient-brand: linear-gradient(135deg, #6d28d9 0%, #9333ea 52%, #c026d3 100%);
   --gradient-brand-soft: linear-gradient(135deg, rgb(124 58 237 / 0.22), rgb(217 70 239 / 0.14));
-  --gradient-text: linear-gradient(100deg, #c4b5fd 0%, #e879f9 55%, #f0abfc 100%);
-
-  --danger: #fb7185;
-  --warning: #fbbf24;
-  --success: #34d399;
+  --badge: #a21caf;
 
   /* ── Papel: a folha da prévia de documento, clara nos dois temas, como a página do PDF ── */
   --paper: #ffffff;
@@ -101,7 +98,21 @@
   --accent-strong: var(--violet-600);
   --accent-text: var(--violet-300);
   --accent-soft: rgb(139 92 246 / 0.16);
-  --accent-ring: rgb(168 85 247 / 0.55);
+  /* O anel de foco é opaco: é ele que diz onde o teclado está, sobre qualquer superfície. */
+  --accent-ring: #c084fc;
+  --control-border: #7d6da3;
+  --gradient-text: linear-gradient(100deg, #c4b5fd 0%, #e879f9 55%, #f0abfc 100%);
+
+  --danger: #fb7185;
+  --danger-soft: rgb(251 113 133 / 0.12);
+  --warning: #fbbf24;
+  --warning-soft: rgb(251 191 36 / 0.12);
+  --success: #34d399;
+  --success-soft: rgb(52 211 153 / 0.12);
+
+  --kind-pdf: #fda4af;
+  --kind-image: #7dd3fc;
+  --kind-text: #6ee7b7;
 
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-md: 0 8px 24px -8px rgb(0 0 0 / 0.6);
@@ -136,14 +147,27 @@
 
   --text-1: #1c1230;
   --text-2: #4d3f68;
-  --text-3: #7f719a;
+  --text-3: #66587f;
   --text-on-accent: #ffffff;
 
   --accent: var(--violet-600);
   --accent-strong: var(--violet-700);
   --accent-text: var(--violet-700);
   --accent-soft: rgb(124 58 237 / 0.1);
-  --accent-ring: rgb(124 58 237 / 0.45);
+  --accent-ring: #7c3aed;
+  --control-border: #7d6ba3;
+  --gradient-text: linear-gradient(100deg, #6d28d9 0%, #a21caf 100%);
+
+  --danger: #be123c;
+  --danger-soft: rgb(190 18 60 / 0.08);
+  --warning: #92400e;
+  --warning-soft: rgb(146 64 14 / 0.08);
+  --success: #065f46;
+  --success-soft: rgb(6 95 70 / 0.08);
+
+  --kind-pdf: #be123c;
+  --kind-image: #075985;
+  --kind-text: #065f46;
 
   --shadow-sm: 0 1px 2px rgb(28 18 48 / 0.08);
   --shadow-md: 0 8px 24px -10px rgb(28 18 48 / 0.18);
