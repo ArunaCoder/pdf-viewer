@@ -1,14 +1,13 @@
-import { attachment, expect, test, type ViewerApp } from "./app";
+import { attachment, expect, listing, test, type ViewerApp } from "./app";
 import { buildPdf, textPdf } from "./pdf";
 
-const listing = {
+const attached = listing({
   attachments: Array.from({ length: 12 }, (_, index) =>
     attachment({ id: index + 1, name: `nota-${index + 1}.xml` }),
   ),
-  unreadable: [],
-};
+});
 
-const documents = [{ name: "relatorio.pdf", bytes: textPdf("Relatório", 1200), listing }];
+const documents = [{ name: "relatorio.pdf", bytes: textPdf("Relatório", 1200), listing: attached }];
 
 /** Os controles da barra que passam da borda da janela. */
 function outside(app: ViewerApp): Promise<string[]> {

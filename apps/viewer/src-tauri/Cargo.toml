@@ -36,7 +36,7 @@ tauri-plugin-log = { workspace = true }
 # webview — ele recebe documento e anexo por id.
 tauri-plugin-dialog = { workspace = true }
 # Abrir o anexo e o link externo com o programa padrão do sistema, também só pelo Rust,
-# depois da régua de executáveis (`pdf_attachments::kind::is_executable`) e da de esquema.
+# depois da régua de abertura (`pdf_attachments::kind::open_verdict`) e da de esquema.
 tauri-plugin-opener = { workspace = true }
 # Um processo por vez: abrir um PDF com o app já aberto (duplo clique, "Abrir com") entrega
 # o arquivo à janela existente, numa aba nova, em vez de abrir uma segunda janela.

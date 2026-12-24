@@ -18,7 +18,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use crate::collect::{resolve_array, resolve_dict};
 use crate::date::PdfDate;
 use crate::error::OpenError;
-use crate::index::load;
+use crate::load::load;
 use crate::text::display_text;
 
 /// A profundidade máxima da árvore de campos; a de um formulário real tem três ou quatro

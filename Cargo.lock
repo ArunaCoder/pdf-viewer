@@ -2722,6 +2722,7 @@ dependencies = [
 name = "pdf-attachments"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "lopdf",
  "md-5",
  "thiserror 2.0.21",

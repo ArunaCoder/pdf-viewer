@@ -7,9 +7,8 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use office_preview::{Align, Block, Cell, Format, Image, Inline, Marks, Notes, Paragraph, Preview, Role, Row, Table};
-use pdf_attachments::file_name::safe_file_name;
-use pdf_attachments::kind::{FileKind, is_executable};
-use pdf_attachments::{Attachment, Integrity, Origin, Unreadable, UnreadableReason};
+use pdf_attachments::kind::{FileKind, OpenVerdict, Risk};
+use pdf_attachments::{Attachment, AttachmentId, AttachmentIndex, Integrity, Origin, Unreadable, UnreadableReason};
 use serde::Serialize;
 
 use crate::documents::{DocumentId, OpenDocument, Source};
@@ -103,10 +102,49 @@ impl From<FileKind> for KindDto {
     fn from(kind: FileKind) -> Self {
         match kind {
             FileKind::Pdf => Self::Pdf,
-            FileKind::Image => Self::Image,
+            FileKind::Image(_) => Self::Image,
             FileKind::Text => Self::Text,
             FileKind::Document => Self::Document,
             FileKind::Other => Self::Other,
+        }
+    }
+}
+
+/// O que acontece ao abrir o anexo com o programa padrão. A régua é do núcleo: o webview a
+/// mostra — desabilita o botão, pergunta antes — e o comando de abrir a aplica de novo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "verdict", rename_all = "snake_case")]
+pub enum OpenVerdictDto {
+    Blocked,
+    Confirm { risk: RiskDto },
+    Free,
+}
+
+impl From<OpenVerdict> for OpenVerdictDto {
+    fn from(verdict: OpenVerdict) -> Self {
+        match verdict {
+            OpenVerdict::Blocked => Self::Blocked,
+            OpenVerdict::Confirm(risk) => Self::Confirm { risk: risk.into() },
+            OpenVerdict::Free => Self::Free,
+        }
+    }
+}
+
+/// Por que o tipo do anexo pede confirmação.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RiskDto {
+    WebPage,
+    Archive,
+    Office,
+}
+
+impl From<Risk> for RiskDto {
+    fn from(risk: Risk) -> Self {
+        match risk {
+            Risk::WebPage => Self::WebPage,
+            Risk::Archive => Self::Archive,
+            Risk::Office => Self::Office,
         }
     }
 }
@@ -117,6 +155,8 @@ impl From<FileKind> for KindDto {
 pub struct AttachmentDto {
     pub id: u32,
     pub name: String,
+    /// O nome com que o anexo é gravado, que é o que os vereditos avaliaram.
+    pub file_name: String,
     pub description: Option<String>,
     pub mime_type: Option<String>,
     pub declared_size: Option<u64>,
@@ -126,17 +166,22 @@ pub struct AttachmentDto {
     pub has_checksum: bool,
     pub relationship: Option<String>,
     pub origin: OriginDto,
+    /// O caminho da pasta do portfólio; vazio na raiz e em PDF comum.
+    pub folder: Vec<String>,
     pub kind: KindDto,
-    /// Se o app recusa abrir o anexo com o programa padrão — a régua é do núcleo, e o
-    /// webview só a mostra (desabilita o botão), sem reimplementá-la.
-    pub executable: bool,
+    /// O MIME com que o webview desenha a imagem — o do formato que o núcleo reconheceu, e
+    /// não o que o PDF declara; `None` no que não é imagem.
+    pub image_type: Option<&'static str>,
+    pub open: OpenVerdictDto,
 }
 
 impl From<&Attachment> for AttachmentDto {
     fn from(attachment: &Attachment) -> Self {
+        let kind = attachment.kind();
         Self {
             id: attachment.id.get(),
             name: attachment.name.clone(),
+            file_name: attachment.file_name().into(),
             description: attachment.description.clone(),
             mime_type: attachment.mime_type.clone(),
             declared_size: attachment.declared_size,
@@ -145,8 +190,13 @@ impl From<&Attachment> for AttachmentDto {
             has_checksum: attachment.has_checksum,
             relationship: attachment.relationship.clone(),
             origin: attachment.origin.into(),
-            kind: attachment.kind().into(),
-            executable: is_executable(&safe_file_name(&attachment.name)),
+            folder: attachment.folder.clone(),
+            kind: kind.into(),
+            image_type: match kind {
+                FileKind::Image(format) => Some(format.mime()),
+                _ => None,
+            },
+            open: attachment.open_verdict().into(),
         }
     }
 }
@@ -183,28 +233,56 @@ impl From<&Unreadable> for UnreadableDto {
 
 /// Os anexos de um documento.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AttachmentListing {
     pub attachments: Vec<AttachmentDto>,
     pub unreadable: Vec<UnreadableDto>,
+    /// Se uma parte da lista não pôde ser lida: com ele, uma lista vazia não quer dizer que
+    /// o PDF não tem anexos.
+    pub incomplete: bool,
+    /// Se o PDF é um portfólio, cujo conteúdo de fato são os arquivos.
+    pub portfolio: bool,
+    /// Se o documento pede o painel de anexos aberto junto com ele.
+    pub open_panel: bool,
+    /// O anexo que o portfólio mostra primeiro.
+    pub initial_id: Option<u32>,
+}
+
+impl From<&AttachmentIndex> for AttachmentListing {
+    fn from(index: &AttachmentIndex) -> Self {
+        let presentation = index.presentation();
+        Self {
+            attachments: index.attachments().map(AttachmentDto::from).collect(),
+            unreadable: index.unreadable().iter().map(UnreadableDto::from).collect(),
+            incomplete: index.is_incomplete(),
+            portfolio: presentation.is_portfolio,
+            open_panel: presentation.opens_panel,
+            initial_id: presentation.initial.map(AttachmentId::get),
+        }
+    }
 }
 
 /// O veredito da conferência de um anexo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum IntegrityDto {
-    Verified,
+    ChecksumMatches,
+    SizeMatches,
     NotDeclared,
     SizeMismatch { declared: u64, actual: u64 },
     ChecksumMismatch,
+    Damaged,
 }
 
 impl From<Integrity> for IntegrityDto {
     fn from(integrity: Integrity) -> Self {
         match integrity {
-            Integrity::Verified => Self::Verified,
+            Integrity::ChecksumMatches => Self::ChecksumMatches,
+            Integrity::SizeMatches => Self::SizeMatches,
             Integrity::NotDeclared => Self::NotDeclared,
             Integrity::SizeMismatch { declared, actual } => Self::SizeMismatch { declared, actual },
             Integrity::ChecksumMismatch => Self::ChecksumMismatch,
+            Integrity::Damaged => Self::Damaged,
         }
     }
 }
@@ -460,11 +538,27 @@ pub struct SavedFile {
     pub path: String,
 }
 
+/// Um anexo gravado, com o que o usuário precisa saber dele.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedAttachment {
+    pub path: String,
+    /// Se o arquivo leva a marca de "veio da internet", que liga as proteções do Windows.
+    pub marked: bool,
+    pub integrity: IntegrityDto,
+}
+
 /// O desfecho de salvar todos os anexos.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedBatch {
     pub folder: String,
     pub saved: usize,
+    /// Quantos ficaram de fora por serem de um tipo que o app não abre.
+    pub skipped: usize,
+    /// Os nomes, na pasta, dos que saíram danificados ou diferentes do que o PDF declara.
+    pub suspect: Vec<String>,
+    /// Quantos dos que não abrem direto ficaram sem a marca de "veio da internet", que faria
+    /// o Windows avisar.
+    pub unmarked: usize,
     pub failed: Vec<OpenFailure>,
 }
 
@@ -478,8 +572,9 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        AttachmentDto, DocumentInfo, DocumentPreviewDto, IntegrityDto, KindDto, OpenFailure, OpenOutcome, OriginDto,
-        RecentDto, RecentStateDto, Session, UnreadableDto, UnreadableReasonDto,
+        AttachmentDto, AttachmentListing, DocumentInfo, DocumentPreviewDto, IntegrityDto, KindDto, OpenFailure,
+        OpenOutcome, OpenVerdictDto, OriginDto, RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch,
+        Session, UnreadableDto, UnreadableReasonDto,
     };
     use crate::error::{IpcError, IpcErrorCode};
 
@@ -509,7 +604,8 @@ mod tests {
     fn attachment_wire_form() -> TestResult {
         let attachment = AttachmentDto {
             id: 0,
-            name: "x.xml".to_owned(),
+            name: "x/y.xml".to_owned(),
+            file_name: "y.xml".to_owned(),
             description: Some("d".to_owned()),
             mime_type: Some("text/xml".to_owned()),
             declared_size: Some(5),
@@ -518,18 +614,75 @@ mod tests {
             has_checksum: true,
             relationship: Some("Data".to_owned()),
             origin: OriginDto::Page { number: 2 },
+            folder: vec!["A".to_owned(), "B".to_owned()],
             kind: KindDto::Text,
-            executable: false,
+            image_type: None,
+            open: OpenVerdictDto::Free,
         };
         let expected = json(
-            r#"{"id":0,"name":"x.xml","description":"d","mimeType":"text/xml","declaredSize":5,
+            r#"{"id":0,"name":"x/y.xml","fileName":"y.xml","description":"d","mimeType":"text/xml","declaredSize":5,
                 "created":"2024-03-09T14:05:00-03:00","modified":null,"hasChecksum":true,
-                "relationship":"Data","origin":{"kind":"page","number":2},"kind":"text","executable":false}"#,
+                "relationship":"Data","origin":{"kind":"page","number":2},"folder":["A","B"],
+                "kind":"text","imageType":null,"open":{"verdict":"free"}}"#,
         )?;
         assert_eq!(serde_json::to_value(&attachment)?, expected);
         assert_eq!(
             serde_json::to_value(OriginDto::Document)?,
             json(r#"{"kind":"document"}"#)?
+        );
+        assert_eq!(
+            serde_json::to_value(OpenVerdictDto::Confirm { risk: RiskDto::WebPage })?,
+            json(r#"{"verdict":"confirm","risk":"web_page"}"#)?
+        );
+        assert_eq!(
+            serde_json::to_value(OpenVerdictDto::Blocked)?,
+            json(r#"{"verdict":"blocked"}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn attachment_listing_wire_form() -> TestResult {
+        let listing = AttachmentListing {
+            attachments: Vec::new(),
+            unreadable: Vec::new(),
+            incomplete: true,
+            portfolio: true,
+            open_panel: true,
+            initial_id: Some(2),
+        };
+        assert_eq!(
+            serde_json::to_value(&listing)?,
+            json(
+                r#"{"attachments":[],"unreadable":[],"incomplete":true,"portfolio":true,
+                    "openPanel":true,"initialId":2}"#
+            )?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn saved_attachments_wire_form() -> TestResult {
+        let saved = SavedAttachment {
+            path: "C:\\x.zip".to_owned(),
+            marked: false,
+            integrity: IntegrityDto::Damaged,
+        };
+        assert_eq!(
+            serde_json::to_value(&saved)?,
+            json(r#"{"path":"C:\\x.zip","marked":false,"integrity":{"status":"damaged"}}"#)?
+        );
+        let batch = SavedBatch {
+            folder: "C:\\".to_owned(),
+            saved: 2,
+            skipped: 1,
+            suspect: vec!["x.zip".to_owned()],
+            unmarked: 2,
+            failed: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(&batch)?,
+            json(r#"{"folder":"C:\\","saved":2,"skipped":1,"suspect":["x.zip"],"unmarked":2,"failed":[]}"#)?
         );
         Ok(())
     }

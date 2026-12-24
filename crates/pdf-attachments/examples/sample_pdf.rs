@@ -1,6 +1,7 @@
 //! Gera um PDF de amostra para conferir o visualizador à mão: páginas com texto, sumário e
 //! anexos dos três caminhos — árvore de nomes, arquivos associados (`/AF`) e anotação de
-//! clipe na página —, de todos os tipos que o painel trata (PDF, imagem, texto, executável).
+//! clipe na página —, de todos os tipos que o painel trata (PDF, imagem, texto, página da web,
+//! executável).
 //!
 //! ```text
 //! cargo run -p pdf-attachments --example sample_pdf -- amostra.pdf
@@ -146,28 +147,31 @@ fn attach_all(doc: &mut Document) -> Result<(), Box<dyn Error>> {
         },
     );
     tree.push(("contrato-assinado.pdf", contract_id));
-    let logo = embed(
-        doc,
-        &File {
+    for file in [
+        File {
             name: "logotipo.png",
             description: "Logotipo em alta resolução",
             mime: "image/png",
             content: PNG,
             relationship: None,
         },
-    );
-    tree.push(("logotipo.png", logo));
-    let tool = embed(
-        doc,
-        &File {
+        File {
+            name: "pagina.html",
+            description: "Página da web — o visualizador pergunta antes de abrir",
+            mime: "text/html",
+            content: b"<!doctype html><title>Amostra</title><p>Uma pagina de amostra.",
+            relationship: None,
+        },
+        File {
             name: "atualizador.exe",
             description: "Programa anexado — o visualizador não o executa",
             mime: "application/octet-stream",
             content: b"MZ\x90\x00 fake",
             relationship: None,
         },
-    );
-    tree.push(("atualizador.exe", tool));
+    ] {
+        tree.push((file.name, embed(doc, &file)));
+    }
 
     let names: Vec<Object> = tree
         .iter()

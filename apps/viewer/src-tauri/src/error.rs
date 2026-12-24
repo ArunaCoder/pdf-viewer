@@ -52,6 +52,8 @@ pub enum IpcErrorCode {
     PasswordRequired,
     /// A senha não abre o PDF.
     WrongPassword,
+    /// O PDF usa uma proteção que o leitor de anexos não desfaz, nem com a senha.
+    UnsupportedEncryption,
     /// O PDF não pôde ser interpretado para a leitura dos anexos.
     MalformedPdf,
     /// O anexo passa do tamanho que a operação aceita.
@@ -66,6 +68,11 @@ pub enum IpcErrorCode {
     MalformedDocument,
     /// O anexo é executável, e o app não o entrega ao sistema para abrir.
     BlockedExecutable,
+    /// O anexo é de um tipo que só se abre depois de o usuário confirmar, e o pedido veio
+    /// sem a confirmação.
+    ConfirmationRequired,
+    /// O arquivo não pôde ser marcado como vindo da internet, e sem a marca não se abre.
+    DownloadMarkFailed,
     /// O link não é de um esquema que o app abre fora dele.
     UnsupportedLink,
     /// A operação pede um documento que está em disco, e este veio de um anexo.
@@ -183,7 +190,8 @@ impl From<OpenError> for IpcError {
         let code = match error {
             OpenError::PasswordRequired => IpcErrorCode::PasswordRequired,
             OpenError::WrongPassword => IpcErrorCode::WrongPassword,
-            OpenError::Malformed(_) => IpcErrorCode::MalformedPdf,
+            OpenError::UnsupportedEncryption => IpcErrorCode::UnsupportedEncryption,
+            OpenError::Malformed(_) | OpenError::MissingCatalog => IpcErrorCode::MalformedPdf,
         };
         Self::new(code, error.to_string())
     }

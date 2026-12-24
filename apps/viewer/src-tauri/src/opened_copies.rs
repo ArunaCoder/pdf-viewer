@@ -15,19 +15,19 @@
 //! uma queda do app interrompe se completa na próxima partida, e nenhum arquivo sem recibo
 //! passa por cópia.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use pdf_attachments::file_name::safe_file_name;
+use pdf_attachments::file_name::{SafeFileName, safe_file_name};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::documents::DocumentId;
-use crate::fs_ops::{mark_from_internet, remove_internet_mark};
+use crate::fs_ops::{remove_internet_mark, write_new};
 
 /// A extensão do recibo: a cópia da pasta `7` tem o recibo `7.json` ao lado da pasta.
 const RECEIPT_EXTENSION: &str = "json";
@@ -63,7 +63,9 @@ impl OpenedCopies {
         }
     }
 
-    /// Põe em disco a cópia do anexo `key` e devolve onde ela está.
+    /// Põe em disco a cópia do anexo `key`, marcada como baixada, e devolve onde ela está —
+    /// ou nada, se o disco não aceita a marca: sem ela o arquivo não se entrega a outro
+    /// programa, e a cópia também não fica à espera de quem a abra.
     ///
     /// O anexo aberto de novo na mesma sessão reusa a cópia, sem regravá-la: se a pessoa
     /// mudou o arquivo, é o dela que reabre.
@@ -71,21 +73,26 @@ impl OpenedCopies {
     /// # Errors
     ///
     /// A falha de gravar.
-    pub fn place(&self, key: AttachmentKey, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    pub fn place(&self, key: AttachmentKey, name: &SafeFileName, bytes: &[u8]) -> io::Result<Option<PathBuf>> {
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(path) = current.get(&key).filter(|path| path.is_file()) {
-            return Ok(path.clone());
+            return Ok(Some(path.clone()));
         }
         fs::create_dir_all(&self.dir)?;
         let receipt = Receipt {
-            name: name.to_owned(),
+            name: name.as_str().to_owned(),
             sha256: sha256(bytes),
         };
-        let path = self.reserve_folder(&receipt)?.join(name);
-        write_read_only(&path, bytes)?;
-        current.insert(key, path.clone());
+        let folder = self.reserve_folder(&receipt)?;
+        let copy = write_new(&folder, name, bytes, &HashSet::new())?;
+        if !copy.is_marked {
+            discard(&folder.with_extension(RECEIPT_EXTENSION))?;
+            return Ok(None);
+        }
+        set_read_only(&copy.path)?;
+        current.insert(key, copy.path.clone());
         drop(current);
-        Ok(path)
+        Ok(Some(copy.path))
     }
 
     /// Cria uma pasta que nunca foi usada, já com o recibo do que vai nela.
@@ -153,7 +160,7 @@ impl OpenedCopies {
 /// Apaga a cópia do recibo, a pasta dela e, sem mais nada na pasta, o próprio recibo.
 fn discard(receipt_path: &Path) -> io::Result<()> {
     let receipt: Receipt = serde_json::from_slice(&fs::read(receipt_path)?).map_err(io::Error::other)?;
-    if safe_file_name(&receipt.name) != receipt.name {
+    if safe_file_name(&receipt.name).as_str() != receipt.name {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "the receipt does not name a file of its folder",
@@ -180,14 +187,7 @@ fn discard(receipt_path: &Path) -> io::Result<()> {
     fs::remove_file(receipt_path)
 }
 
-/// Grava a cópia marcada como baixada e somente leitura. A marca vem antes: ela é um fluxo
-/// do próprio arquivo, que o atributo também fecharia.
-fn write_read_only(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    mark_from_internet(path);
+fn set_read_only(path: &Path) -> io::Result<()> {
     let mut permissions = fs::metadata(path)?.permissions();
     permissions.set_readonly(true);
     fs::set_permissions(path, permissions)
@@ -232,13 +232,21 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
 
-    use super::OpenedCopies;
+    use pdf_attachments::file_name::safe_file_name;
+
+    use super::{AttachmentKey, OpenedCopies};
     use crate::fs_ops::write_replacing;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
     fn copies_in(dir: &Path) -> OpenedCopies {
         OpenedCopies::new(dir.join("opened"))
+    }
+
+    /// A cópia do anexo, que o disco do teste aceita marcar.
+    fn place(copies: &OpenedCopies, key: AttachmentKey, name: &str, bytes: &[u8]) -> Result<PathBuf, Box<dyn Error>> {
+        let placed = copies.place(key, &safe_file_name(name), bytes)?;
+        Ok(placed.ok_or("a cópia não foi marcada")?)
     }
 
     fn clean_all(copies: &OpenedCopies) {
@@ -253,7 +261,7 @@ mod tests {
     #[test]
     fn the_copy_is_read_only_so_the_editor_asks_where_to_save() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let path = copies_in(dir.path()).place((1, 0), "contrato.docx", b"original")?;
+        let path = place(&copies_in(dir.path()), (1, 0), "contrato.docx", b"original")?;
         assert_eq!(fs::read(&path)?, b"original");
         assert!(fs::metadata(&path)?.permissions().readonly());
         Ok(())
@@ -263,8 +271,8 @@ mod tests {
     fn untouched_copies_are_erased_with_their_folder() -> TestResult {
         let dir = tempfile::tempdir()?;
         let copies = copies_in(dir.path());
-        copies.place((1, 0), "contrato.docx", b"original")?;
-        copies.place((1, 1), "planilha.xlsx", b"dados")?;
+        place(&copies, (1, 0), "contrato.docx", b"original")?;
+        place(&copies, (1, 1), "planilha.xlsx", b"dados")?;
         clean_all(&copies);
         assert_eq!(fs::read_dir(dir.path())?.count(), 0);
         Ok(())
@@ -274,8 +282,8 @@ mod tests {
     fn the_edited_copy_survives_the_exit_and_every_later_start() -> TestResult {
         let dir = tempfile::tempdir()?;
         let copies = copies_in(dir.path());
-        let edited = copies.place((1, 0), "contrato.docx", b"original")?;
-        let untouched = copies.place((1, 1), "planilha.xlsx", b"dados")?;
+        let edited = place(&copies, (1, 0), "contrato.docx", b"original")?;
+        let untouched = place(&copies, (1, 1), "planilha.xlsx", b"dados")?;
         edit(&edited, b"original, com a clausula nova")?;
 
         clean_all(&copies);
@@ -291,7 +299,7 @@ mod tests {
     fn an_edit_of_the_same_size_and_date_survives() -> TestResult {
         let dir = tempfile::tempdir()?;
         let copies = copies_in(dir.path());
-        let path = copies.place((1, 0), "valores.txt", b"total 100")?;
+        let path = place(&copies, (1, 0), "valores.txt", b"total 100")?;
         let written = fs::metadata(&path)?.modified()?;
         edit(&path, b"total 900")?;
         fs::File::options().write(true).open(&path)?.set_modified(written)?;
@@ -304,7 +312,7 @@ mod tests {
     fn what_was_saved_beside_the_copy_survives() -> TestResult {
         let dir = tempfile::tempdir()?;
         let copies = copies_in(dir.path());
-        let path = copies.place((1, 0), "contrato.docx", b"original")?;
+        let path = place(&copies, (1, 0), "contrato.docx", b"original")?;
         let saved_as = path.with_file_name("contrato revisado.docx");
         fs::write(&saved_as, b"trabalho")?;
 
@@ -323,13 +331,13 @@ mod tests {
     fn a_new_session_never_writes_over_what_the_last_one_kept() -> TestResult {
         let dir = tempfile::tempdir()?;
         let first = copies_in(dir.path());
-        let edited = first.place((1, 0), "contrato.docx", b"original")?;
+        let edited = place(&first, (1, 0), "contrato.docx", b"original")?;
         edit(&edited, b"trabalho")?;
         clean_all(&first);
 
         // Mesmo documento e mesmo anexo, com os ids que recomeçam a cada sessão.
         let second = copies_in(dir.path());
-        let fresh = second.place((1, 0), "contrato.docx", b"original")?;
+        let fresh = place(&second, (1, 0), "contrato.docx", b"original")?;
         assert_ne!(fresh, edited);
         assert_eq!(fs::read(&fresh)?, b"original");
         assert_eq!(fs::read(&edited)?, b"trabalho");
@@ -340,13 +348,13 @@ mod tests {
     fn opening_again_in_the_session_brings_back_the_same_copy() -> TestResult {
         let dir = tempfile::tempdir()?;
         let copies = copies_in(dir.path());
-        let path = copies.place((1, 0), "contrato.docx", b"original")?;
+        let path = place(&copies, (1, 0), "contrato.docx", b"original")?;
         edit(&path, b"trabalho")?;
-        assert_eq!(copies.place((1, 0), "contrato.docx", b"original")?, path);
+        assert_eq!(place(&copies, (1, 0), "contrato.docx", b"original")?, path);
         assert_eq!(fs::read(&path)?, b"trabalho");
 
         fs::remove_file(&path)?;
-        let again = copies.place((1, 0), "contrato.docx", b"original")?;
+        let again = place(&copies, (1, 0), "contrato.docx", b"original")?;
         assert_eq!(fs::read(again)?, b"original");
         Ok(())
     }
@@ -360,7 +368,7 @@ mod tests {
         fs::write(&theirs, b"trabalho")?;
 
         let copies = copies_in(dir.path());
-        let ours = copies.place((1, 0), "contrato.docx", b"original")?;
+        let ours = place(&copies, (1, 0), "contrato.docx", b"original")?;
         assert_ne!(ours, theirs);
         clean_all(&copies);
         assert!(!ours.exists());
@@ -382,6 +390,20 @@ mod tests {
         )?;
         clean_all(&copies_in(dir.path()));
         assert_eq!(fs::read(&outside)?, b"abc");
+        Ok(())
+    }
+
+    /// Fora do NTFS a marca é um arquivo ao lado, de nome mais longo: um nome que cabe no
+    /// disco sozinho e não cabe com ela faz o papel do volume que não a guarda.
+    #[cfg(not(windows))]
+    #[test]
+    fn the_copy_that_cannot_be_marked_does_not_stay() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let copies = copies_in(dir.path());
+        let name = safe_file_name(&format!("{}.txt", "件".repeat(80)));
+        assert_eq!(copies.place((1, 0), &name, b"dados")?, None);
+        assert_eq!(copies.place((1, 0), &name, b"dados")?, None, "nem da segunda vez");
+        assert_eq!(fs::read_dir(dir.path().join("opened"))?.count(), 0);
         Ok(())
     }
 }

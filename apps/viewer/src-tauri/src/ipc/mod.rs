@@ -9,7 +9,8 @@
 //!   nativo, chamado daqui; o webview só nomeia documento, anexo e recente por id.
 //! - **Nenhuma escrita fora do que o usuário escolheu**, salvo a pasta própria de anexos
 //!   abertos com o programa padrão, que o app esvazia do que ninguém editou.
-//! - **Nenhum executável entregue ao sistema** ([`pdf_attachments::kind::is_executable`]).
+//! - **Nenhum executável entregue ao sistema**, e nenhum anexo de tipo arriscado sem a
+//!   confirmação do usuário no pedido ([`pdf_attachments::kind::open_verdict`]).
 //! - **Nenhum link fora de `http`, `https` e `mailto`** — um `file:` ou um protocolo
 //!   registrado por outro programa (`ms-msdt:`, `search-ms:`) é o vetor clássico de PDF
 //!   malicioso.

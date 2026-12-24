@@ -49,9 +49,23 @@ export type Origin = { kind: "document" } | { kind: "page"; number: number };
 
 export type AttachmentKind = "pdf" | "image" | "text" | "document" | "other";
 
+/** Por que um tipo de arquivo pede confirmação antes de abrir. */
+export type OpenRisk = "web_page" | "archive" | "office";
+
+/**
+ * O que acontece ao abrir o anexo com o programa padrão. A régua é do Rust, que a aplica de
+ * novo quando o pedido chega: aqui ela só decide o que mostrar.
+ */
+export type OpenVerdict =
+  | { verdict: "blocked" }
+  | { verdict: "confirm"; risk: OpenRisk }
+  | { verdict: "free" };
+
 export interface Attachment {
   id: number;
   name: string;
+  /** O nome com que o anexo é gravado, que é o que os vereditos avaliaram. */
+  fileName: string;
   description: string | null;
   mimeType: string | null;
   declaredSize: number | null;
@@ -60,8 +74,12 @@ export interface Attachment {
   hasChecksum: boolean;
   relationship: string | null;
   origin: Origin;
+  /** O caminho da pasta do portfólio; vazio na raiz e em PDF comum. */
+  folder: string[];
   kind: AttachmentKind;
-  executable: boolean;
+  /** O MIME com que desenhar a imagem; `null` no que não é imagem. */
+  imageType: string | null;
+  open: OpenVerdict;
 }
 
 export interface Unreadable {
@@ -73,13 +91,24 @@ export interface Unreadable {
 export interface AttachmentListing {
   attachments: Attachment[];
   unreadable: Unreadable[];
+  /** Se uma parte da lista não pôde ser lida: vazia, ela não quer dizer "nenhum anexo". */
+  incomplete: boolean;
+  /** Se o PDF é um portfólio, cujo conteúdo de fato são os arquivos. */
+  portfolio: boolean;
+  /** Se o documento pede o painel de anexos aberto junto com ele. */
+  openPanel: boolean;
+  /** O anexo que o portfólio mostra primeiro. */
+  initialId: number | null;
 }
 
+/** O que a conferência do anexo contra o que o PDF declara concluiu. */
 export type Integrity =
-  | { status: "verified" }
+  | { status: "checksum_matches" }
+  | { status: "size_matches" }
   | { status: "not_declared" }
   | { status: "size_mismatch"; declared: number; actual: number }
-  | { status: "checksum_mismatch" };
+  | { status: "checksum_mismatch" }
+  | { status: "damaged" };
 
 /** A prévia de leitura de um `.docx` ou `.odt`: blocos com tipo, montados pelo Rust. */
 export interface DocumentPreview {
@@ -139,9 +168,21 @@ export interface SavedFile {
   path: string;
 }
 
+export interface SavedAttachment extends SavedFile {
+  /** Se o arquivo leva a marca de "veio da internet", que faz o Windows avisar ao abri-lo. */
+  marked: boolean;
+  integrity: Integrity;
+}
+
 export interface SavedBatch {
   folder: string;
   saved: number;
+  /** Os que ficaram de fora por poderem executar código. */
+  skipped: number;
+  /** Os salvos que estão danificados ou não são o que o PDF declara. */
+  suspect: string[];
+  /** Quantos dos que pedem cuidado ficaram sem a marca de "veio da internet". */
+  unmarked: number;
   failed: OpenFailure[];
 }
 
@@ -233,6 +274,8 @@ export function errorMessage(code: IpcErrorCode): string {
       return "O PDF é protegido por senha.";
     case "wrong_password":
       return "A senha está incorreta.";
+    case "unsupported_encryption":
+      return "Este PDF usa um tipo de proteção que o visualizador ainda não lê.";
     case "malformed_pdf":
       return "A estrutura do PDF está danificada; os anexos não puderam ser lidos.";
     case "attachment_too_large":
@@ -246,7 +289,11 @@ export function errorMessage(code: IpcErrorCode): string {
     case "malformed_document":
       return "A estrutura do documento está danificada; não foi possível pré-visualizá-lo.";
     case "blocked_executable":
-      return "Arquivos executáveis não são abertos pelo visualizador. Salve o arquivo e verifique-o antes de usar.";
+      return "Este tipo de arquivo pode executar código ou trazer programas, e o visualizador não o abre. Salve-o e verifique-o com o antivírus antes de usar.";
+    case "confirmation_required":
+      return "Este tipo de arquivo só é aberto depois da sua confirmação.";
+    case "download_mark_failed":
+      return "O arquivo não pôde ser marcado como vindo da internet, e sem isso o Windows não avisaria dos riscos. Salve-o e verifique-o antes de abrir.";
     case "unsupported_link":
       return "Este tipo de link não é aberto fora do visualizador, por segurança.";
     case "not_on_disk":
@@ -346,13 +393,21 @@ export const openAttachmentAsDocument = (
 export const saveAttachment = (
   documentId: number,
   attachmentId: number,
-): Promise<SavedFile | null> => call("save_attachment", { documentId, attachmentId });
+): Promise<SavedAttachment | null> => call("save_attachment", { documentId, attachmentId });
 
-export const saveAllAttachments = (documentId: number): Promise<SavedBatch | null> =>
-  call("save_all_attachments", { documentId });
+/** Salva todos numa pasta; sem `includeBlocked`, ficam de fora os que executam código. */
+export const saveAllAttachments = (
+  documentId: number,
+  includeBlocked: boolean,
+): Promise<SavedBatch | null> => call("save_all_attachments", { documentId, includeBlocked });
 
-export const openAttachmentExternally = (documentId: number, attachmentId: number): Promise<void> =>
-  call("open_attachment_externally", { documentId, attachmentId });
+/** Abre no programa padrão; o tipo que pede confirmação é recusado sem `confirmed`. */
+export const openAttachmentExternally = (
+  documentId: number,
+  attachmentId: number,
+  confirmed: boolean,
+): Promise<Integrity> =>
+  call("open_attachment_externally", { documentId, attachmentId, confirmed });
 
 /** Os documentos que o Rust abriu por fora do webview (seletor, arrastar, segunda instância). */
 export const onDocumentsOpened = (handler: (outcome: OpenOutcome) => void): Promise<UnlistenFn> =>

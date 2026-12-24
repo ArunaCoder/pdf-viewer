@@ -15,6 +15,14 @@ pub enum OpenError {
     /// A senha dada não abre o PDF.
     #[error("the password does not open the PDF")]
     WrongPassword,
+    /// O PDF usa uma proteção que o leitor não sabe desfazer — a que cifra só os anexos, ou
+    /// a que depende de certificado. A senha não ajuda.
+    #[error("the PDF uses an unsupported encryption")]
+    UnsupportedEncryption,
+    /// O arquivo tem a forma de um PDF, mas não o objeto que diz o que ele contém: nada se
+    /// sabe dos anexos, nem que não há nenhum.
+    #[error("the PDF has no document catalog")]
+    MissingCatalog,
     /// O arquivo não é um PDF que o leitor consiga interpretar.
     #[error("the PDF could not be parsed: {0}")]
     Malformed(#[source] lopdf::Error),
@@ -26,13 +34,14 @@ pub enum ExtractError {
     /// O id não é de nenhum anexo deste índice.
     #[error("there is no attachment {0} in this document")]
     UnknownAttachment(AttachmentId),
-    /// O anexo declara, ou chegou a produzir, mais bytes que o limite da extração.
+    /// O anexo produz mais bytes que o limite da extração.
     #[error("the attachment exceeds the extraction limit of {limit} bytes")]
     TooLarge {
         /// O limite que a extração aplicou.
         limit: u64,
     },
-    /// O stream do anexo não pôde ser decodificado (filtro desconhecido ou dado corrompido).
+    /// Nada do stream do anexo pôde ser decodificado (filtro desconhecido ou dado
+    /// corrompido desde o começo).
     #[error("the attachment stream could not be decoded: {0}")]
     Decode(#[source] lopdf::Error),
 }

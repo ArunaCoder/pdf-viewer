@@ -8,6 +8,7 @@ import {
   formatPdfDate,
   formatZoom,
   originLabel,
+  splitFileName,
   typeLabel,
 } from "./format";
 import type { Attachment } from "./ipc";
@@ -16,6 +17,7 @@ function attachment(overrides: Partial<Attachment>): Attachment {
   return {
     id: 0,
     name: "nota.xml",
+    fileName: overrides.name ?? "nota.xml",
     description: null,
     mimeType: null,
     declaredSize: null,
@@ -24,8 +26,10 @@ function attachment(overrides: Partial<Attachment>): Attachment {
     hasChecksum: false,
     relationship: null,
     origin: { kind: "document" },
+    folder: [],
     kind: "text",
-    executable: false,
+    imageType: null,
+    open: { verdict: "free" },
     ...overrides,
   };
 }
@@ -71,11 +75,32 @@ describe("rótulos de anexo", () => {
     expect(typeLabel(attachment({ name: ".bashrc", kind: "other" }))).toBe("Arquivo");
   });
 
+  it("tira o tipo do nome que vai ao disco, e não do que o PDF mostra", () => {
+    const shown = attachment({ name: "fatura.pdf.exe  ", fileName: "fatura.pdf.exe" });
+    expect(typeLabel(shown)).toBe("EXE");
+  });
+
   it("monta a linha de metadados só com o que existe", () => {
     expect(
       attachmentMeta(attachment({ declaredSize: 2048, origin: { kind: "page", number: 2 } })),
     ).toBe("XML · 2 KB · Página 2");
     expect(attachmentMeta(attachment({}))).toBe("XML · Documento");
+  });
+});
+
+describe("splitFileName", () => {
+  it("deixa a extensão no fim, com um pouco do radical", () => {
+    expect(splitFileName("relatorio-anual.pdf")).toEqual(["relatorio-a", "nual.pdf"]);
+    expect(splitFileName("a.pdf")).toEqual(["", "a.pdf"]);
+    expect(splitFileName("LEIA-ME")).toEqual(["LEI", "A-ME"]);
+    expect(splitFileName(".gitignore")).toEqual([".gitig", "nore"]);
+  });
+
+  it("não parte um caractere ao meio, e limita a extensão que se repete no fim", () => {
+    expect(splitFileName("fotos-👩‍👩‍👧é1.png")).toEqual(["fotos", "-👩‍👩‍👧é1.png"]);
+    const [head, tail] = splitFileName(`nome.${"x".repeat(200)}`);
+    expect(tail.length).toBeLessThan(20);
+    expect(head + tail).toBe(`nome.${"x".repeat(200)}`);
   });
 });
 

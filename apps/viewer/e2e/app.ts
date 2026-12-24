@@ -60,6 +60,7 @@ interface MockSetup {
   session: Session;
   listings: Record<number, AttachmentListing>;
   signatures: Record<number, Signature[]>;
+  emptyListing: AttachmentListing;
   recent: Array<RecentEntry & { state: RecentState }>;
   responses: Record<string, unknown>;
   failures: Record<string, string>;
@@ -110,15 +111,19 @@ function installFakeRust(setup: MockSetup): void {
       const response = await fetch(`/__document/${String(documentId)}`);
       return response.arrayBuffer();
     },
-    list_attachments: ({ documentId }) =>
-      setup.listings[Number(documentId)] ?? { attachments: [], unreadable: [] },
+    list_attachments: ({ documentId }) => setup.listings[Number(documentId)] ?? setup.emptyListing,
     attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
     verify_attachment: () => ({ status: "not_declared" }),
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
     save_document: () => ({ path: "C:\\Documentos\\original.pdf" }),
     save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
-    save_attachment: () => ({ path: "C:\\Documentos\\anexo.xml" }),
     list_signatures: ({ documentId }) => setup.signatures[Number(documentId)] ?? [],
+    save_attachment: () => ({
+      path: "C:\\Documentos\\anexo.xml",
+      marked: true,
+      integrity: { status: "not_declared" },
+    }),
+    open_attachment_externally: () => ({ status: "not_declared" }),
     "plugin:event|listen": ({ event, handler }) => {
       const name = String(event);
       listeners.set(name, [...(listeners.get(name) ?? []), Number(handler)]);
@@ -179,6 +184,7 @@ export function attachment(fields: Partial<Attachment> = {}): Attachment {
   return {
     id: 1,
     name: "nota.xml",
+    fileName: fields.name ?? "nota.xml",
     description: null,
     mimeType: "text/xml",
     declaredSize: 2048,
@@ -187,8 +193,23 @@ export function attachment(fields: Partial<Attachment> = {}): Attachment {
     hasChecksum: false,
     relationship: null,
     origin: { kind: "document" },
+    folder: [],
     kind: "text",
-    executable: false,
+    imageType: null,
+    open: { verdict: "free" },
+    ...fields,
+  };
+}
+
+/** A lista de anexos de um PDF comum, lida inteira. */
+export function listing(fields: Partial<AttachmentListing> = {}): AttachmentListing {
+  return {
+    attachments: [],
+    unreadable: [],
+    incomplete: false,
+    portfolio: false,
+    openPanel: false,
+    initialId: null,
     ...fields,
   };
 }
@@ -221,7 +242,7 @@ export class ViewerApp {
     }));
     const opened = this.infos.filter((_, index) => !documents[index]?.later);
     const listings = Object.fromEntries(
-      documents.flatMap(({ listing }, index) => (listing ? [[index + 1, listing]] : [])),
+      documents.flatMap(({ listing: found }, index) => (found ? [[index + 1, found]] : [])),
     );
     const signatures = Object.fromEntries(
       documents.map(({ signatures: found }, index) => [index + 1, found ?? []]),
@@ -237,6 +258,7 @@ export class ViewerApp {
       session: { documents: opened, failed: [], opening: [] },
       listings,
       signatures,
+      emptyListing: listing(),
       recent: recent.map(({ name, folder, state = "available" }, index) => ({
         id: index + 1,
         name,

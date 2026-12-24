@@ -7,6 +7,7 @@ function attachment(id: number, name: string, origin: Origin): Attachment {
   return {
     id,
     name,
+    fileName: name,
     description: null,
     mimeType: null,
     declaredSize: null,
@@ -15,8 +16,10 @@ function attachment(id: number, name: string, origin: Origin): Attachment {
     hasChecksum: false,
     relationship: null,
     origin,
+    folder: [],
     kind: "other",
-    executable: false,
+    imageType: null,
+    open: { verdict: "free" },
   };
 }
 
