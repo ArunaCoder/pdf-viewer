@@ -14,16 +14,19 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Assinaturas digitais**: aviso de documento assinado e lista com nome, data, motivo, local e o que cada assinatura abrange — se o documento foi alterado depois dela. A **validade não é conferida**, e o app diz isso.
 - **PDF protegido** por senha (a mesma senha libera a leitura dos anexos).
 - **Anexos**, pelos três caminhos do formato — árvore `EmbeddedFiles`, arquivos associados `/AF` (PDF/A-3, PDF 2.0) e anotações de clipe nas páginas:
-  - lista com tipo, tamanho, datas, descrição, página de origem e relação PDF/A-3;
+  - lista com tipo, tamanho, descrição e página de origem, que aguenta milhares de arquivos, com filtro, ordem e seleção de vários; o que pode executar código já aparece marcado nela;
+  - **portfólio PDF** abre direto nos arquivos, com as pastas e o arquivo inicial em destaque;
   - **pré-visualização** de imagem e texto; anexo PDF abre **em nova aba** (e os anexos dele também);
   - **pré-visualização de leitura** de `.docx` e `.odt` — títulos, numeração das cláusulas, tabelas, caixas de texto, notas, cabeçalho e rodapé, alterações controladas e imagens —, que avisa o que não mostra e o número que não pôde calcular, com o formato decidido pelo conteúdo, macros só avisadas e nada externo buscado;
-  - **salvar** um ou **todos** de uma vez, sem nunca sobrescrever arquivo existente;
+  - **salvar** um, os selecionados ou **todos** de uma vez, sem nunca sobrescrever arquivo existente;
   - **abrir no app padrão**: recusado para o que executa código, inclusive Office com macro e imagem de disco; páginas da web, compactados e Office antigo abrem só depois de uma confirmação. A cópia aberta é somente leitura, e a que alguém editou nunca é apagada pelo app;
   - **conferência** contra o tamanho e o MD5 que o PDF declara, com aviso quando o anexo está danificado ou incompleto;
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
 - **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
 - **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
-- Propriedades do documento, leitura noturna, tela cheia; tema claro, escuro ou o do Windows.
+- **Abre como o documento pede** na primeira vez — sumário, anexos, páginas lado a lado, página inicial — e, depois, como foi deixado. Imprimir, tela cheia, link e script ao abrir ficam sem efeito.
+- **Propriedades**: metadados, idioma, senha, restrições do autor e os padrões que o arquivo diz seguir (PDF/A, PDF/UA, PDF/X), sempre como declaração dele: o app não os confere.
+- Leitura noturna, tela cheia; tema claro, escuro ou o do Windows.
 - Configurações: tema, zoom, rolagem e painel com que os documentos abrem, aviso de anexos, sites liberados e o que o app guarda sobre a leitura.
 
 ## Atalhos
@@ -40,7 +43,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 | Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
 | Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+,` configurações · `F1` lista de atalhos |
 
-Nas listas da barra lateral — miniaturas, sumário e ocorrências da busca —, as setas, `PageUp`, `PageDown`, `Home` e `End` andam pelos itens e `Enter` vai ao escolhido. No sumário, `→` abre um nível, `←` o fecha, e digitar o começo do título o acha. No campo de busca, `↓` desce para a lista.
+Nas listas da barra lateral — miniaturas, sumário e ocorrências da busca —, as setas, `PageUp`, `PageDown`, `Home` e `End` andam pelos itens e `Enter` vai ao escolhido. No sumário, `→` abre um nível, `←` o fecha, e digitar o começo do título o acha. No campo de busca, `↓` desce para a lista. Na lista de anexos, `←` e `→` passam pelos botões da linha, `Shift+Espaço` marca o anexo, `Ctrl+A` marca todos os que aparecem, e digitar o começo do nome o acha.
 
 Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menus, dicas e teclado a leem, e um teste confere esta lista contra ela.
 
