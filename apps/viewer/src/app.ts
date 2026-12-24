@@ -10,11 +10,11 @@ import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf } from "./command
 import { installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
 import { DocumentView } from "./document-view";
-import { clear, el } from "./dom";
+import { el } from "./dom";
 import { oncePerFrame } from "./frame";
+import { Home } from "./home";
 import { icon } from "./icons";
 import {
-  clearRecent,
   closeDocument,
   type DocumentInfo,
   type OpenFailure,
@@ -23,11 +23,8 @@ import {
   onDocumentsOpened,
   onDocumentsOpening,
   onSettingsChanged,
-  openRecent,
   pickDocuments,
-  type RecentEntry,
-  recentDocuments,
-  removeRecent,
+  reopenClosedTab,
   restoreTabs,
   type Session,
   showInFolder,
@@ -38,7 +35,6 @@ import { installLinkHint } from "./link-hint";
 import { OpeningNotice } from "./opening-notice";
 import { viewerLib } from "./pdfjs";
 import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
-import { recentSection } from "./recents";
 import { focusNextArea } from "./regions";
 import { WindowCloser } from "./saving";
 import { rememberTabs } from "./session-tabs";
@@ -72,6 +68,7 @@ export class App {
     close: (view) => void this.close(view),
     closeAll: (closing, keep) => void this.closeAll(closing, keep),
     move: (view, index) => this.move(view, index),
+    reopen: () => this.reopenTab(),
     showInFolder: (view) => void this.showInFolder(view),
   };
   private readonly tabs = new TabStrip({
@@ -80,7 +77,20 @@ export class App {
       showMenu(anchor, tabListEntries({ views: this.views, active: this.active }, this.tabActions)),
   });
   private readonly stage = el("main", { class: "stage" });
-  private readonly welcome = el("div", { class: "welcome" });
+  private readonly home = new Home({
+    pick: () => void this.pick(),
+    show: (info) => this.add(info, true),
+    reopenTab: () => this.reopenTab(),
+    erased: () => this.dismissOffer?.(),
+    settled: () => this.closing,
+  });
+  private readonly recentButton = button({
+    icon: "clock",
+    title: "Recentes",
+    class: "tab-recent",
+    attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+    onClick: (event) => this.home.showMenu(event.currentTarget as HTMLElement),
+  });
   private readonly opening = new OpeningNotice();
   private readonly dropOverlay = el(
     "div",
@@ -110,8 +120,10 @@ export class App {
   private windowTitle = "";
   /** Tira da tela a oferta das abas da última vez. */
   private dismissOffer: (() => void) | null = null;
-  /** Tira da tela o aviso de que um recente não abriu. */
-  private dismissRecentFailure: (() => void) | null = null;
+  /** Até o Rust saber de todas as abas que já fecharam. */
+  private closing: Promise<unknown> = Promise.resolve();
+  /** Até a última aba pedida de volta estar no lugar. */
+  private reopening = Promise.resolve();
   private readonly toolbar: Toolbar;
   private readonly themeButton: HTMLButtonElement;
 
@@ -143,6 +155,7 @@ export class App {
             class: "tab-new",
             onClick: () => void this.pick(),
           }),
+          this.recentButton,
           el("div", { class: "topbar-spacer" }),
           this.themeButton,
           button({
@@ -162,10 +175,10 @@ export class App {
       ]),
       this.dropOverlay,
     );
-    this.stage.append(this.welcome);
+    this.stage.append(this.home.root);
     mountToasts();
     installLinkHint();
-    setFocusHome(() => this.active?.focus());
+    setFocusHome(() => (this.active ?? this.home).focus());
     window.addEventListener("keydown", (event) => this.onKey(event));
     // Como a pessoa anda pela janela: o estilo mostra o contorno do documento só a quem usa
     // o teclado para isso.
@@ -256,15 +269,16 @@ export class App {
     for (const info of outcome.opened) this.add(info, !outcome.background);
   }
 
-  /** A aba do documento: a que já existe, se ele já está aberto, ou uma nova. */
-  private add(info: DocumentInfo, activate: boolean): void {
+  /** A aba do documento: a que já existe, se ele já está aberto, ou uma nova. A que volta de
+   * ser fechada tem o lugar dela, `place`. */
+  private add(info: DocumentInfo, activate: boolean, place?: number): void {
     this.countDelivery(info);
     const open = this.views.find((view) => view.info.id === info.id);
     const tabs = this.views.map((view) => view.info);
-    const view = open ?? this.insert(info, insertionIndex(info, tabs));
+    const view = open ?? this.insert(info, place ?? insertionIndex(info, tabs));
     if (activate || !this.active) this.activate(view);
     else void this.refresh();
-    if (!open && activate) void this.tellResumed(view);
+    if (!open && activate && place === undefined) void this.tellResumed(view);
   }
 
   /** O documento que não abre na primeira página diz por quê, e como ir a ela. */
@@ -318,12 +332,6 @@ export class App {
     const index = this.views.indexOf(view);
     if (index < 0) return true;
     this.views.splice(index, 1);
-    if (this.active === view) {
-      const next = indexAfterClose(index, this.views.length + 1);
-      this.activate(next === null ? null : (this.views[next] ?? null));
-    } else {
-      void this.refresh();
-    }
     // O Rust fica sabendo já, antes de a aba terminar de se desfazer: o mesmo arquivo pedido
     // de novo tem de abrir, e não voltar para o documento que está saindo. Se ele já respondeu
     // com este, a conta das entregas, que é a deste instante, não fecha, e o documento fica
@@ -332,8 +340,15 @@ export class App {
     const seen = this.deliveries.get(id) ?? 0;
     const released = view
       .rememberReading()
-      .then(() => closeDocument(id, seen))
+      .then((left) => closeDocument(id, seen, { place: index, view: left }))
       .catch(() => undefined);
+    this.closing = Promise.all([this.closing, released]);
+    if (this.active === view) {
+      const next = indexAfterClose(index, this.views.length + 1);
+      this.activate(next === null ? null : (this.views[next] ?? null));
+    } else {
+      void this.refresh();
+    }
     await view.destroy();
     await released;
     return true;
@@ -389,54 +404,21 @@ export class App {
     }
   }
 
-  private async openRecent(entry: RecentEntry): Promise<void> {
-    try {
-      this.add(await openRecent(entry.id), true);
-    } catch (error) {
-      const failure = toFailure(error);
-      const gone = failure.code === "file_not_found" || failure.code === "location_unavailable";
-      this.dismissRecentFailure = toast(
-        "error",
-        `${entry.name}: ${failure.message}`,
-        gone ? { label: "Tirar da lista", run: () => void this.removeRecent(entry) } : undefined,
-      );
-      await this.refreshRecent();
-    }
-  }
-
-  private async removeRecent(entry: RecentEntry): Promise<void> {
-    this.dismissRecentFailure?.();
-    const rows = [...this.welcome.querySelectorAll<HTMLElement>(".recent-row")];
-    const position = rows.findIndex((row) => row.dataset.recent === String(entry.id));
-    try {
-      await removeRecent(entry.id);
-    } catch (error) {
-      toast("error", toFailure(error).message);
-    }
-    await this.refreshRecent();
-    this.focusRecent(position);
-  }
-
-  /** O botão acionado saiu com o item: o foco passa para o vizinho, e não para o nada. */
-  private focusRecent(position: number): void {
-    const buttons = [...this.welcome.querySelectorAll<HTMLElement>(".recent-remove")];
-    const next = buttons[Math.min(Math.max(position, 0), buttons.length - 1)];
-    (next ?? this.welcome.querySelector<HTMLElement>(".btn-primary"))?.focus();
-  }
-
-  private async clearRecent(): Promise<void> {
-    try {
-      await clearRecent();
-    } catch (error) {
-      toast("error", toFailure(error).message);
-    }
-    this.historyErased();
-  }
-
-  /** O que o Rust lembrava se foi, e com ele o que a tela ainda oferecia. */
-  private historyErased(): void {
-    this.dismissOffer?.();
-    void this.refreshRecent();
+  /** Reabre a última aba fechada, no lugar dela. Um pedido de cada vez: apertar a tecla três
+   * vezes traz as três na ordem em que estavam. */
+  private reopenTab(): void {
+    const reopen = async (): Promise<void> => {
+      await this.closing;
+      try {
+        const tab = await reopenClosedTab();
+        if (tab.state === "opened") this.add(tab.document, true, tab.place);
+        else if (tab.state === "failed") reportFailure(tab);
+        else toast("info", "Não há aba fechada para reabrir.");
+      } catch (error) {
+        toast("error", toFailure(error).message);
+      }
+    };
+    this.reopening = this.reopening.then(reopen);
   }
 
   private async showInFolder(view = this.active): Promise<void> {
@@ -459,7 +441,7 @@ export class App {
   }
 
   private showSettings(): void {
-    showSettings(() => this.historyErased());
+    showSettings(() => this.home.erased());
   }
 
   private toggleTheme(): void {
@@ -478,15 +460,16 @@ export class App {
 
   private async refresh(): Promise<void> {
     const empty = this.views.length === 0;
-    this.welcome.hidden = !empty;
     this.toolbar.root.hidden = empty;
+    // Sem documento, os recentes estão na tela.
+    this.recentButton.hidden = empty;
     this.tabs.sync(this.views, this.active);
     this.renderTitle();
     rememberTabs({
       order: this.views.map((view) => view.info.id),
       active: this.active?.info.id ?? null,
     });
-    if (empty) await this.refreshRecent();
+    await this.home.setShown(empty);
   }
 
   private renderTitle(): void {
@@ -500,63 +483,6 @@ export class App {
     void getCurrentWindow()
       .setTitle(title)
       .catch(() => undefined);
-  }
-
-  private async refreshRecent(): Promise<void> {
-    if (this.views.length > 0) return;
-    let recent: RecentEntry[] = [];
-    try {
-      recent = await recentDocuments();
-    } catch (error) {
-      toast("error", toFailure(error).message);
-    }
-    this.renderWelcome(recent);
-  }
-
-  private renderWelcome(recent: RecentEntry[]): void {
-    clear(this.welcome);
-    const features: Array<[Parameters<typeof icon>[0], string]> = [
-      ["paperclip", "Anexos embutidos"],
-      ["search", "Busca no texto"],
-      ["layers", "Miniaturas e sumário"],
-      ["lock", "PDFs protegidos"],
-    ];
-    this.welcome.append(
-      el("div", { class: "welcome-hero" }, [
-        el("div", { class: "hero-mark" }, [icon("file-pdf", 44)]),
-        el("h1", { class: "hero-title" }, [el("span", { text: "Violeta" })]),
-        el("p", { class: "hero-tagline", text: "Leia o PDF — e tudo o que vem dentro dele." }),
-        el("div", { class: "hero-actions" }, [
-          button({
-            label: "Abrir PDF",
-            icon: "folder-open",
-            variant: "primary",
-            onClick: () => void this.pick(),
-          }),
-          el("span", { class: "hero-hint" }, [
-            "ou arraste arquivos para a janela · ",
-            el("kbd", { text: "Ctrl" }),
-            "+",
-            el("kbd", { text: "O" }),
-          ]),
-        ]),
-        el(
-          "ul",
-          { class: "feature-chips" },
-          features.map(([name, label]) =>
-            el("li", {}, [icon(name, 15), el("span", { text: label })]),
-          ),
-        ),
-      ]),
-    );
-    if (recent.length === 0) return;
-    this.welcome.append(
-      recentSection(recent, {
-        open: (entry) => void this.openRecent(entry),
-        remove: (entry) => void this.removeRecent(entry),
-        clear: () => void this.clearRecent(),
-      }),
-    );
   }
 
   // ── Entrada ───────────────────────────────────────────────────────────────
@@ -576,6 +502,7 @@ export class App {
     previousTab: () => this.cycle(-1),
     goToTab: (combo) => this.goToTab(Number(combo.at(-1)) - 1),
     lastTab: () => this.goToTab(this.views.length - 1),
+    reopenTab: () => this.reopenTab(),
     nextArea: () => focusNextArea(this.mount, 1),
     previousArea: () => focusNextArea(this.mount, -1),
     fullscreen: () => this.actions.toggleFullscreen(),

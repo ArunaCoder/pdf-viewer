@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Emitter as _, Runtime};
 
+use crate::closed_tabs::ClosedTabs;
 use crate::closing::Closing;
 use crate::documents::{DocumentId, Documents, display_name};
 use crate::error::IpcError;
@@ -74,6 +75,7 @@ pub struct AppState {
     session: Arc<Mutex<SessionTabs>>,
     /// Os documentos abertos de que a pessoa mandou esquecer.
     forgotten: Arc<Mutex<HashSet<DocumentId>>>,
+    closed_tabs: Arc<Mutex<ClosedTabs>>,
     inbox: Arc<Mutex<Inbox>>,
 }
 
@@ -90,6 +92,7 @@ impl AppState {
             session: Arc::new(Mutex::new(SessionTabs::new(config_dir.join("session.json")))),
             link_question: Arc::default(),
             forgotten: Arc::default(),
+            closed_tabs: Arc::default(),
             inbox: Arc::default(),
             closing: Closing::default(),
         }
@@ -113,6 +116,10 @@ impl AppState {
 
     pub(crate) fn forgotten(&self) -> Result<MutexGuard<'_, HashSet<DocumentId>>, IpcError> {
         lock(&self.forgotten)
+    }
+
+    pub(crate) fn closed_tabs(&self) -> Result<MutexGuard<'_, ClosedTabs>, IpcError> {
+        lock(&self.closed_tabs)
     }
 
     /// Abre o PDF em `path` e o põe no topo dos recentes; enquanto lê, a página mostra que
@@ -513,7 +520,7 @@ mod tests {
         let recorded: Vec<PathBuf> = bench
             .state
             .recent()?
-            .listed()
+            .listed(&[])
             .map(|item| item.entry.path.clone())
             .collect();
         assert_eq!(recorded, [path]);

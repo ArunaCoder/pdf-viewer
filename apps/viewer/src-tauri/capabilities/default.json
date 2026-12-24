@@ -23,6 +23,7 @@
     "allow-set-tabs",
     "allow-restore-tabs",
     "allow-close-document",
+    "allow-reopen-closed-tab",
     "allow-save-document-copy",
     "allow-show-in-folder",
     "allow-open-external-link",

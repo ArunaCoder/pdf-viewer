@@ -8,9 +8,11 @@ import type {
   Attachment,
   AttachmentListing,
   DocumentInfo,
+  LeftTab,
   ReadingView,
   RecentEntry,
   RecentState,
+  ReopenedTab,
   Session,
   Signature,
 } from "../src/ipc";
@@ -37,7 +39,8 @@ export interface FakeDocument {
   view?: ReadingView;
 }
 
-/** Um recente que o Rust simulado lista; sem `state`, o arquivo está no lugar. */
+/** Um recente que o Rust simulado lista; sem `state`, o arquivo está no lugar. O que tem o nome
+ * de um documento do cenário abre como ele. */
 export interface FakeRecent {
   name: string;
   folder: string;
@@ -75,6 +78,8 @@ interface MockSetup {
   session: Omit<Session, "settings">;
   /** Os documentos de uma sessão que não terminou bem. */
   offered: DocumentInfo[];
+  /** Todos os documentos do cenário, abertos ou não. */
+  files: DocumentInfo[];
   settings: Settings;
   settingsChange: SettingsChange;
   listings: Record<number, AttachmentListing>;
@@ -135,6 +140,19 @@ function installFakeRust(setup: MockSetup): void {
   window.recoverRust = (command) => {
     delete setup.failures[command];
   };
+  // O arquivo aberto de novo é outro documento, com outro id. O do cenário, de 1 a 100, é o
+  // resto da divisão.
+  let openings = 0;
+  const openAgain = (info: DocumentInfo, view: ReadingView | null): DocumentInfo => {
+    openings += 1;
+    return { ...info, id: info.id + openings * 100, view };
+  };
+  const fileOf = (id: unknown): number => ((Number(id) - 1) % 100) + 1;
+  let closedTabs: Array<LeftTab & { info: DocumentInfo }> = [];
+  const forget = (): void => {
+    recent = [];
+    closedTabs = [];
+  };
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     start_session: () => ({
       ...setup.session,
@@ -161,14 +179,30 @@ function installFakeRust(setup: MockSetup): void {
         : { documents: [], active: null },
     update_settings: ({ changes }) => {
       updateSettings(changes as SettingsChange);
-      if (!settings.privacy.rememberDocuments) recent = [];
+      if (!settings.privacy.rememberDocuments) forget();
       return null;
+    },
+    close_document: ({ documentId, tab }) => {
+      const info = setup.files.find(({ id }) => id === fileOf(documentId));
+      if (info && tab && settings.privacy.rememberDocuments) {
+        closedTabs.push({ ...(tab as LeftTab), info });
+      }
+      return null;
+    },
+    reopen_closed_tab: (): ReopenedTab => {
+      const tab = closedTabs.pop();
+      return tab
+        ? { state: "opened", document: openAgain(tab.info, tab.view), place: tab.place }
+        : { state: "nothing" };
     },
     about: () => ({ version: "0.1.0", webview: "147.0.1", system: "Windows 11" }),
     recent_documents: () => recent.map(({ id, name, folder }) => ({ id, name, folder })),
     recent_state: ({ recentId }) => recent.find(({ id }) => id === recentId)?.state ?? "available",
     open_recent: ({ recentId }) => {
-      const state = recent.find(({ id }) => id === recentId)?.state;
+      const entry = recent.find(({ id }) => id === recentId);
+      const info = setup.files.find(({ name }) => name === entry?.name);
+      const state = entry?.state;
+      if (info && state === "available") return openAgain(info, info.view);
       const code = state === "unreachable" ? "location_unavailable" : "file_not_found";
       throw { code, message: "simulated failure" };
     },
@@ -177,21 +211,21 @@ function installFakeRust(setup: MockSetup): void {
       return null;
     },
     clear_recent: () => {
-      recent = [];
+      forget();
       return null;
     },
     document_bytes: async ({ documentId }) => {
-      const response = await fetch(`/__document/${String(documentId)}`);
+      const response = await fetch(`/__document/${fileOf(documentId)}`);
       return response.arrayBuffer();
     },
-    list_attachments: ({ documentId }) => setup.listings[Number(documentId)] ?? setup.emptyListing,
+    list_attachments: ({ documentId }) => setup.listings[fileOf(documentId)] ?? setup.emptyListing,
     attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
     verify_attachment: () => ({ status: "not_declared" }),
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
     save_document: () => ({ path: "C:\\Documentos\\original.pdf", original: true }),
     save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
     close_window: () => ({ state: "closed" }),
-    list_signatures: ({ documentId }) => setup.signatures[Number(documentId)] ?? [],
+    list_signatures: ({ documentId }) => setup.signatures[fileOf(documentId)] ?? [],
     save_attachment: () => ({
       path: "C:\\Documentos\\anexo.xml",
       marked: true,
@@ -350,6 +384,7 @@ export class ViewerApp {
         interrupted: offered.length,
       },
       offered,
+      files: this.infos,
       settings: DEFAULT_SETTINGS,
       settingsChange: settings,
       listings,

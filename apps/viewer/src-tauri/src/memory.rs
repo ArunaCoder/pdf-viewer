@@ -1,5 +1,5 @@
-//! O que o app lembra da leitura de uma vez para outra: os documentos recentes, como cada um
-//! foi deixado e as abas que estavam abertas.
+//! O que o app lembra da leitura: os documentos recentes, como cada um foi deixado, as abas que
+//! estavam abertas e, só enquanto ele não fecha, as que foram fechadas.
 //!
 //! Três preferências mandam nisto, e a régua é uma só: o que está desligado não se guarda, e
 //! desligar apaga o que havia. Nada aqui segura a leitura: a falha de gravar vai para o log.
@@ -10,10 +10,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::documents::{DocumentId, Entry, Source};
+use crate::closed_tabs::{ClosedTab, LeftTab};
+use crate::documents::{DocumentId, Entry, Source, display_name};
 use crate::error::IpcError;
 use crate::ipc::dto::{DocumentInfo, Reopened};
 use crate::reading::ReadingView;
+use crate::recent::{RecentId, RecentItem};
 use crate::session::{StoredTabs, Tabs};
 use crate::settings::{Settings, UpdateError};
 use crate::state::AppState;
@@ -34,10 +36,41 @@ impl AppState {
     /// Põe o arquivo `path`, que acabou de abrir como o documento `id`, no topo dos recentes.
     pub(crate) fn record_recent(&self, id: DocumentId, path: &Path, name: &str) -> Result<(), IpcError> {
         self.forgotten()?.remove(&id);
+        self.closed_tabs()?.opened(id, path);
         if self.current_settings()?.privacy.remember_documents && !self.opened_copies.contains(path) {
             log_failure("the recent files list", self.recent()?.record(path, name));
         }
         Ok(())
+    }
+
+    /// Os recentes que há para abrir: os que já têm aba ficam de fora.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn recent_to_open(&self) -> Result<Vec<RecentItem>, IpcError> {
+        let mut open = Vec::new();
+        for id in self.documents.ids()? {
+            if let Some(Source::File(path)) = self.documents.source(id)? {
+                open.push(path);
+            }
+        }
+        Ok(self.recent()?.listed(&open).cloned().collect())
+    }
+
+    /// Tira o recente `id` da lista, e com ele tudo o que se lembrava do arquivo.
+    ///
+    /// # Errors
+    ///
+    /// A falha de gravar a lista.
+    pub fn remove_recent(&self, id: RecentId) -> Result<(), IpcError> {
+        let path = self.recent()?.get(id).map(|entry| entry.path.clone());
+        if let Some(path) = path {
+            self.closed_tabs()?.forget_file(&path);
+        }
+        self.recent()?
+            .remove(id)
+            .map_err(|error| IpcError::io("saving the recent files list", &error))
     }
 
     /// A página diz como o documento `id` está agora.
@@ -171,6 +204,7 @@ impl AppState {
         }
         if !privacy.resume_reading {
             log_failure("the reading positions", self.recent()?.clear_views());
+            self.closed_tabs()?.clear_views();
         }
         if privacy.restore_tabs {
             self.store_tabs()
@@ -189,6 +223,7 @@ impl AppState {
     pub fn forget_documents(&self) -> Result<(), IpcError> {
         let open: HashSet<DocumentId> = self.documents.ids()?.into_iter().collect();
         self.forgotten()?.extend(open);
+        self.closed_tabs()?.clear();
         let recent = self.recent()?.clear();
         let session = self.session()?.erase();
         recent
@@ -196,12 +231,54 @@ impl AppState {
             .map_err(|error| IpcError::io("erasing the reading history", &error))
     }
 
-    /// O documento `id` está fechando: a posição dele vai ao disco já.
+    /// Fecha o documento `id` e libera os bytes dele. `seen` é quantas vezes a página já o
+    /// recebeu (vide [`crate::documents::Documents::close`]), e `tab`, a aba que se foi, para
+    /// ela poder voltar; `None` quando a aba ficou, com outro documento.
     ///
     /// # Errors
     ///
     /// Trava envenenada.
-    pub fn document_closed(&self, id: DocumentId) -> Result<(), IpcError> {
+    pub fn close_document(&self, id: DocumentId, seen: u32, tab: Option<LeftTab>) -> Result<(), IpcError> {
+        let closed = match tab {
+            Some(tab) => self.closed_tab(id, tab)?,
+            None => None,
+        };
+        self.closing.set_unsaved(id, false);
+        self.document_closed(id)?;
+        if self.documents.close(id, seen)? {
+            log::info!("closed document {id}");
+            if let Some(closed) = closed {
+                self.closed_tabs()?.push(closed);
+            }
+        }
+        Ok(())
+    }
+
+    /// O que se guarda da aba do documento `id`, se ele é um de que o app pode se lembrar.
+    fn closed_tab(&self, id: DocumentId, tab: LeftTab) -> Result<Option<ClosedTab>, IpcError> {
+        let privacy = self.current_settings()?.privacy;
+        if !privacy.remember_documents || self.forgotten()?.contains(&id) {
+            return Ok(None);
+        }
+        let Some(source) = self.documents.source(id)? else {
+            return Ok(None);
+        };
+        let name = match &source {
+            Source::File(path) if self.opened_copies.contains(path) => return Ok(None),
+            Source::File(path) => display_name(path),
+            Source::Attachment { .. } => self.documents.get(id)?.name.clone(),
+        };
+        Ok(Some(ClosedTab {
+            id,
+            name,
+            source,
+            place: tab.place,
+            view: tab.view.filter(|_| privacy.resumes_reading()),
+        }))
+    }
+
+    /// O documento `id` está fechando: a posição dele vai ao disco já.
+    fn document_closed(&self, id: DocumentId) -> Result<(), IpcError> {
         self.session()?.loaded(id);
         self.forgotten()?.remove(&id);
         log_failure("the reading position", self.recent()?.flush());
@@ -437,13 +514,38 @@ mod tests {
     }
 
     #[test]
+    fn a_recent_that_has_a_tab_is_not_offered() -> TestResult {
+        let app = Installed::new()?;
+        let first = app.start()?;
+        let (a, b) = (app.open(&first, "a.pdf")?, app.open(&first, "b.pdf")?);
+        app.open(&first, "c.pdf")?;
+        first.set_tabs(tabs(&[a], a))?;
+        first.finish();
+
+        // Na partida seguinte, a aba da última vez ainda nem foi lida do disco.
+        let second = app.start()?;
+        let offered = |state: &AppState| -> Result<Vec<String>, Box<dyn Error>> {
+            Ok(state
+                .recent_to_open()?
+                .into_iter()
+                .map(|item| item.entry.name)
+                .collect())
+        };
+        assert_eq!(offered(&second)?, ["c.pdf", "b.pdf"]);
+        assert_eq!(offered(&first)?, Vec::<String>::new(), "todos têm aba");
+        first.close_document(b, 1, None)?;
+        assert_eq!(offered(&first)?, ["b.pdf"]);
+        Ok(())
+    }
+
+    #[test]
     fn the_copy_of_an_opened_attachment_is_not_remembered() -> TestResult {
         let app = Installed::new()?;
         let state = app.start()?;
         let copy = app.open(&state, "opened/1/anexo.pdf")?;
         state.set_tabs(tabs(&[copy], copy))?;
         state.finish();
-        assert_eq!(state.recent()?.listed().count(), 0);
+        assert_eq!(state.recent()?.listed(&[]).count(), 0);
         assert_eq!(app.start()?.start_session()?.documents, Vec::new());
         Ok(())
     }

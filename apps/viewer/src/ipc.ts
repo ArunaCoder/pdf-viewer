@@ -75,6 +75,18 @@ export interface Reopened {
   active: number | null;
 }
 
+/** Como estava a aba que a pessoa fechou: o lugar dela na faixa e o ponto da leitura. */
+export interface LeftTab {
+  place: number;
+  view: ReadingView | null;
+}
+
+/** O que deu o pedido de reabrir a última aba fechada. */
+export type ReopenedTab =
+  | { state: "opened"; document: DocumentInfo; place: number }
+  | ({ state: "failed" } & OpenFailure)
+  | { state: "nothing" };
+
 /** As versões que a tela Sobre mostra. */
 export interface AboutInfo {
   version: string;
@@ -452,9 +464,15 @@ export const setTabs = (tabs: SavedTabs): Promise<void> => call("set_tabs", { ta
 export const restoreTabs = (accepted: boolean): Promise<Reopened> =>
   call("restore_tabs", { accepted });
 
-/** Fecha o documento. `seen` é quantas vezes ele já foi recebido: com outra a caminho, ele fica. */
-export const closeDocument = (documentId: number, seen: number): Promise<void> =>
-  call("close_document", { documentId, seen });
+/** Fecha o documento. `seen` é quantas vezes ele já foi recebido: com outra a caminho, ele fica.
+ * `tab` é a aba que a pessoa fechou, e que pode querer de volta. */
+export const closeDocument = (
+  documentId: number,
+  seen: number,
+  tab: LeftTab | null,
+): Promise<void> => call("close_document", { documentId, seen, tab });
+
+export const reopenClosedTab = (): Promise<ReopenedTab> => call("reopen_closed_tab");
 
 export const saveDocumentCopy = (documentId: number): Promise<SavedFile | null> =>
   call("save_document_copy", { documentId });

@@ -23,6 +23,7 @@ export const COMMANDS = {
   properties: { label: "Propriedades", scope: "document", keys: ["ctrl+d"] },
 
   closeTab: { label: "Fechar aba", scope: "document", keys: ["ctrl+w", "ctrl+f4"] },
+  reopenTab: { label: "Reabrir aba fechada", scope: "app", keys: ["ctrl+shift+t"] },
   nextTab: { label: "Próxima aba", scope: "app", keys: ["ctrl+tab", "ctrl+pagedown"] },
   previousTab: { label: "Aba anterior", scope: "app", keys: ["ctrl+shift+tab", "ctrl+pageup"] },
   // Com Ctrl, os números já são do zoom, como nos outros leitores de PDF.

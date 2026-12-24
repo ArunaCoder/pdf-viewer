@@ -4,7 +4,7 @@ import { shortcutText } from "./commands";
 import { copyText } from "./context-menu";
 import { distinctNames, folderOf } from "./document-names";
 import type { DocumentView } from "./document-view";
-import type { MenuEntry } from "./ui";
+import { commandEntry, type MenuEntry } from "./ui";
 
 /** O que os menus pedem à casca. */
 export interface TabActions {
@@ -13,6 +13,8 @@ export interface TabActions {
   /** Fecha `closing` um a um; `keep` fica à vista se a ativa estiver entre elas. */
   closeAll(closing: DocumentView[], keep: DocumentView): void;
   move(view: DocumentView, index: number): void;
+  /** Traz de volta a última aba fechada. */
+  reopen(): void;
   showInFolder(view: DocumentView): void;
 }
 
@@ -46,6 +48,7 @@ export function tabEntries(
       disabled: right.length === 0,
       run: () => actions.closeAll(right, view),
     },
+    commandEntry("reopenTab", { icon: "rotate-ccw", run: () => actions.reopen() }),
     { separator: true },
     {
       label: "Mover para a esquerda",

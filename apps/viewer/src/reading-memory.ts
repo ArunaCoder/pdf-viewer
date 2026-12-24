@@ -75,11 +75,13 @@ export class ReadingMemory {
     this.timer = window.setTimeout(() => void this.save(), PAUSE_MS);
   }
 
-  /** Guarda já o que esperava a pausa: a aba está fechando. */
-  async flush(): Promise<void> {
+  /** Guarda já o que esperava a pausa: a aba está fechando. Devolve onde a leitura ficou. */
+  async flush(): Promise<ReadingView | null> {
     // A rolagem só chega ao pdf.js no quadro seguinte.
     this.viewer.update();
+    const left = this.target ?? this.current();
     await this.save();
+    return left;
   }
 
   destroy(): void {

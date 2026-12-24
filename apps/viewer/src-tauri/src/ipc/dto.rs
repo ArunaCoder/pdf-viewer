@@ -17,7 +17,7 @@ use serde::Serialize;
 use crate::documents::{DocumentId, Entry, OpenDocument, Source, display_name};
 use crate::error::IpcError;
 use crate::reading::ReadingView;
-use crate::recent::RecentId;
+use crate::recent::{RecentId, RecentItem};
 use crate::session::Tabs;
 use crate::settings::Settings;
 
@@ -108,6 +108,18 @@ pub struct Session {
 pub struct Reopened {
     pub documents: Vec<DocumentInfo>,
     pub active: Option<DocumentId>,
+}
+
+/// O desfecho de reabrir a última aba fechada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ReopenedTab {
+    /// Ela voltou; `place` é o lugar que tinha na faixa.
+    Opened { document: DocumentInfo, place: usize },
+    /// O documento dela não abre mais.
+    Failed(OpenFailure),
+    /// Não há aba fechada de que o app se lembre.
+    Nothing,
 }
 
 /// Onde o anexo está preso.
@@ -735,6 +747,20 @@ pub struct RecentDto {
     pub folder: String,
 }
 
+impl From<RecentItem> for RecentDto {
+    fn from(RecentItem { id, entry }: RecentItem) -> Self {
+        Self {
+            id,
+            name: entry.name,
+            folder: entry
+                .path
+                .parent()
+                .map(|folder| folder.display().to_string())
+                .unwrap_or_default(),
+        }
+    }
+}
+
 /// Se o arquivo de um recente está onde estava.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -817,8 +843,8 @@ mod tests {
     use super::{
         AboutDto, AttachmentDto, AttachmentListing, CloseOutcome, DocumentInfo, DocumentPreviewDto, FootnoteKindDto,
         IntegrityDto, KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto,
-        PageScopeDto, RecentDto, RecentStateDto, Reopened, RiskDto, SavedAttachment, SavedBatch, SavedFile, Session,
-        UnreadableDto, UnreadableReasonDto,
+        PageScopeDto, RecentDto, RecentStateDto, Reopened, ReopenedTab, RiskDto, SavedAttachment, SavedBatch,
+        SavedFile, Session, UnreadableDto, UnreadableReasonDto,
     };
     use crate::documents::Entry;
     use crate::error::{IpcError, IpcErrorCode};
@@ -1052,6 +1078,31 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Reopened::default())?,
             json(r#"{"documents":[],"active":null}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_reopened_tab_wire_form() -> TestResult {
+        let document = DocumentInfo::from((4, Entry::Waiting(PathBuf::from("a.pdf"))));
+        assert_eq!(
+            serde_json::to_value(ReopenedTab::Opened { document, place: 2 })?,
+            json(
+                r#"{"state":"opened","place":2,"document":
+                    {"id":4,"name":"a.pdf","size":null,"path":"a.pdf","parentId":null,"view":null}}"#
+            )?
+        );
+        let failed = ReopenedTab::Failed(OpenFailure {
+            name: "a.pdf".to_owned(),
+            error: IpcError::new(IpcErrorCode::FileNotFound, "gone"),
+        });
+        assert_eq!(
+            serde_json::to_value(failed)?,
+            json(r#"{"state":"failed","name":"a.pdf","error":{"code":"file_not_found","message":"gone"}}"#)?
+        );
+        assert_eq!(
+            serde_json::to_value(ReopenedTab::Nothing)?,
+            json(r#"{"state":"nothing"}"#)?
         );
         Ok(())
     }

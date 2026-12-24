@@ -9,7 +9,16 @@ export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: C
   ["Arquivo", ["open", "save", "saveCopy", "print", "properties"]],
   [
     "Abas",
-    ["nextTab", "previousTab", "goToTab", "lastTab", "moveTabLeft", "moveTabRight", "closeTab"],
+    [
+      "nextTab",
+      "previousTab",
+      "goToTab",
+      "lastTab",
+      "moveTabLeft",
+      "moveTabRight",
+      "closeTab",
+      "reopenTab",
+    ],
   ],
   ["Páginas", ["goToPage", "nextPage", "previousPage", "firstPage", "lastPage", "back", "forward"]],
   [

@@ -121,7 +121,8 @@
 }
 
 .tab-list,
-.tab-new {
+.tab-new,
+.tab-recent {
   margin-top: 6px;
 }
 

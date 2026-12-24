@@ -731,8 +731,8 @@ export class DocumentView {
     this.container.focus({ preventScroll: true });
   }
 
-  /** Guarda o ponto de leitura que ainda não tinha ido para o Rust. */
-  rememberReading(): Promise<void> {
+  /** Guarda o ponto de leitura que ainda não tinha ido para o Rust, e o devolve. */
+  rememberReading(): Promise<ReadingView | null> {
     return this.memory.flush();
   }
 
