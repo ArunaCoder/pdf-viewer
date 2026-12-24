@@ -74,6 +74,7 @@ const MOUSE: ReadonlyArray<readonly [action: string, gestures: string[]]> = [
   ["Fechar uma aba", ["Botão do meio na aba"]],
   ["Mudar uma aba de lugar", ["Arrastar a aba"]],
   ["Rolar as abas", ["Roda sobre elas"]],
+  ["Selecionar páginas para extrair", ["Ctrl + clique na miniatura", "Shift + clique"]],
 ];
 
 /** Combinações que não dizem nada a quem lê: outras formas de o teclado contar o `Ctrl +`, e

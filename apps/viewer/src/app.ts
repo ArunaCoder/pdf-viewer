@@ -750,7 +750,8 @@ export class App {
 
   /** O clique que leva a um ponto do documento deixa o teclado nele, para seguir lendo. */
   private returnToDocument(event: MouseEvent): void {
-    if (event.detail === 0) return;
+    // Com Ctrl ou Shift o clique seleciona páginas, e o teclado fica na lista delas.
+    if (event.detail === 0 || event.ctrlKey || event.shiftKey) return;
     const target = event.target as Element;
     const goes = target.closest(".thumb, .outline-item, .find-result, .bookmark-go, .comment-row");
     if (goes && !target.closest(".outline-toggle")) {

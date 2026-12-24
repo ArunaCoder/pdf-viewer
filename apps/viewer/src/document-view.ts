@@ -412,9 +412,10 @@ export class DocumentView {
 
   /** Se outra aba pode tomar o lugar desta sem que nada se perca: ela está fora da vista, e
    * nada depende do que está carregado — uma alteração, mesmo já salva ou desfeita, a barra de
-   * anotação aberta, uma busca, anexos marcados ou uma cópia em curso. */
+   * anotação aberta, uma busca, anexos marcados, páginas selecionadas ou uma cópia em curso. */
   get canRest(): boolean {
     return (
+      this.selectedPages.length === 0 &&
       this.state.loaded &&
       this.settled &&
       !this.foreground.active &&
@@ -428,10 +429,10 @@ export class DocumentView {
     );
   }
 
-  /** A pessoa está marcando uma área da página ou a apresentando, e trocar de documento agora a
-   * interromperia. */
+  /** A pessoa está marcando uma área da página, selecionando páginas ou as apresentando, e trocar
+   * de documento agora a interromperia. */
   get engaged(): boolean {
-    return this.picking !== null || this.presented.on;
+    return this.picking !== null || this.presented.on || this.selectedPages.length > 0;
   }
 
   /** O documento não abriu, e a tela diz por quê. */
@@ -495,6 +496,7 @@ export class DocumentView {
       this.loadingNote.remove();
       const host: SidebarHost = {
         goToPage: (page) => this.goToPage(page),
+        extractPages: () => void this.extractPages(),
         goToDestination: (dest) => this.linkService.goToDestination(dest as string),
         openLink: (url, label) => void this.openLink(url, label),
         heightOf: (point) => heightInArea(this.container, this.viewer, point),
@@ -1193,8 +1195,16 @@ export class DocumentView {
   }
 
   async extractPages(): Promise<void> {
+    const { sidebarShown, sidebarSection } = this.state;
+    // A seleção que não está à vista já saiu da lembrança de quem a fez.
+    const selected = sidebarShown && sidebarSection === "pages" ? this.selectedPages : [];
     const open = await this.openPdf();
-    if (open) await showExtraction(open);
+    if (open) await showExtraction(open, selected);
+  }
+
+  /** As páginas selecionadas nas miniaturas. */
+  private get selectedPages(): number[] {
+    return this.sidebar?.selectedPages ?? [];
   }
 
   focus(): void {

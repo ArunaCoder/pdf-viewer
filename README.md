@@ -31,7 +31,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - **conferência** contra o tamanho e o MD5 que o PDF declara, com aviso quando o anexo está danificado ou incompleto;
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
 - **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
-- **Extrair páginas** para um PDF novo, pelos números do próprio documento, e **juntar PDFs** na ordem escolhida. O original nunca muda; antes de gravar, o app diz o que o arquivo novo perde (assinaturas, sumário, senha), e a restrição do autor é respeitada.
+- **Extrair páginas** para um PDF novo, pelos números do próprio documento ou selecionadas nas miniaturas, e **juntar PDFs** na ordem escolhida. O original nunca muda; antes de gravar, o app diz o que o arquivo novo perde (assinaturas, sumário, senha), e a restrição do autor é respeitada.
 - **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
 - **Abre como o documento pede** na primeira vez — sumário, anexos, páginas lado a lado, página inicial — e, depois, como foi deixado. Imprimir, tela cheia, link e script ao abrir ficam sem efeito.
 - **Propriedades**: metadados, idioma, senha, restrições do autor e os padrões que o arquivo diz seguir (PDF/A, PDF/UA, PDF/X), sempre como declaração dele: o app não os confere.
@@ -57,7 +57,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 
 O `Esc` desfaz uma coisa por vez: fecha o menu ou o diálogo, larga a ferramenta em uso, encerra a busca e, por último, sai da apresentação ou da tela cheia. Na apresentação, clique, setas, `Espaço`, `PageDown` e `Enter` passam a página, e `PageUp` e `Backspace` voltam.
 
-Nas listas da barra lateral — miniaturas, sumário, ocorrências da busca e comentários —, as setas, `PageUp`, `PageDown`, `Home` e `End` andam pelos itens e `Enter` vai ao escolhido. No sumário, `→` abre um nível, `←` o fecha, e digitar o começo do título o acha. No campo de busca, `↓` desce para a lista. Na lista de anexos, `←` e `→` passam pelos botões da linha, `Shift+Espaço` marca o anexo, `Ctrl+A` marca todos os que aparecem, e digitar o começo do nome o acha.
+Nas listas da barra lateral — miniaturas, sumário, ocorrências da busca e comentários —, as setas, `PageUp`, `PageDown`, `Home` e `End` andam pelos itens e `Enter` vai ao escolhido. Nas miniaturas, `Ctrl` e `Shift` com o clique, `Shift` com as setas, `Ctrl+Espaço` e `Ctrl+A` selecionam páginas para extrair. No sumário, `→` abre um nível, `←` o fecha, e digitar o começo do título o acha. No campo de busca, `↓` desce para a lista. Na lista de anexos, `←` e `→` passam pelos botões da linha, `Shift+Espaço` marca o anexo, `Ctrl+A` marca todos os que aparecem, e digitar o começo do nome o acha.
 
 Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menus, dicas e teclado a leem, e um teste confere esta lista contra ela.
 

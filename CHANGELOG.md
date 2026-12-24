@@ -11,7 +11,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Marcadores próprios nas páginas, com nome, guardados neste computador.
 - Formulários: preencher e salvar no próprio arquivo ou numa cópia, com pergunta antes de fechar sem salvar.
 - Impressão com escolha de páginas, folha e ajuste, com o que foi preenchido no papel.
-- Extrair páginas para um PDF novo e juntar vários PDFs num só, sem mudar os originais.
+- Extrair páginas para um PDF novo, escolhidas pelo número ou nas miniaturas, com `Ctrl` e `Shift`, e juntar vários PDFs num só, sem mudar os originais.
 - Muitas abas: a faixa rola, uma lista mostra todas, e elas mudam de lugar com o mouse ou o teclado. `Ctrl+Shift+T` reabre a que foi fechada, na mesma página.
 - Os recentes ficam a um clique também com um documento aberto, e a lista diz qual arquivo sumiu ou está fora de alcance.
 - Quando outro programa grava de novo o arquivo aberto, a aba mostra a versão nova na mesma página. Com alteração por salvar, ela só avisa.
