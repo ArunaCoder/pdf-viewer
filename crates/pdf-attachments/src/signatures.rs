@@ -20,10 +20,11 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use memchr::memmem;
 
 use crate::budget::Budget;
-use crate::collect::resolve_array;
+use crate::collect::{resolve_array, resolve_dict};
 use crate::date::PdfDate;
 use crate::error::OpenError;
 use crate::load::{Loaded, Scope, load, load_scanning};
+use crate::pages::pages;
 use crate::syntax::is_whitespace;
 use crate::text::display_text;
 
@@ -114,8 +115,9 @@ pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Vec<Signature>, Open
     } else {
         None
     };
-    // A lista pela metade esconderia uma assinatura, e isso não se cala.
-    if budget.was_exceeded() {
+    // A lista pela metade esconderia uma assinatura, e isso não se cala. Já o formulário lido por
+    // inteiro diz quem assinou, e as páginas, que vêm depois, só o conferem.
+    if budget.was_exceeded() && (first.has_form_gap || first.signatures.is_empty()) {
         return Err(OpenError::TooCostly);
     }
     // A varredura também chega à versão antiga do objeto que se perdeu, e ela não assina nada.
@@ -133,15 +135,21 @@ pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Vec<Signature>, Open
 /// O que uma leitura do documento achou.
 struct Reading {
     signatures: Vec<Signature>,
-    /// Se há campo a que ela não chegou.
+    /// Se há campo do formulário a que ela não chegou.
+    has_form_gap: bool,
+    /// Se há campo a que ela não chegou, no formulário ou nas páginas.
     has_gap: bool,
 }
 
 impl Reading {
     fn of(loaded: &Loaded, bytes: &[u8]) -> Self {
         let document = &loaded.document;
-        let (dictionaries, has_gap) = signature_dictionaries(document);
-        let mut found: Vec<(Option<usize>, &Dictionary)> = dictionaries
+        let mut walk = FieldWalk::new(document);
+        walk.form();
+        let has_form_gap = walk.has_gap;
+        walk.widgets();
+        let mut found: Vec<(Option<usize>, &Dictionary)> = walk
+            .found
             .into_iter()
             .map(|dict| (covered_end(document, dict, bytes), dict))
             .collect();
@@ -156,7 +164,8 @@ impl Reading {
                 .into_iter()
                 .map(|(end, dict)| describe(document, dict, coverage(end, last_end, content_end)))
                 .collect(),
-            has_gap: has_gap || loaded.has_losses,
+            has_form_gap,
+            has_gap: walk.has_gap || loaded.has_losses,
         }
     }
 
@@ -256,24 +265,7 @@ fn content_end(bytes: &[u8]) -> usize {
 
 // ── Travessia ───────────────────────────────────────────────────────────────
 
-/// Os dicionários de assinatura dos campos do formulário, cada um uma vez, e se há campo a que
-/// a travessia não chegou.
-fn signature_dictionaries(document: &Document) -> (Vec<&Dictionary>, bool) {
-    let mut walk = FieldWalk {
-        document,
-        visited: HashSet::new(),
-        visits_left: MAX_FIELD_VISITS,
-        found: Vec::new(),
-        has_gap: false,
-    };
-    if let Ok(catalog) = document.catalog()
-        && let Some(form) = walk.dict(catalog, b"AcroForm")
-    {
-        walk.children(form, b"Fields", false, 0);
-    }
-    (walk.found, walk.has_gap)
-}
-
+/// A procura dos dicionários de assinatura, cada um uma vez.
 struct FieldWalk<'a> {
     document: &'a Document,
     visited: HashSet<ObjectId>,
@@ -283,6 +275,90 @@ struct FieldWalk<'a> {
 }
 
 impl<'a> FieldWalk<'a> {
+    fn new(document: &'a Document) -> Self {
+        Self {
+            document,
+            visited: HashSet::new(),
+            visits_left: MAX_FIELD_VISITS,
+            found: Vec::new(),
+            has_gap: false,
+        }
+    }
+
+    /// Os campos que o formulário lista.
+    fn form(&mut self) {
+        if let Ok(catalog) = self.document.catalog()
+            && let Some(form) = self.dict(catalog, b"AcroForm")
+        {
+            self.children(form, b"Fields", true, 0);
+        }
+    }
+
+    /// Os campos que só se acham pela anotação que os desenha na página: há produtor que não os
+    /// põe na lista do formulário, e os outros leitores os mostram.
+    fn widgets(&mut self) {
+        let pages = pages(self.document);
+        self.has_gap |= pages.has_gap;
+        for (_, page) in pages.found {
+            let Some((id, annotations)) = self.entry(page, b"Annots") else {
+                continue;
+            };
+            if id.is_some_and(|id| !self.visited.insert(id)) {
+                continue;
+            }
+            for annotation in annotations.as_array().map(Vec::as_slice).unwrap_or_default() {
+                if resolve_dict(self.document, Some(annotation)).is_none() {
+                    continue;
+                }
+                if self.is_at_limit(0) {
+                    return;
+                }
+                self.widget(annotation);
+            }
+        }
+    }
+
+    /// O campo de uma anotação: o do alto da fila de pais dela, que é o que a lista do formulário
+    /// teria, e ela mesma, se ele não a tem entre os filhos.
+    fn widget(&mut self, annotation: &'a Object) {
+        let mut top = annotation;
+        let mut signature = None;
+        for _ in 0..MAX_FIELD_DEPTH {
+            let Some(field) = resolve_dict(self.document, Some(top)) else {
+                break;
+            };
+            signature = signature.or_else(|| self.own_type(field));
+            match field.get(b"Parent") {
+                Ok(parent) => top = parent,
+                Err(_) => break,
+            }
+        }
+        let child = (!std::ptr::eq(top, annotation)).then_some((annotation, signature.unwrap_or(true)));
+        for (field, inherited) in [Some((top, true)), child].into_iter().flatten() {
+            let is_field = resolve_dict(self.document, Some(field)).is_some();
+            if is_field && let Some(field) = self.first_visit(field) {
+                self.field(field, inherited, 0);
+            }
+        }
+    }
+
+    /// Se a travessia tem de parar aqui; se não, conta mais uma visita.
+    const fn is_at_limit(&mut self, depth: usize) -> bool {
+        let is_at_limit = depth > MAX_FIELD_DEPTH || self.visits_left == 0 || self.found.len() >= MAX_SIGNATURES;
+        if is_at_limit {
+            self.has_gap = true;
+        } else {
+            self.visits_left -= 1;
+        }
+        is_at_limit
+    }
+
+    /// Se o próprio campo se diz de assinatura; nada se ele não diz o tipo.
+    fn own_type(&self, field: &Dictionary) -> Option<bool> {
+        let (_, name) = self.document.dereference(field.get(b"FT").ok()?).ok()?;
+        name.as_name().ok().map(|name| name == b"Sig")
+    }
+
     fn children(&mut self, parent: &'a Dictionary, key: &[u8], signature: bool, depth: usize) {
         let Some((_, children)) = self.entry(parent, key) else {
             return;
@@ -292,11 +368,9 @@ impl<'a> FieldWalk<'a> {
             return;
         };
         for child in children {
-            if depth > MAX_FIELD_DEPTH || self.visits_left == 0 || self.found.len() >= MAX_SIGNATURES {
-                self.has_gap = true;
+            if self.is_at_limit(depth) {
                 return;
             }
-            self.visits_left -= 1;
             if let Some(field) = self.first_visit(child) {
                 self.field(field, signature, depth);
             }
@@ -304,12 +378,9 @@ impl<'a> FieldWalk<'a> {
     }
 
     /// Um campo e os filhos dele. O tipo do campo (`/FT`) é herdado do pai quando o filho não
-    /// o declara (PDF 32000-1 §12.7.3.1).
+    /// o declara (PDF 32000-1 §12.7.3.1); sem ninguém que o declare, pode ser de assinatura.
     fn field(&mut self, field: &'a Dictionary, inherited: bool, depth: usize) {
-        let signature = field
-            .get(b"FT")
-            .and_then(Object::as_name)
-            .map_or(inherited, |name| name == b"Sig");
+        let signature = self.own_type(field).unwrap_or(inherited);
         if signature
             && let Some(value) = field.get(b"V").ok().and_then(|value| self.first_visit(value))
             && value.has(b"ByteRange")
