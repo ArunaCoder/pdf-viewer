@@ -31,7 +31,7 @@
 //!
 //! # O arquivo é entrada hostil
 //!
-//! A leitura do CMS ([`cms`]) e do certificado ([`certificate`]) recusa toda forma que admita
+//! A leitura do CMS (`cms`) e do certificado (`certificate`) recusa toda forma que admita
 //! duas interpretações, e o trabalho tem prazo.
 
 mod algorithm;
