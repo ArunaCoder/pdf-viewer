@@ -33,9 +33,13 @@
   grid-template-columns: var(--sidebar-fit) 1fr var(--drawer-w);
 }
 
+/* `clip`, e não `hidden`: o foco posto num painel que ainda desliza rolaria a coluna para mostrar
+ * o que ela corta, e o conteúdo andaria para o lado até o fim do movimento. Como quem corta assim
+ * não rola, a altura também precisa do mínimo zero, ou a coluna cresceria com a lista. */
 .sidebar-slot {
   min-width: 0;
-  overflow: hidden;
+  min-height: 0;
+  overflow: clip;
 }
 
 /* O aviso do documento e a barra de anotação em cima, quando há, e a página no resto. */
