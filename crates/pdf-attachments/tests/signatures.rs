@@ -432,6 +432,25 @@ fn the_seal_is_what_was_signed_and_nothing_else() -> TestResult {
     Ok(())
 }
 
+/// O campo que só agrupa outros não diz o tipo, e há programa que lhe põe um texto vazio.
+#[test]
+fn a_text_value_is_not_a_lost_signature() -> TestResult {
+    let mut pdf = Revisions::new();
+    let mut objects = base("4 0 R 6 0 R");
+    objects.push((4, field("Assinatura1", 5)));
+    objects.push((5, signature("/Name (Ana Lima)")));
+    objects.push((6, "<< /T (formulario1) /V () /Kids [7 0 R] >>".to_owned()));
+    objects.push((7, "<< /T (nome) /FT /Tx /V (Ana) /Parent 6 0 R >>".to_owned()));
+    pdf.append(&objects);
+    pdf.sign()?;
+    assert_eq!(read(&pdf.bytes, None)?.len(), 1);
+    // O campo que se diz de assinatura é outra coisa.
+    let text = String::from_utf8(pdf.bytes)?;
+    let lost = text.replacen("/FT /Tx", "/FT/Sig", 1);
+    assert!(signatures::read(lost.as_bytes(), None)?.is_incomplete);
+    Ok(())
+}
+
 /// A gravação que assinou perdeu o campo, e a versão dele de antes, que a varredura acha, não
 /// está assinada.
 #[test]

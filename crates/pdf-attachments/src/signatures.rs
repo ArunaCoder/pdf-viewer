@@ -395,12 +395,18 @@ impl<'a> FieldWalk<'a> {
     /// Um campo e os filhos dele. O tipo do campo (`/FT`) é herdado do pai quando o filho não
     /// o declara (PDF 32000-1 §12.7.3.1); sem ninguém que o declare, pode ser de assinatura.
     fn field(&mut self, field: &'a Dictionary, inherited: bool, depth: usize) {
-        let signature = self.own_type(field).unwrap_or(inherited);
-        if signature
-            && let Some(value) = field.get(b"V").ok().and_then(|value| self.first_visit(value))
-            && value.has(b"ByteRange")
-        {
-            self.found.push(value);
+        let own_type = self.own_type(field);
+        let signature = own_type.unwrap_or(inherited);
+        if signature && let Some((id, value)) = self.entry(field, b"V") {
+            match value.as_dict() {
+                Ok(value) if value.has(b"ByteRange") && id.is_none_or(|id| self.visited.insert(id)) => {
+                    self.found.push(value);
+                }
+                Ok(_) => {}
+                // O texto de um campo que não diz o tipo é a resposta de alguém; o de um que se
+                // diz de assinatura é uma assinatura que se perdeu.
+                Err(_) => self.has_gap |= own_type == Some(true),
+            }
         }
         self.children(field, b"Kids", signature, depth + 1);
     }
