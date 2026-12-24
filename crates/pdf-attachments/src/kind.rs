@@ -354,6 +354,19 @@ mod tests {
     use super::{FileKind, ImageFormat, OpenVerdict, Risk, looks_like_pdf};
     use crate::file_name::safe_file_name;
 
+    /// Os tipos que o app sempre se recusou a abrir. A lista de bloqueio só cresce: os grupos
+    /// podem mudar de forma, e nenhum destes passa a abrir por engano. Tirar um daqui é decisão
+    /// de produto.
+    const ALWAYS_BLOCKED: &str = "
+        ade adp app application appref-ms appx appxbundle asp aspx bas bat bgi cer chm cmd cnt com cpl crt
+        csh der diagcab dll docm dotm exe fxp gadget grp hlp hpj hta htc img inf ins iso isp its jar jnlp js
+        jse ksh library-ms lnk mad maf mag mam maq mar mas mat mau mav maw mcf mda mdb mde mdt mdw mdz msc
+        msh msh1 msh1xml msh2 msh2xml mshxml msi msix msixbundle msp mst msu ops osd pcd pif pl plg potm
+        ppam ppsm pptm prf prg printerexport ps1 ps1xml ps2 ps2xml psc1 psc2 psd1 psdm1 psm1 pst py pyc pyo
+        pyw pyz pyzw reg scf scr sct search-ms settingcontent-ms shb shs sldm sys theme tmp url vb vbe vbp
+        vbs vhd vhdx vsmacros vsw webpnp website ws wsb wsc wsf wsh xbap xlam xll xlsm xltm xnk
+    ";
+
     fn classify(name: &str, mime_type: Option<&str>) -> FileKind {
         super::classify(&safe_file_name(name), mime_type)
     }
@@ -450,152 +463,9 @@ mod tests {
         }
     }
 
-    /// A lista de bloqueio só cresce: os grupos podem mudar de forma, e um tipo que já foi
-    /// recusado não pode passar a abrir por engano. Tirar um daqui é decisão de produto.
     #[test]
     fn no_type_ever_leaves_the_block_list() {
-        for extension in [
-            "ade",
-            "adp",
-            "app",
-            "application",
-            "appref-ms",
-            "appx",
-            "appxbundle",
-            "asp",
-            "aspx",
-            "bas",
-            "bat",
-            "bgi",
-            "cer",
-            "chm",
-            "cmd",
-            "cnt",
-            "com",
-            "cpl",
-            "crt",
-            "csh",
-            "der",
-            "diagcab",
-            "dll",
-            "docm",
-            "dotm",
-            "exe",
-            "fxp",
-            "gadget",
-            "grp",
-            "hlp",
-            "hpj",
-            "hta",
-            "htc",
-            "img",
-            "inf",
-            "ins",
-            "iso",
-            "isp",
-            "its",
-            "jar",
-            "jnlp",
-            "js",
-            "jse",
-            "ksh",
-            "library-ms",
-            "lnk",
-            "mad",
-            "maf",
-            "mag",
-            "mam",
-            "maq",
-            "mar",
-            "mas",
-            "mat",
-            "mau",
-            "mav",
-            "maw",
-            "mcf",
-            "mda",
-            "mdb",
-            "mde",
-            "mdt",
-            "mdw",
-            "mdz",
-            "msc",
-            "msh",
-            "msh1",
-            "msh1xml",
-            "msh2",
-            "msh2xml",
-            "mshxml",
-            "msi",
-            "msix",
-            "msixbundle",
-            "msp",
-            "mst",
-            "msu",
-            "ops",
-            "osd",
-            "pcd",
-            "pif",
-            "pl",
-            "plg",
-            "potm",
-            "ppam",
-            "ppsm",
-            "pptm",
-            "prf",
-            "prg",
-            "printerexport",
-            "ps1",
-            "ps1xml",
-            "ps2",
-            "ps2xml",
-            "psc1",
-            "psc2",
-            "psd1",
-            "psdm1",
-            "psm1",
-            "pst",
-            "py",
-            "pyc",
-            "pyo",
-            "pyw",
-            "pyz",
-            "pyzw",
-            "reg",
-            "scf",
-            "scr",
-            "sct",
-            "search-ms",
-            "settingcontent-ms",
-            "shb",
-            "shs",
-            "sldm",
-            "sys",
-            "theme",
-            "tmp",
-            "url",
-            "vb",
-            "vbe",
-            "vbp",
-            "vbs",
-            "vhd",
-            "vhdx",
-            "vsmacros",
-            "vsw",
-            "webpnp",
-            "website",
-            "ws",
-            "wsb",
-            "wsc",
-            "wsf",
-            "wsh",
-            "xbap",
-            "xlam",
-            "xll",
-            "xlsm",
-            "xltm",
-            "xnk",
-        ] {
+        for extension in ALWAYS_BLOCKED.split_whitespace() {
             let name = format!("anexo.{extension}");
             assert_eq!(open_verdict(&name), OpenVerdict::Blocked, "{name}");
         }
