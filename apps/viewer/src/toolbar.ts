@@ -86,7 +86,7 @@ export class Toolbar {
   private readonly pieces: Piece[];
   /** Quantos deles estão fora agora. */
   private hiddenPieces = 0;
-  /** A busca não coube na barra: vira um botão, e o campo abre abaixo dela. */
+  /** A busca não coube na barra: vira um botão, e o campo abre numa linha só dele. */
   private searchCollapsed = false;
   private searchOpen = false;
   /** O que decide a largura da barra; igual, não há o que medir de novo. */
@@ -382,6 +382,7 @@ export class Toolbar {
   private rejectPage(reason: string): void {
     this.pageNote.textContent = reason;
     this.pageInput.setAttribute("aria-invalid", String(reason !== ""));
+    this.renderRows();
   }
 
   // ── Busca ─────────────────────────────────────────────────────────────────
@@ -418,6 +419,20 @@ export class Toolbar {
     this.searchButton.hidden = !this.searchCollapsed;
     this.searchButton.classList.toggle("active", floating);
     this.searchButton.setAttribute("aria-expanded", String(floating));
+    this.renderRows();
+  }
+
+  /**
+   * O campo de busca que não coube e o recado de um campo ganham linha própria, e a barra
+   * cresce: por cima do que vem abaixo, eles cobririam os botões da gaveta e o aviso de
+   * assinatura.
+   */
+  private renderRows(): void {
+    const floating = this.searchBox.classList.contains("floating");
+    const noted =
+      this.pageNote.textContent !== "" || (!floating && this.searchNote.textContent !== "");
+    this.root.classList.toggle("with-search", floating);
+    this.root.classList.toggle("with-note", noted);
   }
 
   /** Busca `text` no documento, como se tivesse sido digitado. */
@@ -447,6 +462,7 @@ export class Toolbar {
     this.view = view;
     this.searchInput.value = view?.state.find.query ?? "";
     this.searchOpen = this.searchInput.value !== "";
+    this.searchBox.classList.remove("not-found");
     this.rejectPage("");
     this.renderSearchBox();
     this.render();
@@ -515,7 +531,10 @@ export class Toolbar {
     const { status, current, total } = state.find;
     const searching = this.searchInput.value.trim() !== "";
     const textless = state.hasText === false;
-    const missing = searching && !textless && status === "not_found";
+    // Enquanto a próxima busca corre, vale o que a anterior disse: a barra não pisca a cada
+    // letra digitada.
+    const still = status === "pending" && this.searchBox.classList.contains("not-found");
+    const missing = searching && !textless && (status === "not_found" || still);
     this.searchBox.classList.toggle("not-found", missing);
     this.searchCount.textContent = searching && !textless ? countText(status, current, total) : "";
     // O aviso vem antes da tentativa: quem abre a busca num PDF digitalizado já fica sabendo.
@@ -527,6 +546,7 @@ export class Toolbar {
           ? "Nenhum resultado."
           : "";
     if (this.searchNote.textContent !== message) this.searchNote.textContent = message;
+    this.renderRows();
   }
 
   private renderAttachments({ state }: ToolbarView): void {
