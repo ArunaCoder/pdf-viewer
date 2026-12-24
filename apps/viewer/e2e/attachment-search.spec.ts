@@ -371,6 +371,8 @@ test("sem a caixa marcada o campo é só o filtro, e quando ele não acha nada o
   await openPanel(app, READABLE);
   await panelOf(app).getByRole("searchbox", { name: "Filtrar anexos" }).fill("global");
   await expect(panelOf(app).getByText("Nenhum anexo com esse filtro.")).toBeVisible();
+  // O Enter busca na hora, sem a espera de quem ainda digita.
+  await field(app).press("Enter");
   expect(await app.calls("searchable_bytes"), "nada foi lido sem a pessoa pedir").toEqual([]);
   await panelOf(app).getByRole("button", { name: "Buscar também no conteúdo" }).click();
   await expect(panelOf(app).getByRole("searchbox", { name: "Buscar nos anexos" })).toBeFocused();
