@@ -58,6 +58,20 @@ test("o portfólio abre nos arquivos, com as pastas e o inicial em destaque", as
   expect(await deliveries(app), "mostrar o inicial não o abre").toEqual([]);
 });
 
+test("o documento que pede o painel e não tem anexos não o abre vazio", async ({ app }) => {
+  await app.launch({
+    documents: [
+      { name: "a.pdf", bytes: textPdf("A", 1), listing: listing({ openPanel: true }) },
+      { name: "b.pdf", bytes: textPdf("B", 1), listing: listing(PORTFOLIO) },
+    ],
+  });
+  // O segundo documento abre o dele: quando isso acontece, a lista do primeiro já chegou.
+  await expect(drawer(app)).toBeInViewport();
+  await app.page.getByRole("tab", { name: "a.pdf" }).click();
+  await settle(app);
+  await expect(drawer(app)).toBeHidden();
+});
+
 test("o painel deixado aberto volta aberto, sem o documento pedir", async ({ app }) => {
   await app.launch({
     documents: [

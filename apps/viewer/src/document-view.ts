@@ -395,13 +395,12 @@ export class DocumentView {
       this.panel.setListing(listing);
       this.state.attachmentCount = listing.attachments.length;
       this.state.attachmentsFailed = listing.incomplete && listing.attachments.length === 0;
-      if (listing.openPanel && !this.drawerSettled) {
+      const count = listing.attachments.length;
+      if (listing.openPanel && count > 0 && !this.drawerSettled) {
         this.setDrawer(true);
         this.panel.announceOpening();
       }
-      const invites = !this.state.drawerOpen && settings().attachments.notice;
-      if (listing.attachments.length > 0 && invites) {
-        const count = listing.attachments.length;
+      if (count > 0 && !this.state.drawerOpen && settings().attachments.notice) {
         this.dismissNotice = toast(
           "info",
           `${this.info.name} tem ${count === 1 ? "1 anexo" : `${count} anexos`}.`,
