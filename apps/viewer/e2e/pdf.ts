@@ -1,6 +1,8 @@
 // Um gerador mínimo de PDF para os testes de interface: cada cenário monta o documento de
 // que precisa em memória, sem arquivo binário no repositório e sem dependência nova.
 
+import { createHash } from "node:crypto";
+
 export interface Rect {
   x: number;
   y: number;
@@ -26,6 +28,8 @@ export interface PageSpec {
   notes?: Array<{ rect: Rect; text: string }>;
   /** Clipes de arquivo desenhados na página. */
   clips?: Array<{ rect: Rect; name: string }>;
+  /** A árvore cita a página, mas ela não está no arquivo: ninguém consegue lê-la. */
+  missing?: boolean;
 }
 
 export interface OutlineEntry {
@@ -40,6 +44,8 @@ export interface PdfSpec {
   /** O dicionário `/PageLabels` já escrito, por exemplo `<< /Nums [0 << /S /r >>] >>`. */
   pageLabels?: string;
   title?: string;
+  /** A senha que abre o documento. */
+  password?: string;
 }
 
 const A4: [number, number] = [595, 842];
@@ -63,7 +69,7 @@ class ObjectTable {
     return id;
   }
 
-  serialize(root: number, info: number): Buffer {
+  serialize(root: number, info: number, extra = ""): Buffer {
     let out = "%PDF-1.7\n";
     const offsets = this.bodies.map((body, index) => {
       const offset = out.length;
@@ -73,7 +79,7 @@ class ObjectTable {
     const start = out.length;
     const rows = offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`);
     out += `xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n${rows.join("")}`;
-    out += `trailer\n<< /Size ${offsets.length + 1} /Root ${root} 0 R /Info ${info} 0 R >>\n`;
+    out += `trailer\n<< /Size ${offsets.length + 1} /Root ${root} 0 R /Info ${info} 0 R ${extra}>>\n`;
     out += `startxref\n${start}\n%%EOF\n`;
     // Um caractere por byte: é o que mantém os deslocamentos da tabela certos.
     return Buffer.from(out, "latin1");
@@ -142,6 +148,65 @@ function outlineLevel(
   return { first: ids[0] ?? 0, last: ids.at(-1) ?? 0 };
 }
 
+// ── Senha ───────────────────────────────────────────────────────────────────
+
+const FILE_ID = "00112233445566778899aabbccddeeff";
+const PERMISSIONS = -44;
+/** O preenchimento de senha da ISO 32000, 7.6.4.3.2. */
+const PADDING = Buffer.from(
+  "28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a",
+  "hex",
+);
+
+function md5(...parts: Buffer[]): Buffer {
+  return createHash("md5").update(Buffer.concat(parts)).digest();
+}
+
+function rc4(key: Buffer, data: Buffer): Buffer {
+  const state = Array.from({ length: 256 }, (_, index) => index);
+  const at = (index: number): number => state[index] ?? 0;
+  const swap = (a: number, b: number): void => {
+    const kept = at(a);
+    state[a] = at(b);
+    state[b] = kept;
+  };
+  let j = 0;
+  for (let i = 0; i < 256; i += 1) {
+    j = (j + at(i) + (key[i % key.length] ?? 0)) & 255;
+    swap(i, j);
+  }
+  let i = 0;
+  j = 0;
+  return Buffer.from(
+    data.map((byte) => {
+      i = (i + 1) & 255;
+      j = (j + at(i)) & 255;
+      swap(i, j);
+      return byte ^ at((at(i) + at(j)) & 255);
+    }),
+  );
+}
+
+/**
+ * O dicionário `/Encrypt` que exige a senha para abrir. O filtro é o `Identity`: a senha é
+ * conferida, mas o conteúdo fica legível, que é o bastante para testar o pedido dela.
+ */
+function encryption(password: string): string {
+  const id = Buffer.from(FILE_ID, "hex");
+  const owner = Buffer.alloc(32, 7);
+  const permissions = Buffer.alloc(4);
+  permissions.writeInt32LE(PERMISSIONS);
+  const padded = Buffer.concat([Buffer.from(password, "latin1"), PADDING]).subarray(0, 32);
+  let key = md5(padded, owner, permissions, id);
+  for (let round = 0; round < 50; round += 1) key = md5(key);
+  let user = rc4(key, md5(PADDING, id));
+  for (let round = 1; round < 20; round += 1) {
+    user = rc4(Buffer.from(key.map((byte) => byte ^ round)), user);
+  }
+  const hex = (bytes: Buffer): string => `<${bytes.toString("hex")}>`;
+  return `<< /Filter /Standard /V 4 /R 4 /Length 128 /P ${PERMISSIONS} /O ${hex(owner)} /U ${hex(Buffer.concat([user, Buffer.alloc(16)]))} /CF << /StdCF << /CFM /V2 /AuthEvent /DocOpen /Length 16 >> >> /StmF /Identity /StrF /Identity >>`;
+}
+
 /** Os bytes do PDF descrito. */
 export function buildPdf(spec: PdfSpec): Buffer {
   const table = new ObjectTable();
@@ -173,10 +238,8 @@ export function buildPdf(spec: PdfSpec): Buffer {
       `<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R /Annots [${annotations.map((id) => `${id} 0 R`).join(" ")}] >>`,
     );
   });
-  table.set(
-    tree,
-    `<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] >>`,
-  );
+  const kids = pageIds.map((id, index) => `${spec.pages[index]?.missing ? 9999 : id} 0 R`);
+  table.set(tree, `<< /Type /Pages /Count ${pageIds.length} /Kids [${kids.join(" ")}] >>`);
   const parts = [`/Type /Catalog /Pages ${tree} 0 R`];
   if (spec.outline && spec.outline.length > 0) {
     const outline = table.reserve();
@@ -193,7 +256,9 @@ export function buildPdf(spec: PdfSpec): Buffer {
   }
   table.set(catalog, `<< ${parts.join(" ")} >>`);
   const info = table.add(`<< /Title ${literal(spec.title ?? "Documento de teste")} >>`);
-  return table.serialize(catalog, info);
+  if (spec.password === undefined) return table.serialize(catalog, info);
+  const encrypt = table.add(encryption(spec.password));
+  return table.serialize(catalog, info, `/Encrypt ${encrypt} 0 R /ID [<${FILE_ID}> <${FILE_ID}>] `);
 }
 
 /** Um documento de `count` páginas de texto; cada uma diz `<name>, página <n>`. */
