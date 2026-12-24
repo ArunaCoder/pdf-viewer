@@ -139,3 +139,56 @@ test("Enter no único campo do formulário não recarrega o app", async ({ app }
   await expect(field(app, 1, "nome")).toHaveValue("Ana");
   expect(await app.calls("start_session")).toHaveLength(1);
 });
+
+for (const values of [ANA, BENTO]) {
+  test(`abrir e fechar um formulário preenchido (${values.sexo}) não é alteração`, async ({
+    app,
+  }) => {
+    await app.launch({ documents: [{ name: "ana.pdf", bytes: requestForm(values) }] });
+    await expect(gender(app, "M")).toBeAttached();
+    await expect(app.tab("ana.pdf")).toHaveAccessibleName("ana.pdf");
+    await app.page.keyboard.press("Control+w");
+    await expect(app.page.locator(".tab")).toHaveCount(0);
+  });
+}
+
+test("desenhar os botões de opção não conta como alteração, nem esconde a que há", async ({
+  app,
+}) => {
+  const CLEAN = "ana.pdf";
+  const CHANGED = "ana.pdf, alterações não salvas";
+  const last = 14;
+  await app.launch({ documents: [{ name: "ana.pdf", bytes: requestForm(ANA, last - 2) }] });
+  const tab = app.tab("ana.pdf");
+  await field(app, 1, "nome").fill("Ana Maria");
+  await expect(tab).toHaveAccessibleName(CHANGED);
+  await expect(gender(app, "F", last)).toHaveCount(0);
+  await goToPage(app, last);
+  await expect(gender(app, "F", last)).toBeChecked();
+  await expect(tab).toHaveAccessibleName(CHANGED);
+  expect(await save(app)).toEqual({ ...ANA, nome: "Ana Maria" });
+  await expect(tab).toHaveAccessibleName(CLEAN);
+
+  await gender(app, "M", last).check();
+  await expect(tab).toHaveAccessibleName(CHANGED);
+  expect(await save(app)).toEqual({ ...ANA, nome: "Ana Maria", sexo: "M" });
+  await expect(tab).toHaveAccessibleName(CLEAN);
+});
+
+test("a primeira alteração depois do desenho dos botões de opção conta", async ({ app }) => {
+  await app.launch({ documents: [{ name: "ana.pdf", bytes: requestForm(ANA) }] });
+  await expect(gender(app, "F")).toBeChecked();
+  await expect(app.tab("ana.pdf")).toHaveAccessibleName("ana.pdf");
+  await field(app, 1, "nome").fill("Ana Maria");
+  await expect(app.tab("ana.pdf")).toHaveAccessibleName("ana.pdf, alterações não salvas");
+});
+
+test("a cópia de um formulário em que ninguém mexeu é igual ao arquivo", async ({ app }) => {
+  const bytes = requestForm(ANA);
+  await app.launch({ documents: [{ name: "ana.pdf", bytes }] });
+  await expect(gender(app, "F")).toBeChecked();
+  await app.page.keyboard.press("Control+Shift+s");
+  await expect(app.page.getByText(/Cópia salva em/)).toBeVisible();
+  const [edited] = await app.calls("save_edited_copy");
+  if (edited) expect(Buffer.from(edited.body ?? "", "base64").equals(bytes)).toBe(true);
+});

@@ -6,7 +6,9 @@
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
-(globalThis as typeof globalThis & { pdfjsLib: typeof pdfjsLib }).pdfjsLib = pdfjsLib;
+import { AnnotationLayer } from "./annotation-layer";
+
+Object.assign(globalThis, { pdfjsLib: { ...pdfjsLib, AnnotationLayer } });
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
 export const viewerLib = await import("pdfjs-dist/web/pdf_viewer.mjs");
