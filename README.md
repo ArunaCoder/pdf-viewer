@@ -80,3 +80,7 @@ Na estação sem Visual Studio, o alvo MSVC compila via xwin + `rust-lld`, confi
 No GitHub, o portão roda em Windows a cada pull request (`.github/workflows/ci.yml`), e a checagem de vulnerabilidades, toda semana. Fora do Windows, os testes de interface usam o Chromium do Playwright: `npx --prefix apps/viewer playwright install chromium`.
 
 As regras de desenvolvimento estão em [AGENTS.md](AGENTS.md).
+
+## Licença
+
+© 2026 Violeta. Todos os direitos reservados. O código está aqui para ser lido; copiar, modificar ou redistribuir depende de autorização. Os termos estão em [LICENSE](LICENSE), e não alcançam as partes de terceiros, que seguem as licenças dos autores delas (`apps/viewer/public/licenses.txt`).

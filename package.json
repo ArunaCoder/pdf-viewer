@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "Ferramental do repositório: Biome, gates de Rust e o portão único da entrega",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
