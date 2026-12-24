@@ -53,6 +53,8 @@ export type ToolbarView = Pick<
   | "setSpreadMode"
   | "showSignatures"
   | "state"
+  | "toggleAnnotations"
+  | "toggleBookmark"
   | "toggleMatches"
   | "zoomIn"
   | "zoomOut"
@@ -92,6 +94,7 @@ export class Toolbar {
   /** Não há lugar na barra para o botão de salvar. */
   private saveCrowded = false;
   private readonly printButton: HTMLButtonElement;
+  private readonly annotateButton: HTMLButtonElement;
   private readonly attachmentsButton: HTMLButtonElement;
   private readonly attachmentsLabel = el("span", { text: "Anexos" });
   private readonly attachmentsBadge = el("span", { class: "badge" });
@@ -211,6 +214,13 @@ export class Toolbar {
       command: "print",
       onClick: () => this.actions.print(),
     });
+    this.annotateButton = button({
+      icon: "highlighter",
+      command: "annotate",
+      attrs: { "aria-pressed": "false" },
+      // `detail` é zero no botão acionado pelo teclado, que segue para a barra que se abriu.
+      onClick: ({ detail }) => this.view?.toggleAnnotations({ byKeyboard: detail === 0 }),
+    });
     this.attachmentsButton = button({
       icon: "paperclip",
       command: "attachments",
@@ -251,6 +261,18 @@ export class Toolbar {
         entries: () => [
           commandEntry("zoomIn", { icon: "plus", run: () => this.view?.zoomIn() }),
           commandEntry("zoomOut", { icon: "minus", run: () => this.view?.zoomOut() }),
+        ],
+      },
+      {
+        hide: (hidden) => this.annotateButton.toggleAttribute("hidden", hidden),
+        entries: () => [
+          commandEntry("annotate", {
+            icon: "highlighter",
+            kind: "toggle",
+            checked: this.view?.state.annotating === true,
+            disabled: this.annotateButton.disabled,
+            run: () => this.view?.toggleAnnotations(),
+          }),
         ],
       },
       // Sem linhas próprias: "Salvar" está sempre no menu.
@@ -312,6 +334,7 @@ export class Toolbar {
         el("div", { class: "toolbar-group" }, [
           this.searchButton,
           this.searchBox,
+          this.annotateButton,
           this.saveButton,
           this.printButton,
           this.attachmentsButton,
@@ -537,6 +560,7 @@ export class Toolbar {
       this.searchButton,
       this.matchesButton,
       this.sidebarButton,
+      this.annotateButton,
       this.saveButton,
       this.printButton,
       this.attachmentsButton,
@@ -553,6 +577,8 @@ export class Toolbar {
     this.zoomButton.title = "Zoom";
     this.sidebarButton.classList.toggle("active", state.sidebarShown);
     this.sidebarButton.setAttribute("aria-expanded", String(state.sidebarShown));
+    this.annotateButton.classList.toggle("active", state.annotating);
+    this.annotateButton.ariaPressed = String(state.annotating);
     this.renderSave();
     this.renderSearch(view);
     this.renderAttachments(view);
@@ -755,6 +781,13 @@ export class Toolbar {
       },
       commandEntry("properties", { icon: "info", disabled, run: () => void view.properties() }),
       ...signatures,
+      commandEntry("bookmark", {
+        icon: "bookmark",
+        kind: "toggle",
+        disabled,
+        checked: state.bookmarked,
+        run: () => view.toggleBookmark(),
+      }),
       { separator: true },
       { heading: "Rolagem" },
       scroll("Vertical", ScrollMode.VERTICAL),

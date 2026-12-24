@@ -2,6 +2,7 @@
 // escolhida, volta como estava. A que tem alteração, ou uma busca em curso, não solta nada.
 
 import { MAX_LOADED } from "../src/loaded-tabs";
+import { bar, drag, editors, pickTool } from "./annotating";
 import { attachment, expect, listing, test, type ViewerApp } from "./app";
 import { requestForm } from "./forms";
 import { textPdf } from "./pdf";
@@ -111,6 +112,50 @@ test("a aba com uma busca aberta fica como está", async ({ app }) => {
   await app.tab("a.pdf").click();
   await expect(app.page.locator(".toolbar")).toContainText("1 de 9");
   expect(await reads(app, 1)).toBe(1);
+});
+
+test("a aba com anotações, ou em que se está anotando, nunca solta o documento", async ({
+  app,
+}) => {
+  await app.launch({
+    documents: [{ name: "a.pdf", bytes: textPdf("A", 2) }, ...others],
+    front: "a.pdf",
+  });
+  await app.page.keyboard.press("Control+e");
+  await expect(bar(app)).toBeVisible();
+  await visitOthers(app);
+  await app.tab("a.pdf").click();
+  await expect(bar(app), "a barra continua aberta").toBeVisible();
+
+  await pickTool(app, "Desenhar");
+  await drag(app, 1, [200, 300], [320, 340]);
+  await visitOthers(app);
+  await app.tab("a.pdf").click();
+  await expect(editors(app, "ink"), "o desenho a meio entrou no documento").toHaveCount(1);
+  expect(await reads(app, 1)).toBe(1);
+});
+
+test("os marcadores que o Rust não guarda voltam com a aba", async ({ app }) => {
+  await app.launch({
+    documents: [
+      {
+        name: "anexo.pdf",
+        bytes: textPdf("Anexo", 9, { outline: [{ title: "Capítulo", page: 2 }] }),
+        fromAttachment: true,
+      },
+      ...others,
+    ],
+    front: "anexo.pdf",
+  });
+  await goToPage(app, 4);
+  await app.page.keyboard.press("Control+b");
+  await expect(app.page.locator(".toast-success")).toContainText("Página 4 marcada");
+  await visitOthers(app);
+  await app.tab("anexo.pdf").click();
+  await app.waitForPage();
+  expect(await reads(app, 1)).toBe(2);
+  await app.workspace.getByRole("tab", { name: "Sumário" }).click();
+  await expect(app.workspace.locator(".bookmark-row")).toHaveText(["Página 44"]);
 });
 
 test("a aba com anexos marcados fica como está", async ({ app }) => {

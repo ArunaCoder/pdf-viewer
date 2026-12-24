@@ -1,11 +1,13 @@
-//! O que o app lembra da leitura: os documentos recentes, como cada um foi deixado, as abas que
-//! estavam abertas e, só enquanto ele não fecha, as que foram fechadas.
+//! O que o app lembra da leitura: os documentos recentes, como cada um foi deixado, os
+//! marcadores que a pessoa pôs neles, as abas que estavam abertas e, só enquanto ele não fecha,
+//! as que foram fechadas.
 //!
 //! Três preferências mandam nisto, e a régua é uma só: o que está desligado não se guarda, e
 //! desligar apaga o que havia. Vale também para o app que fecha para se atualizar: com "lembrar
 //! os documentos" desligado, nenhum caminho vai ao disco, e as abas não voltam. Só "reabrir as
 //! abas" não pesa nessa hora ([`AppState::leave_for_update`]). Nada aqui segura a leitura: a
-//! falha de gravar vai para o log.
+//! falha de gravar vai para o log — menos a dos marcadores, que a pessoa fez de propósito e
+//! precisa saber que perdeu.
 
 use std::collections::HashSet;
 use std::io;
@@ -13,10 +15,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::bookmarks::BookmarkList;
 use crate::closed_tabs::{ClosedTab, LeftTab};
 use crate::documents::{DocumentId, Entry, Source, display_name};
 use crate::error::IpcError;
-use crate::ipc::dto::{DocumentInfo, Reopened, TabsAfterUpdate};
+use crate::ipc::dto::{DocumentBookmarks, DocumentInfo, Reopened, TabsAfterUpdate};
 use crate::reading::ReadingView;
 use crate::recent::{RecentId, RecentItem};
 use crate::session::{StoredTabs, Tabs};
@@ -61,21 +64,6 @@ impl AppState {
         Ok(self.recent()?.listed(&open).cloned().collect())
     }
 
-    /// Tira o recente `id` da lista, e com ele tudo o que se lembrava do arquivo.
-    ///
-    /// # Errors
-    ///
-    /// A falha de gravar a lista.
-    pub fn remove_recent(&self, id: RecentId) -> Result<(), IpcError> {
-        let path = self.recent()?.get(id).map(|entry| entry.path.clone());
-        if let Some(path) = path {
-            self.closed_tabs()?.forget_file(&path);
-        }
-        self.recent()?
-            .remove(id)
-            .map_err(|error| IpcError::io("saving the recent files list", &error))
-    }
-
     /// A página diz como o documento `id` está agora.
     ///
     /// # Errors
@@ -89,6 +77,61 @@ impl AppState {
             log_failure("the reading position", self.recent()?.set_view(&path, view));
         }
         Ok(())
+    }
+
+    /// Os marcadores do documento `id`.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn document_bookmarks(&self, id: DocumentId) -> Result<DocumentBookmarks, IpcError> {
+        let path = self.path_to_mark(id)?;
+        Ok(DocumentBookmarks {
+            kept: path.is_some(),
+            bookmarks: match path {
+                Some(path) => self.bookmarks()?.of(&path),
+                None => BookmarkList::default(),
+            },
+        })
+    }
+
+    /// Troca os marcadores do documento `id`; `false` se eles não ficam guardados.
+    ///
+    /// # Errors
+    ///
+    /// A falha de gravar.
+    pub fn set_bookmarks(&self, id: DocumentId, bookmarks: BookmarkList) -> Result<bool, IpcError> {
+        let Some(path) = self.path_to_mark(id)? else {
+            return Ok(false);
+        };
+        self.bookmarks()?
+            .set(&path, bookmarks)
+            .map_err(|error| IpcError::io("saving the bookmarks", &error))?;
+        Ok(true)
+    }
+
+    fn path_to_mark(&self, id: DocumentId) -> Result<Option<PathBuf>, IpcError> {
+        if self.current_settings()?.privacy.remember_documents {
+            self.remembered_path(id)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Quantos marcadores se perdem com o recente `id` ou, sem ele, com o histórico inteiro.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn count_bookmarks(&self, id: Option<RecentId>) -> Result<usize, IpcError> {
+        let Some(id) = id else {
+            return Ok(self.bookmarks()?.count(None));
+        };
+        let path = self.recent()?.get(id).map(|entry| entry.path.clone());
+        match path {
+            Some(path) => Ok(self.bookmarks()?.count(Some(&path))),
+            None => Ok(0),
+        }
     }
 
     /// Reabre as abas da última vez, se ela terminou bem e a pessoa quer isso, ou se foi uma
@@ -225,6 +268,27 @@ impl AppState {
         }
     }
 
+    /// Tira o recente `id` da lista, com os marcadores do documento dele e a aba fechada que
+    /// ainda voltaria.
+    ///
+    /// # Errors
+    ///
+    /// A falha de gravar a lista ou os marcadores; o outro sai mesmo assim.
+    pub fn forget_recent(&self, id: RecentId) -> Result<(), IpcError> {
+        let path = self.recent()?.get(id).map(|entry| entry.path.clone());
+        let removed = self.recent()?.remove(id);
+        let forgotten = match path {
+            Some(path) => {
+                self.closed_tabs()?.forget_file(&path);
+                self.bookmarks()?.forget(&path)
+            }
+            None => Ok(()),
+        };
+        removed
+            .and(forgotten)
+            .map_err(|error| IpcError::io("forgetting a recent file", &error))
+    }
+
     /// Apaga o histórico de leitura inteiro. O que está aberto continua aberto, e também some
     /// dele: só volta a ser lembrado o que se abrir daqui em diante.
     ///
@@ -236,10 +300,12 @@ impl AppState {
         self.forgotten()?.extend(open);
         self.closed_tabs()?.clear();
         let recent = self.recent()?.clear();
+        let bookmarks = self.bookmarks()?.clear();
         let session = self.session()?.erase();
         // A falha de um não impede o outro de ser apagado.
         let update = self.updates.forget_tabs();
         recent
+            .and(bookmarks)
             .and(session)
             .and(update)
             .map_err(|error| IpcError::io("erasing the reading history", &error))
@@ -398,6 +464,7 @@ mod tests {
     use serde_json::{Value, json};
     use tempfile::TempDir;
 
+    use crate::bookmarks::BookmarkList;
     use crate::documents::DocumentId;
     use crate::ipc::dto::TabsAfterUpdate;
     use crate::reading::tests::view_at;
@@ -449,6 +516,10 @@ mod tests {
             order: order.to_vec(),
             active: Some(active),
         }
+    }
+
+    fn marked() -> Result<BookmarkList, serde_json::Error> {
+        serde_json::from_value(json!([{ "page": 1, "name": "x" }]))
     }
 
     fn after_update(returning: usize, lost: &[&str]) -> TabsAfterUpdate {
@@ -626,10 +697,12 @@ mod tests {
         let a = app.open(&state, "segredo.pdf")?;
         state.set_tabs(tabs(&[a], a))?;
         state.remember_view(a, view_at(2)?)?;
+        assert!(state.set_bookmarks(a, marked()?)?);
         state.forget_documents()?;
 
         state.remember_view(a, view_at(3)?)?;
         state.set_tabs(tabs(&[a], a))?;
+        assert!(!state.set_bookmarks(a, marked()?)?, "o marcador só dura com a aba");
         state.document_closed(a)?;
         state.finish();
         assert!(!app.written()?.contains("segredo"));
@@ -637,6 +710,42 @@ mod tests {
         // Aberto de novo, é um pedido de agora.
         app.open(&state, "segredo.pdf")?;
         assert!(app.written()?.contains("segredo"));
+        Ok(())
+    }
+
+    #[test]
+    fn leaving_the_recents_takes_the_bookmarks_of_that_document_along() -> TestResult {
+        let app = Installed::new()?;
+        let state = app.start()?;
+        let ids = [
+            app.open(&state, "a.pdf")?,
+            app.open(&state, "b.pdf")?,
+            app.open(&state, "c.pdf")?,
+        ];
+        for id in ids {
+            assert!(state.set_bookmarks(id, marked()?)?);
+        }
+        let kept = || -> Result<Vec<bool>, Box<dyn Error>> {
+            let expected = marked()?;
+            ids.iter()
+                .map(|id| Ok(state.document_bookmarks(*id)?.bookmarks == expected))
+                .collect()
+        };
+        let newest = state.recent()?.listed(&[]).next().ok_or("lista vazia")?.id;
+        assert_eq!(
+            (state.count_bookmarks(Some(newest))?, state.count_bookmarks(None)?),
+            (1, 3)
+        );
+        state.forget_recent(newest)?;
+        assert_eq!(kept()?, [true, true, false], "só os do documento que saiu da lista");
+
+        // Desligar a lembrança dos documentos também os leva, e nada mais se guarda.
+        state.update_settings(&privacy("rememberDocuments", false)?)?;
+        assert_eq!(kept()?, [false, false, false]);
+        let [a, ..] = ids;
+        assert!(!state.set_bookmarks(a, marked()?)?);
+        assert!(!state.document_bookmarks(a)?.kept);
+        assert!(!app.dir.path().join("config").join("bookmarks.json").exists());
         Ok(())
     }
 

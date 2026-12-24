@@ -217,7 +217,7 @@ mod tests {
         let a = bench.open("a.pdf")?;
         bench.close(&a, 0, None)?;
         let recent = bench.state.recent()?.listed(&[]).next().map(|item| item.id);
-        bench.state.remove_recent(recent.ok_or("o recente")?)?;
+        bench.state.forget_recent(recent.ok_or("o recente")?)?;
         assert_eq!(bench.reopen()?, None);
         Ok(())
     }

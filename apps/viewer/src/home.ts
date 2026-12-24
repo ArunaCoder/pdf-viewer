@@ -3,6 +3,7 @@
 
 import { distinctNames } from "./document-names";
 import { clear, el } from "./dom";
+import { confirmForgetting } from "./forgetting";
 import { type IconName, icon } from "./icons";
 import {
   clearRecent,
@@ -145,6 +146,13 @@ export class Home {
     const rows = [...this.root.querySelectorAll<HTMLElement>(".recent-row")];
     const position = rows.findIndex((row) => row.dataset.recent === String(entry.id));
     try {
+      const accepted = await confirmForgetting({
+        recentId: entry.id,
+        title: "Tirar da lista?",
+        action: "Tirar da lista",
+        subtitle: entry.name,
+      });
+      if (!accepted) return;
       await removeRecent(entry.id);
     } catch (error) {
       toast("error", toFailure(error).message);
@@ -158,6 +166,7 @@ export class Home {
 
   private async clear(): Promise<void> {
     try {
+      if (!(await confirmForgetting({ title: "Limpar os recentes?", action: "Limpar" }))) return;
       await clearRecent();
     } catch (error) {
       toast("error", toFailure(error).message);

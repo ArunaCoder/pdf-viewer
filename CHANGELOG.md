@@ -6,6 +6,9 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 
 ### Novo
 
+- Anotações: realçar, escrever, desenhar e inserir imagem, com comentário, cor e desfazer. Elas ficam no PDF, e qualquer leitor as mostra.
+- Lista dos comentários do documento, com autor, data, trecho e respostas, e filtro.
+- Marcadores próprios nas páginas, com nome, guardados neste computador.
 - Formulários: preencher e salvar no próprio arquivo ou numa cópia, com pergunta antes de fechar sem salvar.
 - Impressão com escolha de páginas, folha e ajuste, com o que foi preenchido no papel.
 - Extrair páginas para um PDF novo e juntar vários PDFs num só, sem mudar os originais.

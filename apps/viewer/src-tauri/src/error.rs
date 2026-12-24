@@ -90,6 +90,10 @@ pub enum IpcErrorCode {
     OriginalSetAside,
     /// O conteúdo a gravar não é um acréscimo ao documento que foi aberto.
     EditMismatch,
+    /// O arquivo escolhido não é uma imagem que o app põe na página.
+    UnsupportedImage,
+    /// A imagem passa do tamanho que o app põe na página.
+    ImageTooLarge,
     /// O arquivo novo tomaria o lugar de um de onde ele saiu, ou de um que está aberto.
     OverwritesSource,
     /// O item da lista de recentes não existe mais.

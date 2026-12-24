@@ -5,6 +5,7 @@ const AREAS = [
   ".toolbar",
   ".sidebar",
   ".notice",
+  ".annotation-bar",
   ".viewer-container",
   ".drawer",
   ".welcome",

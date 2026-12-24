@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Emitter as _, Runtime};
 
 use crate::assembly::ChosenFiles;
+use crate::bookmarks::BookmarkFile;
 use crate::closed_tabs::ClosedTabs;
 use crate::closing::Closing;
 use crate::documents::{DocumentId, Documents, display_name};
@@ -72,6 +73,7 @@ pub struct AppState {
     /// O que está por salvar, que segura o fechamento da janela.
     pub closing: Closing,
     recent: Arc<Mutex<RecentFiles>>,
+    bookmarks: Arc<Mutex<BookmarkFile>>,
     settings: Arc<Mutex<SettingsFile>>,
     placement: Arc<Mutex<Placement>>,
     /// Presa enquanto se pergunta sobre um link.
@@ -94,6 +96,7 @@ impl AppState {
             opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
             chosen_files: Arc::default(),
             recent: Arc::new(Mutex::new(RecentFiles::new(config_dir.join("recent.json")))),
+            bookmarks: Arc::new(Mutex::new(BookmarkFile::new(config_dir.join("bookmarks.json")))),
             settings: Arc::new(Mutex::new(SettingsFile::new(config_dir.join("settings.json")))),
             placement: Arc::new(Mutex::new(Placement::new(config_dir.join("window.json")))),
             session: Arc::new(Mutex::new(SessionTabs::new(config_dir.join("session.json")))),
@@ -108,6 +111,10 @@ impl AppState {
 
     pub fn recent(&self) -> Result<MutexGuard<'_, RecentFiles>, IpcError> {
         lock(&self.recent)
+    }
+
+    pub(crate) fn bookmarks(&self) -> Result<MutexGuard<'_, BookmarkFile>, IpcError> {
+        lock(&self.bookmarks)
     }
 
     pub fn settings(&self) -> Result<MutexGuard<'_, SettingsFile>, IpcError> {

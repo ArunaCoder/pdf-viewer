@@ -1,6 +1,7 @@
 // O arquivo aberto que outro programa muda: a aba se recarrega sozinha quando não custa nada à
 // pessoa, e pergunta quando custa.
 
+import { drag, editors, pickTool } from "./annotating";
 import { expect, test, type ViewerApp } from "./app";
 import { requestForm } from "./forms";
 import { textPdf } from "./pdf";
@@ -164,6 +165,35 @@ test("quem está com texto selecionado é avisado, e não interrompido", async (
   await expect(text(app, "Primeira, página 1")).toBeVisible();
   await notice(app).getByRole("button", { name: "Recarregar" }).click();
   await expect(text(app, "Segunda, página 1")).toBeVisible();
+});
+
+test("quem está anotando é avisado, e o desenho a meio não se perde", async ({ app }) => {
+  await app.launch({ documents: [{ name: "a.pdf", bytes: first }] });
+  await app.page.keyboard.press("Control+e");
+  await pickTool(app, "Desenhar");
+  await change(app, "a.pdf", second);
+  await expect(notice(app)).toBeVisible();
+  await expect(text(app, "Primeira, página 1")).toBeVisible();
+
+  await drag(app, 1, [200, 300], [320, 340]);
+  await notice(app).getByRole("button", { name: "Recarregar" }).click();
+  const dialog = app.page.getByRole("dialog", { name: "Recarregar o documento?" });
+  await expect(dialog).toContainText("ainda não foi salvo");
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await expect(editors(app, "ink")).toHaveCount(1);
+  expect(await app.calls("reload_document")).toHaveLength(0);
+});
+
+test("os marcadores da pessoa ficam na versão nova, guardados ou não", async ({ app }) => {
+  const settings = { privacy: { rememberDocuments: false } };
+  await app.launch({ documents: [{ name: "a.pdf", bytes: first }], settings });
+  await goToPage(app, 4);
+  await app.page.keyboard.press("Control+b");
+  await expect(app.page.locator(".toast-success")).toContainText("Página 4 marcada");
+  await change(app, "a.pdf", second);
+  await expect(text(app, "Segunda, página 4")).toBeVisible();
+  await app.workspace.getByRole("tab", { name: "Sumário" }).click();
+  await expect(app.workspace.locator(".bookmark-row")).toHaveText(["Página 44"]);
 });
 
 test("o F5 mostra a versão nova sem esperar, ou diz que não há nenhuma", async ({ app }) => {

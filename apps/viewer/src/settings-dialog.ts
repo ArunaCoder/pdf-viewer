@@ -2,6 +2,7 @@
 // confirmar nem o que perder ao fechar.
 
 import { el, replaceChildren } from "./dom";
+import { confirmForgetting } from "./forgetting";
 import { clearRecent, openDefaultApps, toFailure } from "./ipc";
 import { changeSettings, type Settings, settings } from "./settings";
 import { button, modal, toast } from "./ui";
@@ -63,6 +64,14 @@ export function showSettings(historyErased: () => void, updates: Updates | null)
     ]),
     section("Anexos", null, [
       toggle("attachments", "notice", "Avisar quando o documento tem anexos"),
+    ]),
+    section("Anotações", null, [
+      text(
+        "annotation",
+        "author",
+        "Seu nome",
+        "Vai gravado no PDF, nas anotações que você fizer daqui em diante. Em branco, nenhum nome.",
+      ),
     ]),
     linksSection(),
     defaultReaderSection(),
@@ -152,8 +161,13 @@ function privacySection(body: HTMLElement, historyErased: () => void): HTMLEleme
   body.addEventListener("change", follow);
   return section("Privacidade", "Tudo fica só neste computador. Desligar apaga o que havia.", [
     toggle("privacy", "rememberDocuments", "Lembrar os documentos abertos", {
-      hint: "São os recentes da tela inicial.",
-      saved: historyErased,
+      hint: "São os recentes da tela inicial, com os marcadores que você fez neles.",
+      confirmOff: () =>
+        confirmForgetting({ title: "Deixar de lembrar os documentos?", action: "Desligar" }),
+      saved: () => {
+        follow();
+        historyErased();
+      },
     }),
     resume,
     tabs,
@@ -162,7 +176,7 @@ function privacySection(body: HTMLElement, historyErased: () => void): HTMLEleme
         el("span", { text: "Histórico de leitura" }),
         el("span", {
           class: "settings-hint",
-          text: "Os recentes, onde você parou em cada um e as abas da última vez.",
+          text: "Os recentes, os marcadores, onde você parou em cada um e as abas da última vez.",
         }),
       ]),
       button({
@@ -195,6 +209,11 @@ function updatesSection(updates: Updates): HTMLElement {
 
 async function eraseHistory(erased: () => void): Promise<void> {
   try {
+    const accepted = await confirmForgetting({
+      title: "Apagar o histórico de leitura?",
+      action: "Apagar",
+    });
+    if (!accepted) return;
     await clearRecent();
     toast("success", "Histórico de leitura apagado.");
   } catch (error) {
@@ -232,18 +251,59 @@ function choice<G extends Group, N extends NameOf<G, string>>(
   return row(label, undefined, control);
 }
 
-/** Uma preferência que se liga e desliga. */
+/**
+ * Uma preferência que se liga e desliga. `confirmOff` pergunta antes de desligar: recusado, ela
+ * fica como estava.
+ */
 function toggle<G extends Group, N extends NameOf<G, boolean>>(
   group: G,
   name: N,
   label: string,
-  { hint, saved }: { hint?: string; saved?: () => void } = {},
+  {
+    hint,
+    confirmOff,
+    saved,
+  }: { hint?: string; confirmOff?: () => Promise<boolean>; saved?: () => void } = {},
 ): HTMLElement {
   const control = el("input", { class: "settings-toggle", attrs: { type: "checkbox" } });
   control.checked = settings()[group][name] === true;
-  control.addEventListener("change", () => {
-    void save(group, name, control.checked as Settings[G][N]).then(saved);
+  const change = async (): Promise<void> => {
+    if (!control.checked && confirmOff && !(await accepted(confirmOff))) {
+      control.checked = true;
+      return;
+    }
+    await save(group, name, control.checked as Settings[G][N]);
+    saved?.();
+  };
+  control.addEventListener("change", () => void change());
+  return row(label, hint, control);
+}
+
+/** A resposta de `question`; se ela não pôde ser feita, é como um não. */
+async function accepted(question: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await question();
+  } catch (error) {
+    toast("error", toFailure(error).message);
+    return false;
+  }
+}
+
+/** Uma preferência que se escreve, guardada quando a pessoa termina. */
+function text<G extends Group, N extends NameOf<G, string>>(
+  group: G,
+  name: N,
+  label: string,
+  hint?: string,
+): HTMLElement {
+  const control = el("input", {
+    class: "input settings-text-field",
+    attrs: { type: "text", maxlength: "100", autocomplete: "off", spellcheck: "false" },
   });
+  control.value = String(settings()[group][name]);
+  control.addEventListener("change", () =>
+    save(group, name, control.value.trim() as Settings[G][N]),
+  );
   return row(label, hint, control);
 }
 

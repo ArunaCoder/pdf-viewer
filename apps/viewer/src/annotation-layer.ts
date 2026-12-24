@@ -1,8 +1,10 @@
-// A camada de anotações do pdf.js — campos, links e comentários — com o que este app pede dela.
+// As camadas do pdf.js para o que está preso à página — campos, links, comentários — e para o que
+// se anota nela, com o que este app pede delas.
 
+import { error as logError } from "@tauri-apps/plugin-log";
 import * as pdfjsLib from "pdfjs-dist";
 
-import { commentIcon, withLocalZone } from "./annotation-data";
+import { commentIcon, DEFAULT_COLORS, withLocalZone } from "./annotation-data";
 
 type LayerOptions = ConstructorParameters<typeof pdfjsLib.AnnotationLayer>[0];
 type RenderOptions = Parameters<pdfjsLib.AnnotationLayer["render"]>[0];
@@ -12,16 +14,39 @@ interface AnnotationData {
   name?: unknown;
   creationDate?: unknown;
   modificationDate?: unknown;
+  color?: unknown;
+  isEditable?: boolean;
+  quadPoints?: ArrayLike<number> | null;
+  inkLists?: unknown[];
+}
+
+/**
+ * Sem cor declarada, o pdf.js desenha a anotação na cor padrão, mas não consegue abri-la para
+ * editar; e sem os pontos que dizem a forma dela, não há o que editar.
+ */
+function editable(
+  { color, isEditable }: AnnotationData,
+  defaultColor: readonly number[],
+  shape: ArrayLike<unknown> | null | undefined,
+): Partial<AnnotationData> {
+  return {
+    color: color ?? defaultColor,
+    isEditable: isEditable === true && shape !== null && shape !== undefined && shape.length > 0,
+  };
 }
 
 function presentable(data: AnnotationData): AnnotationData {
-  const { TEXT } = pdfjsLib.AnnotationType;
+  const { TEXT, HIGHLIGHT, INK } = pdfjsLib.AnnotationType;
   const zoned = (date: unknown): unknown => (typeof date === "string" ? withLocalZone(date) : date);
   return {
     ...data,
     creationDate: zoned(data.creationDate),
     modificationDate: zoned(data.modificationDate),
     ...(data.annotationType === TEXT ? { name: commentIcon(String(data.name)) } : {}),
+    ...(data.annotationType === HIGHLIGHT
+      ? editable(data, DEFAULT_COLORS.highlight, data.quadPoints)
+      : {}),
+    ...(data.annotationType === INK ? editable(data, DEFAULT_COLORS.ink, data.inkLists) : {}),
   };
 }
 
@@ -58,6 +83,23 @@ export class AnnotationLayer extends pdfjsLib.AnnotationLayer {
       Object.assign(storage, { onSetModified });
       // O aviso é um só até ser limpo: gasto aqui, faltaria à primeira alteração de verdade.
       if (marked) storage.resetModified();
+    }
+  }
+}
+
+export class AnnotationEditorLayer extends pdfjsLib.AnnotationEditorLayer {
+  /**
+   * A anotação malformada, que o pdf.js não consegue abrir para editar, fica como está: sem isto,
+   * o erro nela deixaria o documento inteiro sem poder ser anotado.
+   */
+  override async deserialize(
+    data: object,
+  ): ReturnType<pdfjsLib.AnnotationEditorLayer["deserialize"]> {
+    try {
+      return await super.deserialize(data);
+    } catch (error) {
+      void logError(`could not open an annotation for editing: ${String(error)}`);
+      return null;
     }
   }
 }

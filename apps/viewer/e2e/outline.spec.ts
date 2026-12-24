@@ -35,10 +35,9 @@ test("as setas, Home e End andam pela árvore, e abrem e fecham os níveis", asy
   await openOutline(app);
   const { keyboard } = app.page;
   await app.page.getByRole("tab", { name: "Sumário" }).focus();
-  await keyboard.press("Tab");
-  await keyboard.press("Tab");
-  await keyboard.press("Tab");
-  await expect(item(app, "Capítulo I"), "os botões e a árvore, uma parada só").toBeFocused();
+  // O de marcar a página e os dois da árvore vêm antes dela.
+  for (let stop = 0; stop < 4; stop += 1) await keyboard.press("Tab");
+  await expect(item(app, "Capítulo I"), "a árvore inteira é uma parada só").toBeFocused();
 
   await keyboard.press("ArrowDown");
   await keyboard.press("ArrowDown");

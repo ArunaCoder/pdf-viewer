@@ -27,8 +27,12 @@ export class Sidebar {
   private rotation = 0;
   private destroyed = false;
 
-  /** `section` é a seção em que a pessoa já estava neste documento; sem ela, ele escolhe. */
-  constructor(pdf: PDFDocumentProxy, host: SidebarHost, section: string | null) {
+  /** `aboveOutline` fica no alto do sumário: é o que a própria pessoa marcou no documento. */
+  constructor(
+    private readonly pdf: PDFDocumentProxy,
+    host: SidebarHost,
+    aboveOutline: HTMLElement,
+  ) {
     this.sections = new SidebarSections(() => host.sectionChanged(this.sections.current));
     this.root = el("aside", { class: "sidebar", attrs: { "aria-label": "Navegação" } }, [
       this.sections.strip,
@@ -57,7 +61,7 @@ export class Sidebar {
       create: (panel) => {
         const outline = new Outline(pdf, host);
         outline.follow(this.page);
-        panel.append(outline.root);
+        panel.append(el("div", { class: "outline-section" }, [aboveOutline, outline.root]));
         this.outline = outline;
         return outline;
       },
@@ -73,7 +77,12 @@ export class Sidebar {
         return matches;
       },
     });
-    if (section === null) void this.openAsAsked(pdf);
+  }
+
+  /** Com todas as seções no lugar, começa em `section`, a seção em que a pessoa já estava neste
+   * documento; sem ela, quem escolhe é ele. */
+  begin(section: string | null): void {
+    if (section === null) void this.openAsAsked();
     else this.sections.show(section);
   }
 
@@ -84,10 +93,10 @@ export class Sidebar {
   }
 
   /** O documento pode pedir para abrir no sumário; quem já está nas miniaturas fica nelas. */
-  private async openAsAsked(pdf: PDFDocumentProxy): Promise<void> {
-    const mode = await pdf.getPageMode().catch(() => null);
+  private async openAsAsked(): Promise<void> {
+    const mode = await this.pdf.getPageMode().catch(() => null);
     if (mode !== "UseOutlines") return;
-    const outline = await pdf.getOutline().catch(() => null);
+    const outline = await this.pdf.getOutline().catch(() => null);
     const busy = this.root.contains(document.activeElement) || this.sections.current !== "pages";
     if (outline && !busy && !this.destroyed) this.sections.show("outline");
   }

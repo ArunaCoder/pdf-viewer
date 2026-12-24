@@ -139,13 +139,15 @@ export class FileReload {
 
   /** Se o que há por salvar pode ir embora: não há nada, foi para uma cópia, ou a pessoa quis. */
   private async mayDiscard(view: DocumentView): Promise<boolean> {
+    // O desenho ou o texto a meio também é alteração.
+    await view.annotator.finish();
     if (!view.saver.modified) return true;
     const answer = await ask({
       title: "Recarregar o documento?",
       subtitle: view.info.name,
       icon: "rotate-cw",
       text: [
-        "O arquivo mudou no disco, e o que você preencheu ou alterou aqui ainda não foi salvo.",
+        "O arquivo mudou no disco, e o que você preencheu, anotou ou alterou aqui ainda não foi salvo.",
         "Recarregar mostra a versão nova, sem as suas alterações. Para não as perder, salve antes uma cópia.",
       ],
       choices: [
@@ -186,6 +188,8 @@ export class FileReload {
     const next = this.host.prepare({ ...info, view: old.currentReading() ?? old.info.view });
     if (!this.host.includes(next)) next.inherit(old);
     const failure = await next.opened();
+    // O que se escreve ou desenha agora passa a contar; a alteração já contada não se interrompe.
+    if (this.host.includes(old) && old.saver.revision === revision) await old.annotator.finish();
     if (!this.host.includes(old)) {
       if (!this.host.includes(next)) this.host.discard(next);
       return;
@@ -216,6 +220,7 @@ function isInUse(view: DocumentView): boolean {
   return (
     hasLayer() ||
     isTypingTarget(document.activeElement) ||
+    view.state.annotating ||
     view.state.find.query !== "" ||
     (selection !== null && !selection.isCollapsed && view.root.contains(selection.anchorNode))
   );

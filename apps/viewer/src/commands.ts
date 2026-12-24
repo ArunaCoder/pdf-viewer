@@ -50,6 +50,7 @@ export const COMMANDS = {
   goToPage: { label: "Ir para a página", scope: "document", keys: ["ctrl+g"] },
   back: { label: "Voltar", scope: "document", keys: ["alt+arrowleft", "browserback"] },
   forward: { label: "Avançar", scope: "document", keys: ["alt+arrowright", "browserforward"] },
+  bookmark: { label: "Marcar esta página", scope: "document", keys: ["ctrl+b"] },
   nextPage: { label: "Próxima página", scope: "reading", keys: ["n", "j"] },
   previousPage: { label: "Página anterior", scope: "reading", keys: ["p", "k"] },
   firstPage: { label: "Primeira página", scope: "reading", keys: ["home", "ctrl+home"] },
@@ -62,6 +63,10 @@ export const COMMANDS = {
   scrollLeft: { label: "Rolar para a esquerda", scope: "reading", keys: ["arrowleft"] },
 
   selectAll: { label: "Selecionar tudo", scope: "reading", keys: ["ctrl+a"] },
+  annotate: { label: "Anotar", scope: "document", keys: ["ctrl+e"] },
+  highlight: { label: "Realçar", scope: "document", keys: ["ctrl+h"] },
+  undo: { label: "Desfazer", scope: "reading", keys: ["ctrl+z"] },
+  redo: { label: "Refazer", scope: "reading", keys: ["ctrl+y", "ctrl+shift+z"] },
   find: { label: "Buscar no documento", scope: "document", keys: ["ctrl+f"] },
   findNext: { label: "Próxima ocorrência", scope: "document", keys: ["f3"] },
   findPrevious: { label: "Ocorrência anterior", scope: "document", keys: ["shift+f3"] },

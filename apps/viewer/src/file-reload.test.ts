@@ -15,6 +15,7 @@ function tab(revision: number) {
   return {
     info,
     saver: { revision, modified: revision > 0, canSave: revision > 0, saving: false },
+    annotator: { finish: () => null },
     fileNotice: { show: vi.fn(), hide: vi.fn() },
     currentReading: () => null,
     continueFrom: () => undefined,

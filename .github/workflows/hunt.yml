@@ -1,0 +1,46 @@
+# Temporário: procura no Windows a abertura em que a primeira página não apareceu (`ci`,
+# commit 6de2ace). Sai da branch antes do merge.
+name: hunt
+
+on:
+  push:
+    branches: [claude/magical-edison-6ix4nk]
+    paths: [.github/hunt/**, .github/workflows/hunt.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  first-page:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/viewer/package-lock.json
+      - run: |
+          npm ci
+          npm --prefix apps/viewer ci
+          npm run build:web
+          cp .github/hunt/first-page.spec.ts apps/viewer/e2e/
+      - working-directory: apps/viewer
+        env:
+          HUNT_ROUNDS: 600
+          HUNT_LOG: hunt.txt
+        run: |
+          npx playwright test e2e/first-page.spec.ts --trace off --reporter line > /dev/null || true
+          echo "aberturas: $(wc -l < hunt.txt); presas: $(grep -c '^-1' hunt.txt || true)"
+          cut -d' ' -f1 hunt.txt | sort -n | awk '{a[NR]=$1} END {print "mediana", a[int(NR/2)], "maior", a[NR]}'
+          grep '^-1' hunt.txt || true

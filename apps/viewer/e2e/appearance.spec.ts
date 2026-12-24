@@ -161,6 +161,10 @@ test("no alto contraste do Windows, o item em foco e o que está ligado se disti
   expect(
     await style(page.getByRole("button", { name: "Painel lateral" }), "backgroundColor"),
   ).not.toBe(plain);
+  const on = page.getByRole("button", { name: "Painel lateral" });
+  const idle = await on.evaluate((node) => getComputedStyle(node).backgroundColor);
+  await on.hover();
+  await expect(on, "o mouse em cima não apaga o destaque").toHaveCSS("background-color", idle);
   await page.getByRole("button", { name: "Mais opções" }).press("Enter");
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowDown");
