@@ -11,8 +11,7 @@ const host = process.env.TAURI_DEV_HOST;
 /// CMaps das fontes CJK, as 14 fontes padrão, os decodificadores WebAssembly (JPEG 2000,
 /// JBIG2, perfis de cor), o perfil ICC e os ícones das anotações sem aparência própria.
 /// Copiados para `public/pdfjs/` a cada build — a pasta é derivada e ignorada pelo git —, saem
-/// no `dist/` servidos pela própria origem do app, que é o que a CSP `default-src 'self'`
-/// permite.
+/// no `dist/` servidos pela própria origem do app, que é o que a CSP permite.
 const PDFJS_ASSETS: Array<{ from: string; to: string; only?: RegExp }> = [
   ...["cmaps", "standard_fonts", "wasm", "iccs"].map((dir) => ({ from: dir, to: dir })),
   // O resto da pasta são os botões do visualizador do pdf.js, que o app não usa.

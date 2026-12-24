@@ -203,3 +203,7 @@
   margin: 0;
   color: var(--text-2);
 }
+.load-error-actions {
+  display: flex;
+  gap: var(--space-2);
+}

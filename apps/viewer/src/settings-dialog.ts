@@ -1,9 +1,10 @@
 // A tela de Configurações. Cada mudança vale na hora e é guardada na hora: não há o que
 // confirmar nem o que perder ao fechar.
 
-import { el } from "./dom";
+import { el, replaceChildren } from "./dom";
+import { clearRecent, toFailure } from "./ipc";
 import { changeSettings, type Settings, settings } from "./settings";
-import { button, modal } from "./ui";
+import { button, modal, toast } from "./ui";
 
 type Group = keyof Settings;
 type Name<G extends Group> = keyof Settings[G] & string;
@@ -12,9 +13,15 @@ type NameOf<G extends Group, Value> = {
   [N in Name<G>]: Settings[G][N] extends Value ? N : never;
 }[Name<G>];
 
+const READING_NOTE =
+  "Vale para os próximos. Os já abertos não mudam, e os que o Violeta lembra voltam como você os deixou.";
+
+const LINKS_NOTE = "O Violeta mostra o destino e pergunta antes de abrir um link do documento.";
+
 let rowCount = 0;
 
-export function showSettings(): void {
+/** `historyErased` é chamado quando o que o app lembrava da leitura deixou de existir. */
+export function showSettings(historyErased: () => void): void {
   const { body, footer, close } = modal({ title: "Configurações", icon: "settings" });
   body.append(
     section("Aparência", null, [
@@ -24,7 +31,7 @@ export function showSettings(): void {
         dark: "Escuro",
       }),
     ]),
-    section("Ao abrir um documento", "Vale para os próximos; os que já estão abertos não mudam.", [
+    section("Ao abrir um documento", READING_NOTE, [
       choice("reading", "zoom", "Zoom", {
         auto: "Automático",
         "page-width": "Ajustar à largura",
@@ -42,19 +49,101 @@ export function showSettings(): void {
         odd: "Sim, em pares",
         even: "Sim, com a capa separada",
       }),
-      toggle(
-        "reading",
-        "sidebar",
-        "Mostrar o painel lateral",
-        "Numa janela estreita ele começa fechado.",
-      ),
-      toggle("reading", "nightMode", "Leitura noturna", "Inverte as cores das páginas."),
+      toggle("reading", "sidebar", "Mostrar o painel lateral", {
+        hint: "Numa janela estreita ele começa fechado.",
+      }),
+      toggle("reading", "nightMode", "Leitura noturna", { hint: "Inverte as cores das páginas." }),
     ]),
     section("Anexos", null, [
       toggle("attachments", "notice", "Avisar quando o documento tem anexos"),
     ]),
+    linksSection(),
+    privacySection(body, historyErased),
   );
   footer.append(button({ label: "Fechar", variant: "primary", onClick: close }));
+}
+
+/** Os sites que abrem sem perguntar. Entram pela própria pergunta; daqui eles saem. */
+function linksSection(): HTMLElement {
+  const list = el("div", { attrs: { tabindex: "-1" } });
+  const render = (): void => {
+    const { trustedSites } = settings().links;
+    const rows = trustedSites.map((site) =>
+      el("div", { class: "settings-row" }, [
+        el("span", { class: "settings-site", text: site }),
+        button({
+          label: "Voltar a perguntar",
+          variant: "soft",
+          size: "sm",
+          attrs: { "aria-label": `Voltar a perguntar antes de abrir ${site}` },
+          onClick: () => forget(site),
+        }),
+      ]),
+    );
+    const heading =
+      rows.length > 0 ? "Estes sites abrem sem perguntar:" : "Nenhum site abre sem perguntar.";
+    replaceChildren(list, [el("p", { class: "settings-note", text: heading }), ...rows]);
+  };
+  const forget = (site: string): void => {
+    const { trustedSites } = settings().links;
+    const position = trustedSites.indexOf(site);
+    void changeSettings({ links: { trustedSites: trustedSites.filter((one) => one !== site) } });
+    render();
+    // O botão acionado saiu com a linha: o foco passa para o da vizinha.
+    const buttons = [...list.querySelectorAll("button")];
+    (buttons[Math.min(position, buttons.length - 1)] ?? list).focus();
+  };
+  render();
+  return section("Links", LINKS_NOTE, [list]);
+}
+
+/** O que o app guarda sobre a leitura: desligar também apaga. */
+function privacySection(body: HTMLElement, historyErased: () => void): HTMLElement {
+  const resume = toggle("privacy", "resumeReading", "Continuar de onde parei", {
+    hint: "Guarda a página, o zoom e o modo de exibição de cada documento.",
+  });
+  const tabs = toggle("privacy", "restoreTabs", "Reabrir as abas ao iniciar");
+  const follow = (): void => {
+    for (const control of [resume, tabs].flatMap((node) => [...node.querySelectorAll("input")])) {
+      control.disabled = !settings().privacy.rememberDocuments;
+    }
+  };
+  follow();
+  body.addEventListener("change", follow);
+  return section("Privacidade", "Tudo fica só neste computador. Desligar apaga o que havia.", [
+    toggle("privacy", "rememberDocuments", "Lembrar os documentos abertos", {
+      hint: "São os recentes da tela inicial.",
+      saved: historyErased,
+    }),
+    resume,
+    tabs,
+    el("div", { class: "settings-row" }, [
+      el("span", { class: "settings-text" }, [
+        el("span", { text: "Histórico de leitura" }),
+        el("span", {
+          class: "settings-hint",
+          text: "Os recentes, onde você parou em cada um e as abas da última vez.",
+        }),
+      ]),
+      button({
+        label: "Apagar",
+        variant: "soft",
+        size: "sm",
+        attrs: { "aria-label": "Apagar o histórico de leitura" },
+        onClick: () => eraseHistory(historyErased),
+      }),
+    ]),
+  ]);
+}
+
+async function eraseHistory(erased: () => void): Promise<void> {
+  try {
+    await clearRecent();
+    toast("success", "Histórico de leitura apagado.");
+  } catch (error) {
+    toast("error", toFailure(error).message);
+  }
+  erased();
 }
 
 function section(title: string, note: string | null, rows: HTMLElement[]): HTMLElement {
@@ -80,7 +169,9 @@ function choice<G extends Group, N extends NameOf<G, string>>(
     ),
   );
   control.value = String(settings()[group][name]);
-  control.addEventListener("change", () => save(group, name, control.value as Settings[G][N]));
+  control.addEventListener("change", () => {
+    void save(group, name, control.value as Settings[G][N]);
+  });
   return row(label, undefined, control);
 }
 
@@ -89,16 +180,22 @@ function toggle<G extends Group, N extends NameOf<G, boolean>>(
   group: G,
   name: N,
   label: string,
-  hint?: string,
+  { hint, saved }: { hint?: string; saved?: () => void } = {},
 ): HTMLElement {
   const control = el("input", { class: "settings-toggle", attrs: { type: "checkbox" } });
   control.checked = settings()[group][name] === true;
-  control.addEventListener("change", () => save(group, name, control.checked as Settings[G][N]));
+  control.addEventListener("change", () => {
+    void save(group, name, control.checked as Settings[G][N]).then(saved);
+  });
   return row(label, hint, control);
 }
 
-function save<G extends Group, N extends Name<G>>(group: G, name: N, value: Settings[G][N]): void {
-  void changeSettings({ [group]: { [name]: value } });
+function save<G extends Group, N extends Name<G>>(
+  group: G,
+  name: N,
+  value: Settings[G][N],
+): Promise<void> {
+  return changeSettings({ [group]: { [name]: value } });
 }
 
 /** O nome e o controle dele. Clicar no nome aciona o controle, que é o alvo pequeno. */

@@ -18,12 +18,11 @@ use std::sync::{Mutex, MutexGuard};
 use pdf_attachments::file_name::{SafeFileName, safe_file_name};
 use pdf_attachments::kind::looks_like_pdf;
 
-use crate::documents::{DocumentId, Documents, MAX_DOCUMENT_BYTES, Source, read_file};
+use crate::documents::{DocumentId, Documents, MAX_DOCUMENT_BYTES, Source, display_name, read_file};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::file_version::FileVersion;
 use crate::fs_ops::{carry_internet_mark, mark_from_internet, replace_with};
 use crate::saving::{check_size, is_same_file};
-use crate::state::display_name;
 
 /// O maior trecho de páginas que entra no nome sugerido; acima disso ele não diz mais nada.
 const MAX_PAGES_IN_NAME: usize = 40;
@@ -90,7 +89,7 @@ impl ChosenFiles {
         }
         Err(IpcError::new(
             IpcErrorCode::FileChanged,
-            format!("{} changed after it was chosen", path.display()),
+            "the file changed after it was chosen",
         ))
     }
 
@@ -177,7 +176,7 @@ impl NewFile {
         if is_source || documents.has_file(path)? {
             return Err(IpcError::new(
                 IpcErrorCode::OverwritesSource,
-                format!("{} is one of the files in use", path.display()),
+                "the destination is one of the files in use",
             ));
         }
         replace_with(path, bytes, |temporary| -> io::Result<()> {

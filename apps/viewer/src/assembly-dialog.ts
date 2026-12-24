@@ -7,8 +7,15 @@ import { el } from "./dom";
 import { IpcFailure, type NewFile, openNewFile, type PageOrigin, saveNewFile } from "./ipc";
 import { button, type Modal, toast } from "./ui";
 
-/** Uma falha que já diz à pessoa o que aconteceu. */
-export class ExplainedFailure extends Error {}
+/**
+ * Uma falha que já diz à pessoa o que aconteceu. Cita arquivos dela, e por isso o log leva a
+ * causa, e não a mensagem.
+ */
+export class ExplainedFailure extends Error {
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+  }
+}
 
 /** O texto em espera de um diálogo. */
 export function waitingNote(text: string): HTMLElement {
@@ -81,7 +88,8 @@ export async function assembleAndSave(dialog: Modal, assembly: Assembly): Promis
   } catch (error) {
     // Quem fechou durante a montagem desistiu dela: o que quer que tenha falhado não importa.
     if (leaving.signal.aborted && !isBuilt) return;
-    void logError(`could not assemble a new file: ${String(error)}`);
+    const cause = error instanceof ExplainedFailure ? error.cause : error;
+    void logError(`could not assemble a new file: ${String(cause)}`);
     problem = problemOf(error);
   }
   if (dialog.dialog.open) {

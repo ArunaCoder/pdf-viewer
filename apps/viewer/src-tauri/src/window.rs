@@ -4,6 +4,9 @@
 //! mostrada antes, seria um retângulo branco. As preferências vão num script que roda antes de
 //! tudo na página, porque uma pergunta ao Rust só teria resposta depois do primeiro desenho.
 //!
+//! Volta também ao tamanho e ao lugar em que estava (`placement.rs`); na primeira vez, os da
+//! configuração.
+//!
 //! O fundo e a barra de título seguem o mesmo tema. É pelo da janela que a página sabe se o
 //! sistema está claro ou escuro (`prefers-color-scheme`).
 
@@ -12,9 +15,11 @@ use std::time::Duration;
 use tauri::utils::config::WindowConfig;
 use tauri::webview::WebviewWindowBuilder;
 use tauri::window::Color;
-use tauri::{AppHandle, Manager as _, Runtime, Theme, WebviewWindow};
+use tauri::{AppHandle, Manager as _, Monitor, PhysicalPosition, PhysicalSize, Runtime, Theme, WebviewWindow, Window};
 
+use crate::placement::{self, Bounds, Seen, Stored};
 use crate::settings::{Settings, ThemeChoice};
+use crate::state::AppState;
 
 /// O fundo da página em cada tema, o `--bg` de `src/styles/tokens.css`: é ele que se vê
 /// enquanto não há página para desenhar.
@@ -36,12 +41,24 @@ pub fn main<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
 ///
 /// A falha do sistema em criar a janela ou o webview dela.
 pub fn create<R: Runtime>(app: &AppHandle<R>, config: &WindowConfig, settings: &Settings) -> tauri::Result<()> {
-    let window = WebviewWindowBuilder::from_config(app, config)?
+    let stored = app
+        .state::<AppState>()
+        .placement()
+        .map_or(None, |mut placement| placement.load());
+    let mut builder = WebviewWindowBuilder::from_config(app, config)?
         .visible(false)
         .theme(forced_theme(settings.appearance.theme))
-        .initialization_script(startup_script(settings)?)
-        .build()?;
+        .initialization_script(startup_script(settings)?);
+    if stored.is_some() {
+        builder = builder.maximized(false);
+    }
+    let window = builder.build()?;
     paint_background(&window);
+    if let Some(stored) = stored
+        && let Err(error) = place(&window, stored)
+    {
+        log::warn!("could not put the window where it was: {error}");
+    }
     let watchdog = std::thread::Builder::new()
         .name("reveal-window".to_owned())
         .spawn(move || {
@@ -52,6 +69,59 @@ pub fn create<R: Runtime>(app: &AppHandle<R>, config: &WindowConfig, settings: &
         log::warn!("could not watch the window: {error}");
     }
     Ok(())
+}
+
+/// Põe a janela, ainda escondida, onde ela estava. O lugar vem antes do tamanho: num monitor de
+/// outra escala, o sistema a redimensiona ao chegar.
+fn place<R: Runtime>(window: &WebviewWindow<R>, stored: Stored) -> tauri::Result<()> {
+    let (outer, inner) = (window.outer_size()?, window.inner_size()?);
+    let mut areas: Vec<Bounds> = window.available_monitors()?.iter().map(work_area).collect();
+    let main = window.primary_monitor()?.as_ref().map(work_area);
+    areas.sort_by_key(|area| Some(*area) != main);
+    let bounds = placement::fit(stored.bounds, &areas);
+    window.set_position(PhysicalPosition::new(bounds.x, bounds.y))?;
+    window.set_size(PhysicalSize::new(
+        bounds.width.saturating_sub(outer.width.saturating_sub(inner.width)),
+        bounds.height.saturating_sub(outer.height.saturating_sub(inner.height)),
+    ))?;
+    if stored.maximized {
+        window.maximize()?;
+    }
+    Ok(())
+}
+
+fn work_area(monitor: &Monitor) -> Bounds {
+    let area = monitor.work_area();
+    Bounds {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width,
+        height: area.size.height,
+    }
+}
+
+/// Anota o tamanho e o lugar em que a janela está.
+pub fn observe<R: Runtime>(window: &Window<R>) {
+    let state = window.state::<AppState>();
+    if let (Ok(seen), Ok(mut placement)) = (look(window), state.placement()) {
+        placement.observe(seen);
+    }
+}
+
+fn look<R: Runtime>(window: &Window<R>) -> tauri::Result<Seen> {
+    if window.is_minimized()? || window.is_fullscreen()? {
+        return Ok(Seen::Passing);
+    }
+    if window.is_maximized()? {
+        return Ok(Seen::Maximized);
+    }
+    let (position, size) = (window.outer_position()?, window.outer_size()?);
+    Ok(Seen::Normal(Bounds {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    }))
 }
 
 /// Mostra a janela, se ela ainda está escondida.

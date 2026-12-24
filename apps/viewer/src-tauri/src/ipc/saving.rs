@@ -12,10 +12,9 @@ use super::documents::pick_copy_path;
 use super::dto::{CloseOutcome, SavedFile};
 use super::{blocking, state_of};
 use crate::closing::Writes;
-use crate::documents::DocumentId;
+use crate::documents::{DocumentId, display_name};
 use crate::error::IpcError;
 use crate::saving;
-use crate::state::display_name;
 
 /// O cabeçalho com o id do documento cujos bytes vêm no corpo.
 const DOCUMENT_HEADER: HeaderName = HeaderName::from_static("document-id");

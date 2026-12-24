@@ -53,7 +53,7 @@ interface Source {
 function openSource(open: OpenPdf): Source {
   return {
     name: open.info.name,
-    size: open.info.size,
+    size: open.info.size ?? 0,
     origin: { kind: "document", id: open.info.id },
     note: wasEdited(open) ? "com o que você preencheu" : null,
     piece: () => currentPiece(open),
@@ -321,7 +321,7 @@ async function piecesOf(items: readonly Item[], signal: AbortSignal): Promise<Pi
       pieces.push(await source.piece(password));
     } catch (error) {
       if (!(error instanceof IpcFailure)) throw error;
-      throw new ExplainedFailure(`${source.name}: ${error.message}`);
+      throw new ExplainedFailure(`${source.name}: ${error.message}`, error);
     }
   }
   return pieces;

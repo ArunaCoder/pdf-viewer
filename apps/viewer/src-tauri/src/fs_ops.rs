@@ -308,7 +308,7 @@ fn write_mark(path: &Path, mark: &[u8]) -> bool {
     match fs::write(mark_stream(path), mark) {
         Ok(()) => true,
         Err(error) => {
-            log::warn!("could not mark {} as downloaded: {error}", path.display());
+            log::warn!("could not mark a file as downloaded: {error}");
             false
         }
     }
@@ -342,14 +342,14 @@ fn carry_mark_beside(temporary: &Path, path: &Path) {
         && has_mark(temporary)
         && let Err(error) = fs::rename(mark_stream(temporary), mark_stream(path))
     {
-        log::warn!("could not keep the download mark of {}: {error}", path.display());
+        log::warn!("could not keep the download mark of a saved file: {error}");
     }
 }
 
 /// O original que uma troca interrompida deixou com outro nome, e que não voltou ao dele.
 #[derive(Debug, thiserror::Error)]
-#[error("the original file was left as {}", .0.display())]
-pub struct OriginalSetAside(PathBuf);
+#[error("the original file was left under another name")]
+pub struct OriginalSetAside;
 
 /// Põe `temporary` no lugar de `path`, com o que o Windows guarda do arquivo além do conteúdo.
 ///
@@ -374,7 +374,7 @@ fn swap(temporary: &Path, path: &Path) -> io::Result<()> {
             forget_original(&aside);
             return Ok(());
         };
-        log::warn!("could not replace {} with its attributes: {error}", path.display());
+        log::warn!("could not replace a file with its attributes: {error}");
         if aside.exists() && !path.exists() {
             return finish_swap(temporary, &aside, path);
         }
@@ -403,8 +403,8 @@ fn finish_swap(temporary: &Path, aside: &Path, path: &Path) -> io::Result<()> {
     match fs::rename(aside, path) {
         Ok(()) => Err(failure),
         Err(error) => {
-            log::error!("{} is still named {}: {error}", path.display(), aside.display());
-            Err(io::Error::other(OriginalSetAside(aside.to_path_buf())))
+            log::error!("the original file is still under another name: {error}");
+            Err(io::Error::other(OriginalSetAside))
         }
     }
 }
@@ -413,7 +413,7 @@ fn finish_swap(temporary: &Path, aside: &Path, path: &Path) -> io::Result<()> {
 #[cfg(any(windows, test))]
 fn forget_original(aside: &Path) {
     if let Err(error) = fs::remove_file(aside) {
-        log::warn!("could not erase the replaced file {}: {error}", aside.display());
+        log::warn!("could not erase the replaced file: {error}");
     }
 }
 

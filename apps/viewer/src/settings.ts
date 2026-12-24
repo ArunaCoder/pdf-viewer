@@ -28,6 +28,16 @@ export interface Settings {
     /** Se um aviso conta que o documento que abriu tem anexos. */
     notice: boolean;
   };
+  /** O que o app guarda sobre a leitura; sem a primeira, as outras não têm onde guardar. */
+  privacy: {
+    rememberDocuments: boolean;
+    resumeReading: boolean;
+    restoreTabs: boolean;
+  };
+  links: {
+    /** Os sites que abrem sem perguntar. Daqui só se tira: quem põe é a pergunta do Rust. */
+    trustedSites: string[];
+  };
 }
 
 /** O que muda, por grupo; o resto fica como está. */
@@ -78,5 +88,7 @@ export function merged(settings: Settings, change: SettingsChange): Settings {
     appearance: { ...settings.appearance, ...change.appearance },
     reading: { ...settings.reading, ...change.reading },
     attachments: { ...settings.attachments, ...change.attachments },
+    privacy: { ...settings.privacy, ...change.privacy },
+    links: { ...settings.links, ...change.links },
   };
 }

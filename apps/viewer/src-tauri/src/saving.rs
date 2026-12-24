@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use crate::documents::{DocumentId, Documents, MAX_DOCUMENT_BYTES, OpenDocument, Source};
 use crate::error::{IpcError, IpcErrorCode};
-use crate::file_version::FileVersion;
+use crate::file_version::{FileVersion, same_path};
 use crate::fs_ops::{carry_internet_mark, has_content, replace_with, write_downloaded};
 
 const WHAT: &str = "saving the document";
@@ -86,10 +86,7 @@ fn replace_original(path: &Path, known: &[u8], bytes: &[u8]) -> Result<(), IpcEr
     let target = through_link(path).map_err(reach_error)?;
     let metadata = fs::metadata(&target).map_err(reach_error)?;
     if metadata.permissions().readonly() {
-        return Err(IpcError::new(
-            IpcErrorCode::ReadOnlyFile,
-            format!("{} is read-only", target.display()),
-        ));
+        return Err(IpcError::new(IpcErrorCode::ReadOnlyFile, "the file is read-only"));
     }
     replace_with(&target, bytes, |temporary| {
         // O arquivo trocado é outro para o sistema, e a marca de baixado não o acompanha.
@@ -106,7 +103,7 @@ fn replace_original(path: &Path, known: &[u8], bytes: &[u8]) -> Result<(), IpcEr
         SwapError::Io(error) => io_error(error),
         SwapError::Changed => IpcError::new(
             IpcErrorCode::FileChanged,
-            format!("{} changed on disk after it was opened", target.display()),
+            "the file changed on disk after it was opened",
         ),
     })
 }
@@ -217,7 +214,7 @@ pub fn is_same_file(one: &Path, other: &Path) -> bool {
     match (fs::canonicalize(one), fs::canonicalize(other)) {
         (Ok(one), Ok(other)) => one == other,
         // O arquivo ainda não existe, ou o volume não resolve caminhos.
-        _ => one == other,
+        _ => same_path(one, other),
     }
 }
 

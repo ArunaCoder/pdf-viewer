@@ -41,7 +41,9 @@ export interface PageSpec {
 
 export interface OutlineEntry {
   title: string;
-  page: number;
+  /** A página a que o item leva, ou `url`, o endereço de fora. */
+  page?: number;
+  url?: string;
   children?: OutlineEntry[];
 }
 
@@ -180,7 +182,9 @@ function outlineLevel(
     const parts = [
       `/Title ${literal(entry.title)}`,
       `/Parent ${parent} 0 R`,
-      `/Dest [${pageIds[entry.page - 1]} 0 R /Fit]`,
+      entry.url === undefined
+        ? `/Dest [${pageIds[(entry.page ?? 1) - 1]} 0 R /Fit]`
+        : `/A << /S /URI /URI ${literal(entry.url)} >>`,
     ];
     if (index > 0) parts.push(`/Prev ${ids[index - 1]} 0 R`);
     if (index < ids.length - 1) parts.push(`/Next ${ids[index + 1]} 0 R`);

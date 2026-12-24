@@ -11,8 +11,8 @@ use super::dto::{ChosenFile, NewFileDto};
 use super::saving::binary_body;
 use super::{blocking, file_dialog, state_of};
 use crate::assembly::{FileId, NewFile, Origin, check_content, size_of};
+use crate::documents::display_name;
 use crate::error::IpcError;
-use crate::state::display_name;
 
 /// O cabeçalho com as origens das páginas: `document:<id>` e `file:<id>`, separadas por vírgula.
 const ORIGINS_HEADER: HeaderName = HeaderName::from_static("origins");

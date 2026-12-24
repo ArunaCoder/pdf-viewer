@@ -9,6 +9,7 @@ import type {
   AttachmentListing,
   ChosenFile,
   DocumentInfo,
+  ReadingView,
   RecentEntry,
   RecentState,
   Session,
@@ -29,6 +30,10 @@ export interface FakeDocument {
   fromAttachment?: boolean;
   /** Ainda não abriu quando a página sobe; chega com `deliver`. */
   later?: boolean;
+  /** Aba da última vez, que o Rust ainda não leu do disco. */
+  waiting?: boolean;
+  /** Como ele foi deixado da última vez. */
+  view?: ReadingView;
 }
 
 /** Um recente que o Rust simulado lista; sem `state`, o arquivo está no lugar. */
@@ -45,6 +50,10 @@ export interface LaunchOptions {
   toJoin?: Array<{ name: string; bytes: Buffer }>;
   /** As preferências guardadas; as outras ficam no padrão. */
   settings?: SettingsChange;
+  /** A aba da última vez que estava à frente, pelo nome do documento. */
+  front?: string;
+  /** A última sessão não terminou bem: os documentos `waiting` ficam para oferecer. */
+  interrupted?: boolean;
   /** Respostas fixas por comando, que vencem as da bancada. */
   responses?: Record<string, unknown>;
   /** Comandos que falham, com o código do erro. */
@@ -65,6 +74,8 @@ export interface IpcCall {
 
 interface MockSetup {
   session: Omit<Session, "settings">;
+  /** Os documentos de uma sessão que não terminou bem. */
+  offered: DocumentInfo[];
   settings: Settings;
   settingsChange: SettingsChange;
   listings: Record<number, AttachmentListing>;
@@ -81,13 +92,23 @@ declare global {
   interface Window {
     /** Só existe nos testes: o que o webview pediu ao Rust, na ordem. */
     ipcCalls: IpcCall[];
+    /** Só existe nos testes: o que a CSP recusou. */
+    cspViolations: string[];
     /** Só existe nos testes: entrega um evento do Rust ao webview. */
     emitFromRust: (event: string, payload: unknown) => void;
+    /** Só existe nos testes: o comando que falhava passa a responder. */
+    recoverRust: (command: string) => void;
   }
 }
 
 /** Roda dentro da página, antes do app: por isso não usa nada de fora de si. */
 function installFakeRust(setup: MockSetup): void {
+  // Como o Tauri faz com o `freezePrototype` do `tauri.conf.json`.
+  Object.freeze(Object.prototype);
+  window.cspViolations = [];
+  document.addEventListener("securitypolicyviolation", (event) => {
+    window.cspViolations.push(`${event.effectiveDirective}: ${event.blockedURI}`);
+  });
   type Callback = (message: unknown) => void;
   const callbacks = new Map<number, Callback>();
   const listeners = new Map<string, number[]>();
@@ -106,12 +127,43 @@ function installFakeRust(setup: MockSetup): void {
   window.emitFromRust = (event, payload) => {
     for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
   };
+  // A página recarregada instala este simulado de novo; o que o Rust já sabia fica guardado
+  // com a janela.
+  const kept = JSON.parse(sessionStorage.getItem("fake-rust") ?? "{}") as {
+    tabs?: Session["tabs"];
+    views?: Record<string, ReadingView>;
+  };
+  const keep = (): void => sessionStorage.setItem("fake-rust", JSON.stringify(kept));
+  window.recoverRust = (command) => {
+    delete setup.failures[command];
+  };
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
-    // A página recarregada instala este simulado de novo, e os documentos continuam nele,
-    // como continuam no Rust.
-    start_session: () => ({ ...setup.session, settings }),
+    start_session: () => ({
+      ...setup.session,
+      documents: setup.session.documents.map((info) => ({
+        ...info,
+        view: kept.views?.[info.id] ?? info.view,
+      })),
+      tabs: kept.tabs ?? setup.session.tabs,
+      settings,
+    }),
+    set_tabs: ({ tabs }) => {
+      kept.tabs = tabs as Session["tabs"];
+      keep();
+      return null;
+    },
+    remember_view: ({ documentId, view }) => {
+      kept.views = { ...kept.views, [String(documentId)]: view as ReadingView };
+      keep();
+      return null;
+    },
+    restore_tabs: ({ accepted }) =>
+      accepted === true
+        ? { documents: setup.offered, active: setup.offered.at(-1)?.id ?? null }
+        : { documents: [], active: null },
     update_settings: ({ changes }) => {
       updateSettings(changes as SettingsChange);
+      if (!settings.privacy.rememberDocuments) recent = [];
       return null;
     },
     about: () => ({ version: "0.1.0", webview: "147.0.1", system: "Windows 11" }),
@@ -160,6 +212,9 @@ function installFakeRust(setup: MockSetup): void {
       listeners.set(name, [...(listeners.get(name) ?? []), Number(handler)]);
       return handler;
     },
+    "plugin:event|unlisten": () => null,
+    "plugin:log|log": () => null,
+    "plugin:window|set_title": () => null,
     "plugin:window|is_fullscreen": () => fullscreen,
     "plugin:window|set_fullscreen": ({ value }) => {
       fullscreen = value === true;
@@ -188,7 +243,10 @@ function installFakeRust(setup: MockSetup): void {
     const code = setup.failures[command];
     if (code !== undefined) throw { code, message: "simulated failure" };
     if (command in setup.responses) return setup.responses[command];
-    return handlers[command]?.(args) ?? null;
+    const handler = handlers[command];
+    // O Tauri recusa à página o que a capability não concede (`capabilities/default.json`).
+    if (!handler && command.startsWith("plugin:")) throw new Error(`${command} not allowed`);
+    return handler?.(args) ?? null;
   };
   Object.assign(window, {
     __TAURI_INTERNALS__: {
@@ -261,19 +319,25 @@ export class ViewerApp {
     recent = [],
     toJoin = [],
     settings = {},
+    front,
+    interrupted = false,
     responses = {},
     failures = {},
     delays = {},
-    waitForPage = documents.some(({ later }) => !later),
+    waitForPage = documents.some(({ later, waiting }) => !later && !(interrupted && waiting)),
   }: LaunchOptions = {}): Promise<void> {
-    this.infos = documents.map(({ name, bytes, fromAttachment }, index) => ({
+    this.infos = documents.map(({ name, bytes, fromAttachment, waiting, view }, index) => ({
       id: index + 1,
       name,
-      size: bytes.length,
+      size: waiting ? null : bytes.length,
       path: fromAttachment ? null : `C:\\Documentos\\${name}`,
       parentId: fromAttachment ? 0 : null,
+      view: view ?? null,
     }));
-    const opened = this.infos.filter((_, index) => !documents[index]?.later);
+    const offered = this.infos.filter((_, index) => interrupted && documents[index]?.waiting);
+    const opened = this.infos.filter(
+      (info, index) => !documents[index]?.later && !offered.includes(info),
+    );
     const listings = Object.fromEntries(
       documents.flatMap(({ listing: found }, index) => (found ? [[index + 1, found]] : [])),
     );
@@ -283,7 +347,14 @@ export class ViewerApp {
     await this.serve("__document", (id) => documents[id - 1]);
     await this.serve("__chosen", (id) => toJoin[id]);
     await this.page.addInitScript(installFakeRust, {
-      session: { documents: opened, failed: [], opening: [] },
+      session: {
+        documents: opened,
+        failed: [],
+        opening: [],
+        tabs: { order: [], active: this.infos.find(({ name }) => name === front)?.id ?? null },
+        interrupted: offered.length,
+      },
+      offered,
       settings: DEFAULT_SETTINGS,
       settingsChange: settings,
       listings,
@@ -361,5 +432,7 @@ export const test = base.extend<{ app: ViewerApp }>({
     const app = new ViewerApp(page);
     await use(app);
     expect(app.errors, "o webview não pode lançar erro sem tratar").toEqual([]);
+    const violations = await page.evaluate(() => window.cspViolations ?? []);
+    expect(violations, "o app não pode depender do que a CSP recusa").toEqual([]);
   },
 });
