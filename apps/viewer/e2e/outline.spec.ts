@@ -179,3 +179,22 @@ test("o documento que pede o sumário abre nele, e o que não tem um diz isso", 
   await app.workspace.getByRole("tab", { name: "Sumário" }).click();
   await expect(app.workspace.getByText("Este PDF não tem sumário.")).toBeVisible();
 });
+
+test("o item que é um comando age, e o que não dá para seguir diz por quê", async ({ app }) => {
+  await openOutline(app, [
+    { title: "Fim", action: "/S /Named /N /LastPage" },
+    { title: "Sumido", action: "/S /GoTo /D (nao-existe)" },
+    { title: "Vizinho", action: "/S /GoToR /F (outro.pdf) /D [0 /Fit]" },
+    { title: "Solto" },
+  ]);
+  const toast = (text: string) => app.page.locator(".toast", { hasText: text });
+  await item(app, "Fim").click();
+  await expect(pageField(app)).toHaveValue("12");
+  await item(app, "Sumido").click();
+  await expect(toast("não existe no documento")).toBeVisible();
+  await item(app, "Vizinho").click();
+  await expect(toast("leva a outro arquivo")).toBeVisible();
+  await item(app, "Solto").press("Enter");
+  await expect(toast("não leva a nenhum lugar")).toBeVisible();
+  await expect(pageField(app)).toHaveValue("12");
+});

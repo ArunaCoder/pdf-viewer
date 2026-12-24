@@ -54,6 +54,8 @@ export interface PreviewHost {
 
 export class AttachmentPreview {
   private objectUrl: string | null = null;
+  /** O diálogo fechou: o que ainda vinha não tem mais onde aparecer. */
+  private closed = false;
 
   constructor(
     private readonly host: PreviewHost,
@@ -188,6 +190,7 @@ export class AttachmentPreview {
         return;
       }
       const bytes = await attachmentBytes(documentId, a.id);
+      if (this.closed) return;
       clear(stage);
       if (a.kind === "image") this.showImage(stage, bytes);
       else showText(stage, bytes);
@@ -219,6 +222,7 @@ export class AttachmentPreview {
   }
 
   private async checkIntegrity(target: HTMLElement): Promise<void> {
+    if (this.closed) return;
     try {
       const verdict = await verifyAttachment(this.host.documentId, this.attachment.id);
       renderIntegrity(target, verdict);
@@ -230,6 +234,7 @@ export class AttachmentPreview {
   }
 
   private release(): void {
+    this.closed = true;
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
     this.objectUrl = null;
   }

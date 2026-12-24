@@ -223,10 +223,12 @@ recursos das pastas cmaps, standard_fonts, wasm e iccs, com as licenças impress
 fontes Liberation estão sob a GPL-2.0, com exceção para os documentos que as usam, e o
 código-fonte delas está em https://github.com/liberationfonts/liberation-1.7-fonts.
 
-O Violeta PDF altera um arquivo do pdf.js: em pdf.worker.min.mjs, a contagem das páginas de um
+O Violeta PDF altera dois arquivos do pdf.js. Em pdf.worker.min.mjs, a contagem das páginas de um
 PDF danificado segue adiante depois da página que não se lê, em vez de parar nela, e o documento
-fechado no meio da leitura não espera pelo que já tinha pedido. O começo do arquivo alterado diz
-isso, e as mudanças estão em apps/viewer/vite.config.ts, no repositório do Violeta PDF
+fechado no meio da leitura não espera pelo que já tinha pedido. Em pdf.mjs, que vai dentro de um
+dos arquivos da pasta assets, o lugar de cada imagem é anotado também dentro de um grupo de
+transparência, e com mais precisão. Os dois dizem que foram alterados, e as mudanças estão em
+apps/viewer/vite.config.ts, no repositório do Violeta PDF
 (https://github.com/ArunaCoder/pdf-viewer).
 
 O programa que monta estes arquivos, o Vite, deixa neles um trecho seu.`,

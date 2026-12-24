@@ -2,6 +2,13 @@ import type { Attachment, AttachmentListing } from "../src/ipc";
 import { attachment, expect, type LaunchOptions, listing, test, type ViewerApp } from "./app";
 import { textPdf } from "./pdf";
 
+declare global {
+  interface Window {
+    /** Só existe nos testes: quantas imagens a prévia pôs na memória. */
+    imagesHeld: number;
+  }
+}
+
 /** Abre um documento com a lista dada e o painel de anexos à vista. */
 async function openPanel(
   app: ViewerApp,
@@ -223,4 +230,22 @@ test("a imagem usa o tipo que o núcleo reconheceu", async ({ app }) => {
   const image = app.page.locator(".preview-image");
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(9);
+});
+
+test("fechar a prévia antes de a imagem chegar não a deixa na memória", async ({ app }) => {
+  await app.page.addInitScript(() => {
+    const create = URL.createObjectURL.bind(URL);
+    window.imagesHeld = 0;
+    URL.createObjectURL = (source) => {
+      if (source instanceof Blob && source.type === "image/png") window.imagesHeld += 1;
+      return create(source);
+    };
+  });
+  const item = attachment({ name: "foto.png", kind: "image", imageType: "image/png" });
+  const preview = await openPreview(app, item, { delays: { attachment_bytes: 400 } });
+  await app.page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+  await app.page.waitForTimeout(600);
+  expect(await app.page.evaluate(() => window.imagesHeld)).toBe(0);
+  expect(await app.calls("verify_attachment"), "nem é conferida à toa").toEqual([]);
 });

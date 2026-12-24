@@ -86,8 +86,12 @@ test("os resultados aparecem com a cor do app, e o atual se destaca dos outros",
       .first()
       .evaluate((element) => getComputedStyle(element).backgroundColor);
   await expect(app.workspace.locator(".highlight.selected").first()).toBeVisible();
-  expect(await colorOf(".highlight.selected")).toBe("rgba(217, 70, 239, 0.62)");
-  expect(await colorOf(".highlight:not(.selected)")).toBe("rgba(168, 85, 247, 0.32)");
+  expect(await colorOf(".highlight.selected")).toBe("rgba(217, 70, 239, 0.35)");
+  expect(await colorOf(".highlight:not(.selected)")).toBe("rgba(168, 85, 247, 0.3)");
+  await expect(app.workspace.locator(".highlight.selected").first()).toHaveCSS(
+    "outline",
+    "2px solid rgb(192, 38, 211)",
+  );
 });
 
 test("a volta da busca devolve à página em que se lia", async ({ app }) => {

@@ -3,6 +3,7 @@
 
 import { el } from "./dom";
 import { icon } from "./icons";
+import { UNFOLLOWED } from "./link-service";
 import { listTarget } from "./list-keys";
 import {
   currentStart,
@@ -18,11 +19,14 @@ import { type PagePoint, pointOf } from "./page-point";
 import type { PDFDocumentProxy } from "./pdfjs";
 import type { SidebarContent } from "./sidebar-sections";
 import { isLetter, Typeahead } from "./typeahead";
-import { button } from "./ui";
+import { button, toast } from "./ui";
 
 export interface OutlineHost {
   goToDestination(dest: unknown): Promise<void>;
   openLink(url: string, label: string): void;
+  /** Cumpre um comando que o documento dá ao leitor. */
+  runAction(action: string): void;
+  showAttachments(): void;
   /** A altura do ponto na área de leitura: 0 no alto dela, 1 embaixo. */
   heightOf(point: PagePoint): number;
 }
@@ -282,7 +286,11 @@ export class Outline implements SidebarContent {
       this.followed = await this.startOf(node);
       if (!this.destroyed) this.follow(this.page);
     } else if (item.url) this.host.openLink(item.url, item.title);
-    else this.setOpen(node, !node.open);
+    else if (item.action) this.host.runAction(item.action);
+    else if (item.attachment) this.host.showAttachments();
+    else if (item.unsafeUrl) toast("info", UNFOLLOWED);
+    else if (hasChildren(node)) this.setOpen(node, !node.open);
+    else toast("info", "Este item do sumário não leva a nenhum lugar do documento.");
   }
 
   private onKey(event: KeyboardEvent): void {

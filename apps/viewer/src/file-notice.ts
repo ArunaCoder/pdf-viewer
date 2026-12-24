@@ -3,7 +3,7 @@
 
 import { el } from "./dom";
 import { icon } from "./icons";
-import { button } from "./ui";
+import { button, removeFocused } from "./ui";
 
 export class FileNotice {
   /** O lugar da faixa, vazio enquanto não há o que avisar. */
@@ -32,6 +32,6 @@ export class FileNotice {
   }
 
   hide(): void {
-    this.root.replaceChildren();
+    for (const band of this.root.children) removeFocused(band);
   }
 }
