@@ -9,6 +9,7 @@
     "ts:type": "npm --prefix apps/viewer run typecheck",
     "ts:test": "npm --prefix apps/viewer test",
     "ts:check": "npm run lint && npm run ts:type",
+    "ts:e2e": "npm --prefix apps/viewer run e2e",
     "rs:lint": "cargo clippy --workspace --all-targets -- -D warnings",
     "rs:fmt": "cargo fmt --all --check",
     "rs:doc": "cargo doc --workspace --no-deps --document-private-items",
@@ -17,7 +18,7 @@
     "deny": "cargo deny check",
     "audit": "npm audit --audit-level=high && npm --prefix apps/viewer audit --audit-level=high",
     "build:web": "npm --prefix apps/viewer run build",
-    "gate": "npm run ts:check && npm run rs:check && npm run rs:test && npm run ts:test && npm run build:web && npm run deny && npm run audit",
+    "gate": "npm run ts:check && npm run rs:check && npm run rs:test && npm run ts:test && npm run build:web && npm run ts:e2e && npm run deny && npm run audit",
     "app": "npm --prefix apps/viewer run tauri -- dev",
     "app:build": "npm --prefix apps/viewer run tauri -- build"
   },

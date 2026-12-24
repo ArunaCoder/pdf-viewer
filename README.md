@@ -33,6 +33,7 @@ crates/pdf-attachments/   núcleo puro (sem Tauri, sem disco): lê, classifica e
 crates/office-preview/    núcleo puro: lê .docx e .odt como entrada hostil e devolve blocos com tipo
 apps/viewer/              o app
   src/                    webview TypeScript (pdf.js), design system em styles/
+  e2e/                    testes de interface: o webview compilado no navegador, com o Rust simulado
   src-tauri/              casca Rust: comandos IPC, documentos, recentes, escrita segura
 ```
 
@@ -44,6 +45,7 @@ Por que o pdf.js renderiza e o Rust lê os anexos: os motores de renderização 
 npm install && npm --prefix apps/viewer install
 npm run app                 # tauri dev
 npm run gate                # o portão da entrega
+npm run ts:e2e              # só os testes de interface (exige npm run build:web antes)
 npm run app:build           # instalador NSIS
 
 # um PDF de amostra para testar à mão
@@ -51,5 +53,7 @@ cargo run -p pdf-attachments --example sample_pdf -- amostra.pdf
 ```
 
 Na estação sem Visual Studio, o alvo MSVC compila via xwin + `rust-lld`, configurado no `.cargo/config.toml` local (ignorado pelo git).
+
+No GitHub, o portão roda em Windows a cada pull request (`.github/workflows/ci.yml`), e a checagem de vulnerabilidades, toda semana. Fora do Windows, os testes de interface usam o Chromium do Playwright: `npx --prefix apps/viewer playwright install chromium`.
 
 As regras de desenvolvimento estão em [AGENTS.md](AGENTS.md).

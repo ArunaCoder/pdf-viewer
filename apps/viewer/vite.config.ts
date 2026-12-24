@@ -1,4 +1,4 @@
-import { cpSync } from "node:fs";
+import { cpSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vite";
@@ -23,6 +23,16 @@ function copyPdfjsAssets(): void {
 
 copyPdfjsAssets();
 
+/// A CSP de produção, lida de onde o Tauri a lê: o `vite preview`, que serve o build aos
+/// testes de interface, roda sob a mesma régua do app instalado.
+function productionCsp(): string {
+  const path = fileURLToPath(new URL("src-tauri/tauri.conf.json", import.meta.url));
+  const config = JSON.parse(readFileSync(path, "utf8")) as {
+    app: { security: { csp: string } };
+  };
+  return config.app.security.csp;
+}
+
 export default defineConfig({
   // Tauri cuida do clear screen; preserva os logs do Rust no terminal.
   clearScreen: false,
@@ -34,6 +44,7 @@ export default defineConfig({
     // A recompilação de src-tauri é do Cargo.
     watch: { ignored: ["**/src-tauri/**"] },
   },
+  preview: { headers: { "Content-Security-Policy": productionCsp() } },
   build: {
     // WebView2 é Chromium atual: o `await` de topo de módulo que carrega o pdf.js
     // (`src/pdfjs.ts`) não precisa de transpilação.

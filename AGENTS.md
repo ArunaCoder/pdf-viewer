@@ -17,11 +17,11 @@ Regras obrigatórias de qualidade e segurança. Nenhuma entrega é aceita sem cu
 
 ## 3. Verificação obrigatória
 
-O portão da entrega é **um comando**: `npm run gate` (Biome, `tsc`, clippy pedantic + nursery com `-D warnings`, `rustfmt`, `cargo doc`, `cargo test`, Vitest, build do webview, `cargo deny` e `npm audit`).
+O portão da entrega é **um comando**: `npm run gate` (Biome, `tsc`, clippy pedantic + nursery com `-D warnings`, `rustfmt`, `cargo doc`, `cargo test`, Vitest, build do webview, testes de interface no navegador, `cargo deny` e `npm audit`).
 
 - **Zero novas supressões** (`#[allow]`, `#[expect]`, `biome-ignore`, `@ts-expect-error`). As configs (`Cargo.toml` `[workspace.lints]`, `clippy.toml`, `biome.json`, `tsconfig.json`) são a fonte da verdade e não se afrouxam para calar erro. A única exceção é a supressão *inevitável* — causa externa nomeada (bug do lint, limitação do toolchain) —, com `#[expect]` e a causa escrita na linha.
-- Falso positivo de lint pede reescrita equivalente antes de qualquer outra coisa (ex.: o `grid-template-areas` trocado por posicionamento explícito em `app.css`).
-- **Mudança de comportamento entra com teste**; correção de bug, com teste de regressão.
+- Falso positivo de lint pede reescrita equivalente antes de qualquer outra coisa (ex.: o `grid-template-areas` trocado por posicionamento explícito em `styles/shell.css`).
+- **Mudança de comportamento entra com teste**; correção de bug, com teste de regressão. Lógica pura do webview vai em `src/*.test.ts`; o que depende de layout, foco, pdf.js ou IPC vai em `apps/viewer/e2e/`, no navegador, com o Rust simulado por `e2e/app.ts`.
 
 ## 4. Rust
 
