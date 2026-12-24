@@ -66,7 +66,7 @@ test("o documento assinado avisa, sem dizer que a assinatura vale, e lista as as
 test("sem assinatura não há faixa nem item no menu", async ({ app }) => {
   await app.launch({ documents: [{ name: "oficio.pdf", bytes: textPdf("Ofício", 1) }] });
   await expect.poll(async () => (await app.calls("list_signatures")).length).toBe(1);
-  await expect(app.workspace.locator(".notice:visible")).toHaveCount(0);
+  await expect(app.workspace.locator(".notice")).toBeHidden();
   await app.page.getByRole("button", { name: "Mais opções" }).click();
   await expect(app.page.getByRole("menuitem", { name: "Assinaturas digitais" })).toHaveCount(0);
 });
@@ -95,7 +95,7 @@ test("assinatura que não se consegue ler também é avisada", async ({ app }) =
     documents: [{ name: "torto.pdf", bytes: textPdf("Torto", 1) }],
     failures: { list_signatures: "malformed_pdf" },
   });
-  await expect(app.workspace.locator(".notice:visible")).toContainText(
+  await expect(app.workspace.locator(".notice")).toContainText(
     "parece ter assinatura digital, mas não foi possível lê-la",
   );
   await expect(app.workspace.getByRole("button", { name: "Ver assinaturas" })).toBeHidden();

@@ -20,42 +20,35 @@ const TEXTS: Record<CalculationProblem, string> = {
 };
 
 export class CalculationNotice {
-  readonly root: HTMLElement;
-  private readonly text = el("p", { class: "notice-text", attrs: { role: "status" } });
+  /** O lugar da faixa, vazio enquanto não há o que avisar. */
+  readonly root = el("div", { attrs: { role: "status" } });
   private shown: CalculationProblem | null = null;
-
-  constructor() {
-    this.root = el(
-      "section",
-      { class: "notice", attrs: { "aria-label": "Cálculos do formulário" } },
-      [
-        el("span", { class: "notice-icon attention" }, [icon("alert", 18)]),
-        this.text,
-        button({
-          icon: "x",
-          title: "Ocultar aviso",
-          size: "sm",
-          onClick: () => {
-            this.root.hidden = true;
-          },
-        }),
-      ],
-    );
-    this.root.hidden = true;
-  }
 
   /** Mostra o aviso; o que a pessoa ocultou só volta por um motivo mais grave. */
   show(problem: CalculationProblem): void {
     if (this.shown !== null && REASONS.indexOf(problem) <= REASONS.indexOf(this.shown)) return;
     this.shown = problem;
-    this.root.hidden = false;
-    this.text.textContent = `${TEXTS[problem]} Confira os totais antes de enviar.`;
+    this.root.replaceChildren(
+      el("section", { class: "notice", attrs: { "aria-label": "Cálculos do formulário" } }, [
+        el("span", { class: "notice-icon attention" }, [icon("alert", 18)]),
+        el("p", {
+          class: "notice-text",
+          text: `${TEXTS[problem]} Confira os totais antes de enviar.`,
+        }),
+        button({
+          icon: "x",
+          title: "Ocultar aviso",
+          size: "sm",
+          onClick: () => this.root.replaceChildren(),
+        }),
+      ]),
+    );
   }
 
   /** O motivo do aviso acabou. */
   settle(problem: CalculationProblem): void {
     if (this.shown !== problem) return;
     this.shown = null;
-    this.root.hidden = true;
+    this.root.replaceChildren();
   }
 }
