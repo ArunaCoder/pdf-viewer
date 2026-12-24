@@ -398,6 +398,12 @@ export class ViewerApp {
     return this.page.locator(".tab", { hasText: name });
   }
 
+  /** O texto copiado. O Windows o devolve com a quebra de linha dele, que aqui é uma só. */
+  async clipboard(): Promise<string> {
+    const text = await this.page.evaluate(() => navigator.clipboard.readText());
+    return text.replaceAll("\r\n", "\n");
+  }
+
   /** Os comandos que o webview pediu ao Rust, filtrados pelo nome. */
   async calls(command: string): Promise<IpcCall[]> {
     const calls = await this.page.evaluate(() => window.ipcCalls);
