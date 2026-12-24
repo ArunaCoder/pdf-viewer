@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Signature } from "./ipc";
+import type { Signature, SignatureListing } from "./ipc";
 import { noticeText, signerLabel } from "./signatures";
 
 const signature = (extra: Partial<Signature> = {}): Signature => ({
@@ -13,6 +13,11 @@ const signature = (extra: Partial<Signature> = {}): Signature => ({
   ...extra,
 });
 
+const listing = (...signatures: Signature[]): SignatureListing => ({
+  signatures,
+  incomplete: false,
+});
+
 describe("o aviso de documento assinado", () => {
   it("nunca afirma que a assinatura vale", () => {
     const cases = [
@@ -21,22 +26,31 @@ describe("o aviso de documento assinado", () => {
       [signature({ kind: "timestamp" })],
     ];
     for (const signatures of cases)
-      expect(noticeText(signatures)).toContain("A validade não foi conferida.");
+      expect(noticeText(listing(...signatures))).toContain("A validade não foi conferida.");
   });
 
   it("conta assinaturas e carimbos de tempo, e diz se houve alteração depois", () => {
-    expect(noticeText([])).toBeNull();
-    expect(noticeText([signature()])).toMatch(/^Este documento tem 1 assinatura digital\. /);
+    expect(noticeText(listing())).toBeNull();
+    expect(noticeText(listing(signature()))).toMatch(/^Este documento tem 1 assinatura digital\. /);
     expect(
-      noticeText([
-        signature({ coverage: "before_later_signature" }),
-        signature({ coverage: "before_later_signature" }),
-        signature({ kind: "timestamp" }),
-      ]),
+      noticeText(
+        listing(
+          signature({ coverage: "before_later_signature" }),
+          signature({ coverage: "before_later_signature" }),
+          signature({ kind: "timestamp" }),
+        ),
+      ),
     ).toMatch(/^Este documento tem 2 assinaturas digitais e 1 carimbo de tempo\. /);
-    expect(noticeText([signature({ coverage: "changed_after" })])).toContain(
+    expect(noticeText(listing(signature({ coverage: "changed_after" })))).toContain(
       "1 assinatura digital e foi alterado depois.",
     );
+  });
+
+  it("diz quando pode haver outra que não se leu", () => {
+    expect(noticeText({ ...listing(signature()), incomplete: true })).toContain(
+      "pode haver outras assinaturas que não foi possível ler",
+    );
+    expect(noticeText(listing(signature()))).not.toContain("outras assinaturas");
   });
 
   it("a leitura que falhou também é avisada", () => {

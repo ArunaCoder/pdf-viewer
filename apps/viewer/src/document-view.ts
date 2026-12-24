@@ -115,7 +115,10 @@ export class DocumentView {
   private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
   private readonly signatureNotice = new SignatureNotice(() => void this.showSignatures());
-  private signatures: Promise<SignatureReading> = Promise.resolve([]);
+  private signatures: Promise<SignatureReading> = Promise.resolve({
+    signatures: [],
+    incomplete: false,
+  });
   private loadingTask: PDFDocumentLoadingTask | null = null;
   private pdf: PDFDocumentProxy | null = null;
   private sidebar: Sidebar | null = null;
@@ -398,23 +401,23 @@ export class DocumentView {
       (): SignatureReading => "unreadable",
     );
     this.signatures = reading;
-    void reading.then((signatures) => {
+    void reading.then((listing) => {
       if (this.destroyed || this.signatures !== reading) return;
-      this.state.signed = signatures !== "unreadable" && signatures.length > 0;
-      this.signatureNotice.show(signatures);
+      this.state.signed = listing !== "unreadable" && listing.signatures.length > 0;
+      this.signatureNotice.show(listing);
       this.host.changed(this);
     });
   }
 
   private async signedState(): Promise<SignedState> {
-    const signatures = await this.signatures;
-    if (signatures === "unreadable") return "unknown";
-    return signatures.length > 0 ? "signed" : "unsigned";
+    const listing = await this.signatures;
+    if (listing === "unreadable") return "unknown";
+    return listing.signatures.length > 0 ? "signed" : "unsigned";
   }
 
   async showSignatures(): Promise<void> {
-    const signatures = await this.signatures;
-    if (signatures !== "unreadable") showSignatures(this.info.name, signatures);
+    const listing = await this.signatures;
+    if (listing !== "unreadable") showSignatures(this.info.name, listing);
   }
 
   private showLoadError(error: unknown): void {

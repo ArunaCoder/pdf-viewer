@@ -297,6 +297,13 @@ export interface SavedBatch {
   failed: OpenFailure[];
 }
 
+/** As assinaturas digitais do documento, da mais antiga para a mais nova. */
+export interface SignatureListing {
+  signatures: Signature[];
+  /** Se pode haver outras, que não se conseguiu ler. */
+  incomplete: boolean;
+}
+
 /**
  * Uma assinatura digital do documento. Nome, data, motivo e local são o que o arquivo
  * **declara**; `coverage` é o que o Rust conferiu: que parte do arquivo ela abrange.
@@ -515,8 +522,10 @@ export const saveEditedCopy = (documentId: number, bytes: Uint8Array): Promise<S
 export const setUnsaved = (documentId: number, unsaved: boolean): Promise<void> =>
   call("set_unsaved", { documentId, unsaved });
 
-export const listSignatures = (documentId: number, password: string | null): Promise<Signature[]> =>
-  call("list_signatures", { documentId, password });
+export const listSignatures = (
+  documentId: number,
+  password: string | null,
+): Promise<SignatureListing> => call("list_signatures", { documentId, password });
 
 export const acknowledgeClose = (): Promise<void> => call("acknowledge_close");
 

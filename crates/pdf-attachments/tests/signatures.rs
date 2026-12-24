@@ -7,9 +7,16 @@ use std::error::Error;
 
 use lopdf::{Document, EncryptionState, EncryptionVersion, Object, Permissions};
 use pdf_attachments::OpenError;
-use pdf_attachments::signatures::{Coverage, Signature, SignatureKind, read};
+use pdf_attachments::signatures::{self, Coverage, Signature, SignatureKind};
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+/// As assinaturas de um arquivo que se lê por inteiro.
+fn read(bytes: &[u8], password: Option<&str>) -> Result<Vec<Signature>, OpenError> {
+    let signatures = signatures::read(bytes, password)?;
+    assert!(!signatures.is_incomplete, "nada ficou por ler");
+    Ok(signatures.found)
+}
 
 /// O valor da assinatura nos arquivos de teste: o que importa é o lugar que ele ocupa.
 const VALUE: &str = "<30820100>";
@@ -320,6 +327,31 @@ fn a_signature_that_cannot_be_reached_is_not_an_unsigned_document() -> TestResul
     Ok(())
 }
 
+/// Duas assinaturas, e um defeito que alcança só uma delas.
+#[test]
+fn a_list_that_lost_a_signature_says_so() -> TestResult {
+    let mut pdf = signed_once()?;
+    let mut objects = base("4 0 R 6 0 R");
+    objects.push((6, field("Assinatura2", 7)));
+    objects.push((7, signature("/Name (Bruno Reis)")));
+    pdf.append(&objects);
+    pdf.sign()?;
+    assert_eq!(read(&pdf.bytes, None)?.len(), 2);
+    let text = String::from_utf8(pdf.bytes)?;
+    for (lost, left) in [
+        ("6 0 obj", "Ana Lima"),
+        ("7 0 obj", "Ana Lima"),
+        ("5 0 obj", "Bruno Reis"),
+    ] {
+        let damaged = text.replacen(&format!("\n{lost}\n"), "\n9 9 ???\n", 1);
+        let signatures = signatures::read(damaged.as_bytes(), None)?;
+        let signers: Vec<_> = signatures.found.iter().filter_map(|s| s.signer.as_deref()).collect();
+        assert_eq!(signers, [left], "sem o {lost}");
+        assert!(signatures.is_incomplete, "sem o {lost}, falta uma assinatura");
+    }
+    Ok(())
+}
+
 /// A gravação que assinou perdeu o campo, e a versão dele de antes, que a varredura acha, não
 /// está assinada.
 #[test]
@@ -411,7 +443,9 @@ fn a_document_too_large_to_check_still_shows_its_signatures() -> TestResult {
     objects.extend((100..3_100).map(|page| (page, format!("<< /Type /Page /Annots [{widgets}] >>"))));
     pdf.append(&objects);
     pdf.sign()?;
-    assert_eq!(read(&pdf.bytes, None)?.len(), 1);
+    let signatures = signatures::read(&pdf.bytes, None)?;
+    assert_eq!(signatures.found.len(), 1);
+    assert!(signatures.is_incomplete, "as páginas que faltam podem ter outra");
     let unsigned = String::from_utf8(pdf.bytes)?.replacen("/V 5 0 R", "/X 5 0 R", 1);
     assert_matches!(read(unsigned.as_bytes(), None), Err(OpenError::TooCostly));
     Ok(())

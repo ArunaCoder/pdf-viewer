@@ -90,6 +90,23 @@ test("a faixa cabe na janela mais estreita, nos dois temas", async ({ app }) => 
   }
 });
 
+test("a lista a que pode faltar uma assinatura diz isso", async ({ app }) => {
+  await app.launch({
+    documents: [
+      {
+        name: "torto.pdf",
+        bytes: textPdf("Torto", 1),
+        signatures: [{ ...ana, coverage: "whole_document" }],
+        lostSignatures: true,
+      },
+    ],
+  });
+  const missing = "pode haver outras assinaturas que não foi possível ler";
+  await expect(app.workspace.locator(".notice")).toContainText(missing);
+  await app.workspace.getByRole("button", { name: "Ver assinaturas" }).click();
+  await expect(app.page.getByRole("dialog")).toContainText(missing);
+});
+
 test("assinatura que não se consegue ler também é avisada", async ({ app }) => {
   await app.launch({
     documents: [{ name: "torto.pdf", bytes: textPdf("Torto", 1) }],

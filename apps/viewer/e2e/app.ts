@@ -14,6 +14,7 @@ import type {
   RecentState,
   Session,
   Signature,
+  SignatureListing,
 } from "../src/ipc";
 import type { Settings, SettingsChange } from "../src/settings";
 import { DEFAULT_SETTINGS } from "../src/settings-defaults.generated";
@@ -26,6 +27,8 @@ export interface FakeDocument {
   bytes: Buffer;
   listing?: AttachmentListing;
   signatures?: Signature[];
+  /** Se pode haver outras assinaturas, que o Rust não conseguiu ler. */
+  lostSignatures?: boolean;
   /** Documento que veio de um anexo, sem arquivo próprio em disco. */
   fromAttachment?: boolean;
   /** Ainda não abriu quando a página sobe; chega com `deliver`. */
@@ -81,7 +84,7 @@ interface MockSetup {
   settings: Settings;
   settingsChange: SettingsChange;
   listings: Record<number, AttachmentListing>;
-  signatures: Record<number, Signature[]>;
+  signatures: Record<number, SignatureListing>;
   emptyListing: AttachmentListing;
   recent: Array<RecentEntry & { state: RecentState }>;
   toJoin: ChosenFile[];
@@ -212,7 +215,8 @@ function installFakeRust(setup: MockSetup): void {
     },
     save_new_file: () => ({ path: "C:\\Documentos\\novo.pdf", id: 90 }),
     close_window: () => ({ state: "closed" }),
-    list_signatures: ({ documentId }) => setup.signatures[Number(documentId)] ?? [],
+    list_signatures: ({ documentId }) =>
+      setup.signatures[Number(documentId)] ?? { signatures: [], incomplete: false },
     save_attachment: () => ({
       path: "C:\\Documentos\\anexo.xml",
       marked: true,
@@ -355,7 +359,10 @@ export class ViewerApp {
       documents.flatMap(({ listing: found }, index) => (found ? [[index + 1, found]] : [])),
     );
     const signatures = Object.fromEntries(
-      documents.map(({ signatures: found }, index) => [index + 1, found ?? []]),
+      documents.map(({ signatures: found = [], lostSignatures = false }, index) => [
+        index + 1,
+        { signatures: found, incomplete: lostSignatures },
+      ]),
     );
     await this.serve("__document", (id) => documents[id - 1]);
     await this.serve("__chosen", (id) => toJoin[id]);

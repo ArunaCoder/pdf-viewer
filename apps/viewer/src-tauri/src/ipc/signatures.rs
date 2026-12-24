@@ -1,12 +1,30 @@
 //! O comando que lista as assinaturas digitais do documento, e a forma do fio delas.
 
-use pdf_attachments::signatures::{self, Coverage, Signature, SignatureKind};
+use pdf_attachments::signatures::{self, Coverage, Signature, SignatureKind, Signatures};
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
 use super::{blocking, state_of};
 use crate::documents::DocumentId;
 use crate::error::IpcError;
+
+/// As assinaturas do documento, da mais antiga para a mais nova.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureListing {
+    pub signatures: Vec<SignatureDto>,
+    /// Se pode haver outras, que não se conseguiu ler.
+    pub incomplete: bool,
+}
+
+impl From<Signatures> for SignatureListing {
+    fn from(signatures: Signatures) -> Self {
+        Self {
+            signatures: signatures.found.into_iter().map(SignatureDto::from).collect(),
+            incomplete: signatures.is_incomplete,
+        }
+    }
+}
 
 /// Uma assinatura, com o que o arquivo declara dela e o que o núcleo conferiu da cobertura.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -58,18 +76,17 @@ impl From<Signature> for SignatureDto {
     }
 }
 
-/// As assinaturas do documento como ele está gravado, da mais antiga para a mais nova.
+/// As assinaturas do documento como ele está gravado.
 /// `password` é a senha que a pessoa já deu ao pdf.js, como em `list_attachments`.
 #[tauri::command]
 pub async fn list_signatures<R: Runtime>(
     document_id: DocumentId,
     password: Option<String>,
     app: AppHandle<R>,
-) -> Result<Vec<SignatureDto>, IpcError> {
+) -> Result<SignatureListing, IpcError> {
     blocking(move || {
         let document = state_of(&app).documents.get(document_id)?;
-        let found = signatures::read(&document.bytes, password.as_deref())?;
-        Ok(found.into_iter().map(SignatureDto::from).collect())
+        Ok(signatures::read(&document.bytes, password.as_deref())?.into())
     })
     .await
 }
@@ -79,10 +96,10 @@ mod tests {
     use std::error::Error;
 
     use pdf_attachments::date::PdfDate;
-    use pdf_attachments::signatures::{Coverage, Signature, SignatureKind};
+    use pdf_attachments::signatures::{Coverage, Signature, SignatureKind, Signatures};
     use serde_json::{Value, json};
 
-    use super::{CoverageDto, SignatureDto};
+    use super::{CoverageDto, SignatureListing};
 
     #[test]
     fn signature_wire_form() -> Result<(), Box<dyn Error>> {
@@ -95,10 +112,14 @@ mod tests {
             coverage: Coverage::ChangedAfter,
         };
         let expected: Value = serde_json::from_str(
-            r#"{"kind":"signature","signer":"Ana Lima","signedAt":"2026-03-02T10:15:00-03:00",
-                "reason":"Aprovo","location":null,"coverage":"changed_after"}"#,
+            r#"{"signatures":[{"kind":"signature","signer":"Ana Lima","signedAt":"2026-03-02T10:15:00-03:00",
+                "reason":"Aprovo","location":null,"coverage":"changed_after"}],"incomplete":true}"#,
         )?;
-        assert_eq!(serde_json::to_value(SignatureDto::from(signature))?, expected);
+        let listing = SignatureListing::from(Signatures {
+            found: vec![signature],
+            is_incomplete: true,
+        });
+        assert_eq!(serde_json::to_value(listing)?, expected);
         let coverages = [
             CoverageDto::WholeDocument,
             CoverageDto::BeforeLaterSignature,

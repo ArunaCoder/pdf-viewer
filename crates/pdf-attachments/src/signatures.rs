@@ -13,6 +13,7 @@
 //!
 //! Onde ela não chegou pode haver uma assinatura, e "não assinado" é uma afirmação: sem ter
 //! percorrido tudo e sem ter achado nenhuma, o resultado é [`OpenError::UnreadableSignatures`].
+//! Tendo achado alguma, a lista se declara incompleta ([`Signatures::is_incomplete`]).
 
 use std::collections::HashSet;
 
@@ -44,6 +45,15 @@ const MAX_CONTENTS_BYTES: usize = 8 * 1024 * 1024;
 
 /// O teto de cada texto exibido, em caracteres.
 const MAX_TEXT_CHARS: usize = 300;
+
+/// As assinaturas de um documento.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Signatures {
+    /// As que se leram, da mais antiga para a mais nova.
+    pub found: Vec<Signature>,
+    /// Se pode haver outras, numa parte do arquivo que não se leu.
+    pub is_incomplete: bool,
+}
 
 /// Uma assinatura do documento. Tudo o que é texto ou data é o que o arquivo **diz**.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,7 +98,7 @@ pub enum Coverage {
     Incomplete,
 }
 
-/// As assinaturas do PDF em `bytes`, da mais antiga para a mais nova.
+/// As assinaturas do PDF em `bytes`.
 ///
 /// O documento sem assinatura, que é quase todos, não chega a ser interpretado: o
 /// `/ByteRange` descreve posições do arquivo e por isso é gravado sempre às claras, e a
@@ -101,9 +111,9 @@ pub enum Coverage {
 ///
 /// Os de [`crate::AttachmentIndex::open`] — senha que falta ou não serve, e PDF que não se
 /// interpreta —, e [`OpenError::UnreadableSignatures`].
-pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Vec<Signature>, OpenError> {
+pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Signatures, OpenError> {
     if memmem::find(bytes, b"/ByteRange").is_none() {
-        return Ok(Vec::new());
+        return Ok(Signatures::default());
     }
     let budget = Budget::for_file(bytes.len());
     let loaded = load(bytes, password, Scope::Signatures, &budget)?;
@@ -129,7 +139,10 @@ pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Vec<Signature>, Open
     if has_gap && best.signatures.is_empty() {
         return Err(OpenError::UnreadableSignatures);
     }
-    Ok(best.signatures)
+    Ok(Signatures {
+        found: best.signatures,
+        is_incomplete: best.has_gap || budget.was_exceeded(),
+    })
 }
 
 /// O que uma leitura do documento achou.
