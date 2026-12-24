@@ -2,8 +2,28 @@
 
 import * as pdfjsLib from "pdfjs-dist";
 
+import { commentIcon, withLocalZone } from "./annotation-data";
+
 type LayerOptions = ConstructorParameters<typeof pdfjsLib.AnnotationLayer>[0];
 type RenderOptions = Parameters<pdfjsLib.AnnotationLayer["render"]>[0];
+
+interface AnnotationData {
+  annotationType: number;
+  name?: unknown;
+  creationDate?: unknown;
+  modificationDate?: unknown;
+}
+
+function presentable(data: AnnotationData): AnnotationData {
+  const { TEXT } = pdfjsLib.AnnotationType;
+  const zoned = (date: unknown): unknown => (typeof date === "string" ? withLocalZone(date) : date);
+  return {
+    ...data,
+    creationDate: zoned(data.creationDate),
+    modificationDate: zoned(data.modificationDate),
+    ...(data.annotationType === TEXT ? { name: commentIcon(String(data.name)) } : {}),
+  };
+}
 
 export class AnnotationLayer extends pdfjsLib.AnnotationLayer {
   private readonly storage: pdfjsLib.PDFDocumentProxy["annotationStorage"];
@@ -14,7 +34,8 @@ export class AnnotationLayer extends pdfjsLib.AnnotationLayer {
   }
 
   override render(options: RenderOptions): Promise<void> {
-    return this.unmodified(() => super.render(options));
+    const annotations = (options.annotations as AnnotationData[]).map(presentable);
+    return this.unmodified(() => super.render({ ...options, annotations }));
   }
 
   /**
