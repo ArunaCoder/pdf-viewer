@@ -60,6 +60,14 @@
   outline: none;
 }
 
+.selection-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .pdfViewer {
   padding: var(--space-5) 0 var(--space-7);
 }
@@ -83,6 +91,26 @@
 
 .viewer-container .textLayer ::selection {
   background: rgb(124 58 237 / 0.35);
+}
+
+/* Só aparece quando a espera existe: o documento comum abre antes disso. */
+.load-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  color: var(--text-2);
+  pointer-events: none;
+  animation: load-note var(--dur-med) var(--ease-out) 300ms both;
+}
+
+@keyframes load-note {
+  from {
+    opacity: 0;
+  }
 }
 
 .load-error {

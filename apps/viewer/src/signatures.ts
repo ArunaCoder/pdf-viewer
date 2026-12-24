@@ -113,16 +113,13 @@ export class SignatureNotice {
 
 /** O diálogo com a lista das assinaturas. */
 export function showSignatures(name: string, signatures: readonly Signature[]): void {
-  const title = "Assinaturas do documento";
-  const { dialog, body, footer, close } = modal({
-    title,
+  const { body, footer, close } = modal({
+    title: "Assinaturas do documento",
     subtitle: name,
     icon: "signature",
     size: "md",
   });
-  dialog.setAttribute("aria-label", title);
-  const done = button({ label: "Fechar", variant: "primary", onClick: close });
-  footer.append(done);
+  footer.append(button({ label: "Fechar", variant: "primary", onClick: close }));
   body.append(
     el("p", {
       class: "modal-text",
@@ -130,7 +127,6 @@ export function showSignatures(name: string, signatures: readonly Signature[]): 
     }),
     el("ul", { class: "signature-list" }, signatures.map(signatureItem)),
   );
-  done.focus();
 }
 
 function signatureItem(signature: Signature): HTMLElement {

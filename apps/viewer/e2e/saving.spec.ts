@@ -9,7 +9,7 @@ const PASSWORD = "segredo";
 
 function form(name: string, extra: Partial<FakeDocument> = {}, password?: string): FakeDocument {
   const bytes = buildPdf({
-    ...(password === undefined ? {} : { password }),
+    ...(password === undefined ? {} : { password, encrypted: true }),
     pages: [
       {
         lines: ["Requerimento"],
@@ -35,7 +35,7 @@ function form(name: string, extra: Partial<FakeDocument> = {}, password?: string
  */
 async function showTab(app: ViewerApp, name: string): Promise<void> {
   await app.tab(name).click();
-  await app.page.keyboard.press("Control+0");
+  await app.page.keyboard.press("Control+2");
 }
 
 const field = (app: ViewerApp, name: string) => app.workspace.locator(`[name="${name}"]`);
@@ -146,13 +146,53 @@ test("o menu traz Salvar só quando há o que gravar no original", async ({ app 
   await expect.poll(async () => (await app.calls("save_document")).length).toBe(1);
 });
 
+test("o botão Salvar aparece com a alteração, some depois de salvar e devolve o foco", async ({
+  app,
+}) => {
+  await app.launch({ documents: [form("requerimento.pdf")], delays: { save_document: 400 } });
+  const save = app.page.locator(".toolbar").getByRole("button", { name: "Salvar", exact: true });
+  await expect(save).toBeHidden();
+  await field(app, "nome").fill("Ana");
+  await expect(save).toBeVisible();
+  await expect(save).toHaveAttribute("title", "Salvar (Ctrl+S)");
+
+  await save.press("Enter");
+  await expect(save).toHaveAttribute("aria-busy", "true");
+  await expect(save).toBeHidden();
+  await expect(app.workspace.locator(".viewer-container")).toBeFocused();
+  expect(await app.calls("save_document")).toHaveLength(1);
+});
+
+test("o botão Salvar cabe na barra em toda largura, ou fica só no menu", async ({ app }) => {
+  await app.launch({ documents: [form("requerimento.pdf")] });
+  await field(app, "nome").fill("Ana");
+  for (const width of [720, 860, 1024, 1280, 1600]) {
+    await app.page.setViewportSize({ width, height: 600 });
+    await expect
+      .poll(
+        () =>
+          app.page.evaluate(() => {
+            const buttons = [...document.querySelectorAll<HTMLElement>(".toolbar button")];
+            const edges = buttons
+              .filter((node) => node.checkVisibility())
+              .map((node) => node.getBoundingClientRect().right);
+            return Math.max(...edges) <= window.innerWidth;
+          }),
+        `a barra passa da janela em ${width} px`,
+      )
+      .toBe(true);
+  }
+  await app.page.setViewportSize({ width: 720, height: 600 });
+  await app.page.getByRole("button", { name: "Mais opções" }).click();
+  await expect(app.page.getByRole("menuitem", { name: /^Salvar\s*Ctrl\+S/ })).toBeEnabled();
+});
+
 test("documento com senha é salvo com a mesma senha", async ({ app }) => {
   const document = form("sigiloso.pdf", {}, PASSWORD);
-  // A página só aparece depois da senha: `launch` esperaria por ela.
-  const launched = app.launch({ documents: [document] });
+  await app.launch({ documents: [document], waitForPage: false });
   await app.page.getByLabel("Senha do documento").fill(PASSWORD);
   await app.page.keyboard.press("Enter");
-  await launched;
+  await app.waitForPage();
   await field(app, "nome").fill("João Conceição");
   await app.page.keyboard.press("Control+s");
   await expect.poll(async () => (await app.calls("save_document")).length).toBe(1);
@@ -284,6 +324,85 @@ test("salvar ao fechar grava e fecha; se a gravação não acontece, a aba fica"
   await expect(field(app, "nome")).toHaveValue("Bruno");
 });
 
+test("uma pergunta que leva a outra: o Esc desiste da última, e o foco volta ao campo", async ({
+  app,
+}) => {
+  const signature: Signature = {
+    kind: "signature",
+    signer: "Ana Lima",
+    signedAt: null,
+    reason: null,
+    location: null,
+    coverage: "whole_document",
+  };
+  await app.launch({
+    documents: [form("termo.pdf", { signatures: [signature] })],
+    failures: { save_document: "file_changed" },
+  });
+  await field(app, "nome").fill("Ana");
+  await app.page.keyboard.press("Control+w");
+  await unsaved(app.page).getByRole("button", { name: "Salvar", exact: true }).click();
+  const signed = question(app.page, "Este documento é assinado");
+  await expect(signed).toHaveAccessibleDescription(/alterado depois de assinado/);
+  await signed.getByRole("button", { name: "Salvar no original" }).click();
+  await expect(question(app.page, "Não foi possível salvar no original")).toBeVisible();
+  await expect(app.page.getByRole("dialog"), "uma de cada vez").toHaveCount(1);
+
+  await app.page.keyboard.press("Escape");
+  await expect(app.page.locator("dialog")).toHaveCount(0);
+  await expect(field(app, "nome")).toBeFocused();
+  await expect(app.tab("termo.pdf"), "sem salvar, a aba fica").toHaveCount(1);
+});
+
+test("cancelar numa das abas do lote para o fechamento ali", async ({ app }) => {
+  await app.launch({
+    documents: [form("um.pdf"), form("dois.pdf"), form("tres.pdf"), form("quatro.pdf")],
+  });
+  await showTab(app, "tres.pdf");
+  await field(app, "nome").fill("Ana");
+  await app.tab("um.pdf").click();
+  const closeOthers = async () => {
+    await app.tab("um.pdf").click({ button: "right" });
+    await app.page.getByRole("menuitem", { name: "Fechar as outras" }).click();
+  };
+
+  await closeOthers();
+  await expect(unsaved(app.page).getByText("tres.pdf")).toBeVisible();
+  await unsaved(app.page).getByRole("button", { name: "Cancelar" }).click();
+  await expect(app.page.locator("dialog")).toHaveCount(0);
+  await expect(app.page.locator(".tab .tab-name")).toHaveText(["um.pdf", "tres.pdf", "quatro.pdf"]);
+  await expect(app.tab("tres.pdf"), "a que ela quis manter fica à vista").toHaveClass(/active/);
+
+  await closeOthers();
+  await unsaved(app.page).getByRole("button", { name: "Não salvar" }).click();
+  await expect(app.page.locator(".tab .tab-name")).toHaveText(["um.pdf"]);
+  await expect(app.tab("um.pdf")).toHaveClass(/active/);
+});
+
+test("fechar a janela com uma pergunta já aberta espera por ela, sem empilhar outra", async ({
+  app,
+}) => {
+  await app.launch({
+    documents: [form("um.pdf"), form("dois.pdf")],
+    failures: { save_document: "file_changed" },
+  });
+  await showTab(app, "um.pdf");
+  await field(app, "nome").fill("Ana");
+  await app.tab("dois.pdf").click();
+  await field(app, "nome").fill("Bruno");
+  await app.page.keyboard.press("Control+s");
+  const failed = question(app.page, "Não foi possível salvar no original");
+  await expect(failed).toBeVisible();
+
+  await app.page.evaluate(() => window.emitFromRust("close-requested", null));
+  await expect.poll(async () => (await app.calls("acknowledge_close")).length).toBe(1);
+  await expect(app.page.locator("dialog")).toHaveCount(1);
+  await failed.getByRole("button", { name: "Salvar cópia…" }).click();
+  await expect(unsaved(app.page).getByText("um.pdf")).toBeVisible();
+  await unsaved(app.page).getByRole("button", { name: "Não salvar" }).click();
+  await expect.poll(async () => (await app.calls("close_window")).length).toBe(1);
+});
+
 test("fechar a janela pergunta por documento alterado, e cancelar deixa tudo aberto", async ({
   app,
 }) => {
@@ -318,10 +437,12 @@ test("fechar a janela pergunta por documento alterado, e cancelar deixa tudo abe
   await expect(app.page.locator(".tab")).toHaveCount(3);
   expect(await app.calls("close_window")).toEqual([]);
 
+  // De novo, a começar pelo que ficou na tela.
   await closeWindow();
-  await unsaved(app.page).getByRole("button", { name: "Não salvar" }).click();
   await expect(unsaved(app.page).getByText("tres.pdf")).toBeVisible();
   await unsaved(app.page).getByRole("button", { name: "Salvar", exact: true }).click();
+  await expect(unsaved(app.page).getByText("um.pdf")).toBeVisible();
+  await unsaved(app.page).getByRole("button", { name: "Não salvar" }).click();
   await expect.poll(async () => (await app.calls("close_window")).length).toBe(1);
   const [saved] = await app.calls("save_document");
   expect(saved?.headers).toEqual({ "document-id": "3" });

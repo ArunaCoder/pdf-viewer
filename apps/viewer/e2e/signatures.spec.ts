@@ -36,7 +36,11 @@ test("o documento assinado avisa, sem dizer que a assinatura vale, e lista as as
   ]);
   expect(viewer?.y).toBeGreaterThanOrEqual((band?.y ?? 0) + (band?.height ?? 0));
 
-  await notice.getByRole("button", { name: "Ver assinaturas" }).click();
+  await app.workspace.locator(".viewer-container").focus();
+  await app.page.keyboard.press("Shift+F6");
+  const open = notice.getByRole("button", { name: "Ver assinaturas" });
+  await expect(open, "a faixa é uma das áreas do F6").toBeFocused();
+  await app.page.keyboard.press("Enter");
   const dialog = app.page.getByRole("dialog", { name: "Assinaturas do documento" });
   await expect(dialog).toContainText("o certificado de quem assinou não foi verificado");
   const items = dialog.getByRole("listitem");
@@ -48,7 +52,8 @@ test("o documento assinado avisa, sem dizer que a assinatura vale, e lista as as
   await expect(items.nth(1)).toContainText("Assinante não informado no arquivo");
   await expect(items.nth(1)).toContainText("O documento foi alterado depois.");
   await expect(items.nth(1)).not.toContainText("Motivo");
-  await dialog.getByRole("button", { name: "Fechar" }).last().click();
+  await app.page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
 
   // Ocultada a faixa, a lista continua no menu.
   await notice.getByRole("button", { name: "Ocultar aviso" }).click();

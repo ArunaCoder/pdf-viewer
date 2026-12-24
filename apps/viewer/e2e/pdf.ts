@@ -1,7 +1,7 @@
 // Um gerador mínimo de PDF para os testes de interface: cada cenário monta o documento de
 // que precisa em memória, sem arquivo binário no repositório e sem dependência nova.
 
-import { encryptObjects } from "./encrypt";
+import { encryptionTrailer, encryptObjects } from "./encryption";
 
 export interface Rect {
   x: number;
@@ -28,6 +28,10 @@ export interface PageSpec {
   notes?: Array<{ rect: Rect; text: string }>;
   /** Clipes de arquivo desenhados na página. */
   clips?: Array<{ rect: Rect; name: string }>;
+  /** A árvore cita a página, mas ela não está no arquivo: ninguém consegue lê-la. */
+  missing?: boolean;
+  /** Uma fotografia de página inteira, que não se comprime como texto. */
+  photo?: boolean;
 }
 
 export interface OutlineEntry {
@@ -42,8 +46,12 @@ export interface PdfSpec {
   /** O dicionário `/PageLabels` já escrito, por exemplo `<< /Nums [0 << /S /r >>] >>`. */
   pageLabels?: string;
   title?: string;
-  /** Cifra o documento; quem o abre precisa desta senha. */
+  /** A senha que abre o documento. */
   password?: string;
+  /** Além de pedir `password`, cifra de verdade os textos e os conteúdos, com AES-256. */
+  encrypted?: boolean;
+  /** As permissões do autor, o valor `/P` do PDF; sozinhas, o documento abre sem pedir senha. */
+  permissions?: number;
 }
 
 const A4: [number, number] = [595, 842];
@@ -67,13 +75,16 @@ class ObjectTable {
     return id;
   }
 
-  serialize(root: number, info: number, password?: string): Buffer {
+  /** Cifra o que já está na tabela; devolve o que entra no `trailer`. */
+  encrypt(password: string): string {
+    const { bodies, trailer } = encryptObjects(this.bodies, password);
+    this.bodies.splice(0, this.bodies.length, ...bodies);
+    return trailer;
+  }
+
+  serialize(root: number, info: number, trailer = ""): Buffer {
     let out = "%PDF-1.7\n";
-    const { bodies, trailer } =
-      password === undefined
-        ? { bodies: this.bodies, trailer: "" }
-        : encryptObjects(this.bodies, password);
-    const offsets = bodies.map((body, index) => {
+    const offsets = this.bodies.map((body, index) => {
       const offset = out.length;
       out += `${index + 1} 0 obj\n${body}\nendobj\n`;
       return offset;
@@ -150,6 +161,20 @@ function outlineLevel(
   return { first: ids[0] ?? 0, last: ids.at(-1) ?? 0 };
 }
 
+/** Os pontos de uma fotografia sem nada que se repita, sempre os mesmos. */
+function photo(side: number): string {
+  let seed = 7;
+  let pixels = "";
+  for (let index = 0; index < side * side * 3; index += 1) {
+    seed = (seed * 16_807) % 2_147_483_647;
+    pixels += String.fromCharCode(seed % 256);
+  }
+  return stream(
+    pixels,
+    `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate true`,
+  );
+}
+
 /** Os bytes do PDF descrito. */
 export function buildPdf(spec: PdfSpec): Buffer {
   const table = new ObjectTable();
@@ -163,7 +188,12 @@ export function buildPdf(spec: PdfSpec): Buffer {
   spec.pages.forEach((page, index) => {
     const own = pageIds[index] ?? 0;
     const [width, height] = page.size ?? A4;
-    const content = table.add(stream(pageContent(page.lines ?? [], height)));
+    const image = page.photo ? table.add(photo(400)) : null;
+    const text = pageContent(page.lines ?? [], height);
+    const content = table.add(
+      stream(image === null ? text : `q ${width} 0 0 ${height} 0 0 cm /Photo Do Q\n${text}`),
+    );
+    const images = image === null ? "" : `/XObject << /Photo ${image} 0 R >>`;
     const fields = (page.fields ?? []).map((field) => table.add(fieldBody(field, own)));
     fieldIds.push(...fields);
     const annotations = [
@@ -178,13 +208,11 @@ export function buildPdf(spec: PdfSpec): Buffer {
     ];
     table.set(
       own,
-      `<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R /Annots [${annotations.map((id) => `${id} 0 R`).join(" ")}] >>`,
+      `<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 ${font} 0 R >> ${images} >> /Contents ${content} 0 R /Annots [${annotations.map((id) => `${id} 0 R`).join(" ")}] >>`,
     );
   });
-  table.set(
-    tree,
-    `<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] >>`,
-  );
+  const kids = pageIds.map((id, index) => `${spec.pages[index]?.missing ? 9999 : id} 0 R`);
+  table.set(tree, `<< /Type /Pages /Count ${pageIds.length} /Kids [${kids.join(" ")}] >>`);
   const parts = [`/Type /Catalog /Pages ${tree} 0 R`];
   if (spec.outline && spec.outline.length > 0) {
     const outline = table.reserve();
@@ -201,7 +229,9 @@ export function buildPdf(spec: PdfSpec): Buffer {
   }
   table.set(catalog, `<< ${parts.join(" ")} >>`);
   const info = table.add(`<< /Title ${literal(spec.title ?? "Documento de teste")} >>`);
-  return table.serialize(catalog, info, spec.password);
+  if (spec.encrypted) return table.serialize(catalog, info, table.encrypt(spec.password ?? ""));
+  const protectedFile = spec.password !== undefined || spec.permissions !== undefined;
+  return table.serialize(catalog, info, protectedFile ? encryptionTrailer(spec) : "");
 }
 
 /** Um documento de `count` páginas de texto; cada uma diz `<name>, página <n>`. */

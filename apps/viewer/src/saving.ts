@@ -20,7 +20,7 @@ import {
   setUnsaved,
   toFailure,
 } from "./ipc";
-import { toast } from "./ui";
+import { toast, withProgress } from "./ui";
 
 /** O que se usa do `PDFDocumentProxy`, para os testes o imitarem. */
 export interface EditablePdf {
@@ -57,6 +57,14 @@ interface Edited {
   mark: number;
 }
 
+/** O arquivo gerado, e o que o Rust respondeu ao gravá-lo. */
+interface Written<T> {
+  edited: Edited;
+  result: T;
+}
+
+const SAVING = "Salvando…";
+
 export class DocumentSaver {
   private pdf: EditablePdf | null = null;
   private running: Promise<SaveOutcome> | null = null;
@@ -85,8 +93,13 @@ export class DocumentSaver {
     return this.running !== null;
   }
 
-  /** Se há o que gravar no arquivo original, e um arquivo original onde gravar. */
-  get canSaveOriginal(): boolean {
+  /** Se há o que salvar: alteração por salvar, ou uma que está só numa cópia. */
+  get canSave(): boolean {
+    return this.unsaved || this.goesToOriginal;
+  }
+
+  /** Se salvar é gravar no arquivo original: há o que levar a ele, e ele existe. */
+  private get goesToOriginal(): boolean {
     return this.originalIsBehind && this.info.path !== null;
   }
 
@@ -186,7 +199,7 @@ export class DocumentSaver {
   }
 
   private async saveOriginalOrCopy(): Promise<SaveOutcome> {
-    if (!this.canSaveOriginal) return this.copy();
+    if (!this.goesToOriginal) return this.copy();
     const target = await this.originalOrCopyOfSigned();
     if (target === null) return "cancelled";
     return target === "copy" ? this.copy() : this.original();
@@ -215,14 +228,14 @@ export class DocumentSaver {
   }
 
   private async original(): Promise<SaveOutcome> {
-    const edited = await this.editedBytes();
-    if (edited === null) return "failed";
+    let written: Written<SavedFile> | null;
     try {
-      await saveDocument(this.info.id, edited.bytes);
+      written = await this.write((bytes) => saveDocument(this.info.id, bytes));
     } catch (error) {
       return this.offerCopy(error);
     }
-    this.wroteOriginal(edited);
+    if (written === null) return "failed";
+    this.wroteOriginal(written.edited);
     toast("success", `Alterações salvas em ${this.info.name}.`);
     return "saved";
   }
@@ -257,23 +270,38 @@ export class DocumentSaver {
   private async copy(): Promise<SaveOutcome> {
     // Sem alteração nenhuma, a cópia é a dos bytes que o Rust já tem.
     const untouched = (this.pdf?.annotationStorage.size ?? 0) === 0 && !this.originalWasWritten;
-    const edited = untouched ? null : await this.editedBytes();
-    if (edited === null && !untouched) return "failed";
-    let saved: SavedFile | null;
+    let written: { edited: Edited | null; result: SavedFile | null } | null;
     try {
-      saved = edited
-        ? await saveEditedCopy(this.info.id, edited.bytes)
-        : await saveDocumentCopy(this.info.id);
+      written = untouched
+        ? {
+            edited: null,
+            result: await withProgress(SAVING, saveDocumentCopy(this.info.id)),
+          }
+        : await this.write((bytes) => saveEditedCopy(this.info.id, bytes));
     } catch (error) {
       toast("error", toFailure(error).message);
       return "failed";
     }
+    if (written === null) return "failed";
+    const { edited, result: saved } = written;
     if (saved === null) return "cancelled";
     // Escolhido no seletor o próprio arquivo do documento, a "cópia" foi para o original.
     if (edited && saved.path === this.info.path) this.wroteOriginal(edited);
     else if (edited) this.settle(edited.mark);
     toast("success", `Cópia salva em ${saved.path}`);
     return "saved";
+  }
+
+  /**
+   * Gera o arquivo com as alterações de agora e o entrega a `send`, com o andamento à vista se
+   * demorar. `null` se não deu para gerá-lo; a falha de gravar é de quem chama.
+   */
+  private write<T>(send: (bytes: Uint8Array) => Promise<T>): Promise<Written<T> | null> {
+    const work = async (): Promise<Written<T> | null> => {
+      const edited = await this.editedBytes();
+      return edited && { edited, result: await send(edited.bytes) };
+    };
+    return withProgress(SAVING, work());
   }
 
   /** O documento com as alterações de agora; `null` se o pdf.js não conseguiu gerá-lo. */
@@ -324,14 +352,16 @@ export interface ClosableView {
 }
 
 /**
- * O fechamento da janela com alterações por salvar: pergunta documento a documento e, com
- * todos resolvidos, manda fechar. Cancelar em qualquer um deixa tudo aberto.
+ * O fechamento da janela com alterações por salvar: pergunta documento a documento, a começar
+ * pelo que está na tela, e, com todos resolvidos, manda fechar. Cancelar em qualquer um deixa
+ * tudo aberto.
  */
 export class WindowCloser<View extends ClosableView> {
   private closing = false;
 
   constructor(
     private readonly views: () => readonly View[],
+    private readonly active: () => View | null,
     private readonly activate: (view: View) => void,
   ) {}
 
@@ -341,8 +371,13 @@ export class WindowCloser<View extends ClosableView> {
     if (this.closing) return;
     this.closing = true;
     try {
-      for (const view of this.views().filter(({ saver }) => saver.modified)) {
-        this.activate(view);
+      const active = this.active();
+      const unsaved = this.views().filter(({ saver }) => saver.modified);
+      // O da tela primeiro: se ele já está com uma pergunta aberta, é ela que se responde, sem
+      // outra por cima.
+      unsaved.sort((one, other) => Number(other === active) - Number(one === active));
+      for (const view of unsaved) {
+        if (view !== this.active()) this.activate(view);
         if (!(await view.saver.confirmClose())) return;
       }
       await closeWindow();

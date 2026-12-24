@@ -16,7 +16,7 @@ const toast = vi.hoisted(() => vi.fn());
 
 vi.mock("./ipc", async (original) => ({ ...(await original<object>()), ...rust }));
 vi.mock("./dialogs", () => ({ ask }));
-vi.mock("./ui", () => ({ toast }));
+vi.mock("./ui", () => ({ toast, withProgress: (_: string, work: unknown) => work }));
 
 /** Imita o `annotationStorage`: avisa só da primeira alteração desde a última limpeza. */
 class FakePdf implements EditablePdf {
@@ -117,7 +117,7 @@ describe("o que está por salvar", () => {
     pdf.fill("nome", "Ana");
     pdf.undoAll();
     expect(saver.modified).toBe(false);
-    expect(saver.canSaveOriginal).toBe(false);
+    expect(saver.canSave).toBe(false);
   });
 
   it("o que se digita enquanto o arquivo é gerado continua por salvar", async () => {
@@ -160,7 +160,7 @@ describe("salvar", () => {
     expect(rust.saveDocument).toHaveBeenCalledWith(7, expect.any(Uint8Array));
     expect(info.size).toBe(8);
     expect(host.written).toHaveBeenCalledTimes(1);
-    expect(saver.canSaveOriginal).toBe(false);
+    expect(saver.canSave).toBe(false);
   });
 
   it("apertar de novo durante a gravação não grava duas vezes", async () => {
@@ -175,7 +175,7 @@ describe("salvar", () => {
     pdf.fill("nome", "Ana");
     expect(await saver.saveCopy()).toBe("saved");
     expect(saver.modified).toBe(false);
-    expect(saver.canSaveOriginal).toBe(true);
+    expect(saver.canSave).toBe(true);
     await saver.save();
     expect(rust.saveDocument).toHaveBeenCalledTimes(1);
   });
@@ -185,7 +185,7 @@ describe("salvar", () => {
     rust.saveEditedCopy.mockResolvedValue({ path: info.path });
     pdf.fill("nome", "Ana");
     await saver.saveCopy();
-    expect(saver.canSaveOriginal).toBe(false);
+    expect(saver.canSave).toBe(false);
     expect(host.written).toHaveBeenCalledTimes(1);
   });
 
@@ -293,14 +293,18 @@ describe("fechar a janela", () => {
     one.pdf.fill("nome", "Ana");
     two.pdf.fill("nome", "Bruno");
     const activate = vi.fn();
-    const closer = new WindowCloser(() => [one, two, intact], activate);
+    const closer = new WindowCloser(
+      () => [one, two, intact],
+      () => two,
+      activate,
+    );
 
     ask.mockImplementation(async () => {
       expect(rust.acknowledgeClose).toHaveBeenCalled();
       return ask.mock.calls.length === 1 ? "discard" : null;
     });
     await closer.run();
-    expect(activate.mock.calls).toEqual([[one], [two]]);
+    expect(activate.mock.calls, "o da tela primeiro, sem precisar ativá-lo").toEqual([[one]]);
     expect(rust.closeWindow).not.toHaveBeenCalled();
 
     ask.mockResolvedValue("save");
