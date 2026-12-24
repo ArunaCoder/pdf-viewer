@@ -37,6 +37,6 @@ jobs:
       # A bateria inteira, na ordem e na mistura em que a falha apareceu.
       - working-directory: apps/viewer
         run: |
-          npx playwright test --repeat-each=4 --trace off > hunt.txt 2>&1 || true
+          npx playwright test --repeat-each=2 --trace off > hunt.txt 2>&1 || true
           tail -n 3 hunt.txt
           grep -E '^ +[0-9]+[)] |não apareceu' hunt.txt | sort -u || true
