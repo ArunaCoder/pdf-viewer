@@ -87,7 +87,7 @@ Na estação sem Visual Studio, o alvo MSVC compila via xwin + `rust-lld`, confi
 
 No GitHub, o portão roda em Windows a cada pull request (`.github/workflows/ci.yml`), e a checagem de vulnerabilidades, toda semana. Quando algo do instalador muda, `installer.yml` o monta, instala, abre um PDF, reinstala e desinstala. Fora do Windows, os testes de interface usam o Chromium do Playwright: `npx --prefix apps/viewer playwright install chromium`.
 
-A versão do app mora num lugar só, `[workspace.package]` no `Cargo.toml` da raiz, e o que muda em cada uma está em [CHANGELOG.md](CHANGELOG.md).
+A versão do app mora num lugar só, `[workspace.package]` no `Cargo.toml` da raiz, e o que muda em cada uma está em [CHANGELOG.md](CHANGELOG.md). Como lançar uma, e como ligar a atualização automática, está em [docs/lancamento.md](docs/lancamento.md).
 
 As regras de desenvolvimento estão em [AGENTS.md](AGENTS.md).
 
