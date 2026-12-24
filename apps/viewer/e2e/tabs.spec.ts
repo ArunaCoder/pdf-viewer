@@ -128,3 +128,24 @@ test("o menu aberto não sobrevive à troca de aba", async ({ app }) => {
   await expect(app.page.locator(".tab.active")).toContainText("um.pdf");
   await expect(app.page.getByRole("menu")).toHaveCount(0);
 });
+
+test("fechar o documento no instante em que ele carrega não deixa erro para trás", async ({
+  app,
+}) => {
+  await app.launch({
+    documents: [...two, { name: "a.pdf", bytes: textPdf("A", 200), later: true }],
+  });
+  await app.page.evaluate(() => {
+    let loading = false;
+    new MutationObserver((_, observer) => {
+      const note = document.querySelector(".workspace.active .load-note");
+      loading ||= note !== null;
+      if (note || !loading) return;
+      observer.disconnect();
+      document.querySelector<HTMLElement>(".tab.active .tab-close")?.click();
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await app.deliver("a.pdf");
+  await expect(app.page.locator(".tab")).toHaveCount(2);
+  await app.page.waitForTimeout(500);
+});

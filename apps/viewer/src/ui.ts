@@ -324,6 +324,8 @@ export async function withProgress<T>(message: string, work: Promise<T>): Promis
 export type MenuEntry =
   | {
       label: string;
+      /** O que o mouse parado sobre o item mostra. */
+      title?: string;
       icon?: IconName;
       /** Uma cor no lugar do ícone, quando o item é escolhê-la. */
       swatch?: string;
@@ -527,6 +529,7 @@ function menuItem(entry: MenuAction, choose: Choose): HTMLButtonElement {
     "button",
     {
       class: entry.checked ? "menu-item checked" : "menu-item",
+      ...(entry.title === undefined ? {} : { title: entry.title }),
       attrs,
       on: { click: (event) => choose(entry, event) },
     },

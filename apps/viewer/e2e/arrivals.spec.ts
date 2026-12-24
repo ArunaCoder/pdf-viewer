@@ -49,7 +49,11 @@ test("o arquivo fechado abre de novo se for pedido de novo", async ({ app }) => 
   await app.launch({ documents: [doc("um.pdf"), doc("dois.pdf")] });
   await app.page.keyboard.press("Control+w");
   await expect(app.page.locator(".tab")).toHaveCount(1);
-  const closed = async () => (await app.calls("close_document")).map(({ args }) => args);
+  const closed = async () =>
+    (await app.calls("close_document")).map(({ args: { documentId, seen } }) => ({
+      documentId,
+      seen,
+    }));
   expect(await closed()).toEqual([{ documentId: 2, seen: 1 }]);
   await app.deliver("dois.pdf");
   await expect(activeTab(app.page)).toHaveText("dois.pdf");
