@@ -293,7 +293,8 @@ describe("o que o código do documento alcança", () => {
     const code = 'for (let i = 0; i < 1e7; i += 1) getField("a").value = "";';
     const engine = await form({ a: {}, x: { actions: { Calculate: code } } }, ["x"]);
     expect(() => commit(engine, "a", "1")).toThrow();
-  });
+    // São dezenas de milhares de avisos até o teto: numa máquina ocupada, vários segundos.
+  }, 30_000);
 
   it("só o valor dos campos sai de lá", async () => {
     const code = `
