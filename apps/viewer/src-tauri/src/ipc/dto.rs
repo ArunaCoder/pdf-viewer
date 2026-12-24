@@ -17,6 +17,7 @@ use serde::Serialize;
 use crate::documents::{DocumentId, OpenDocument, Source};
 use crate::error::IpcError;
 use crate::recent::RecentId;
+use crate::settings::Settings;
 
 /// Um documento aberto, como a aba o mostra.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -71,6 +72,9 @@ pub struct Session {
     pub failed: Vec<OpenFailure>,
     /// Os nomes dos arquivos que ainda estão abrindo.
     pub opening: Vec<String>,
+    /// As preferências como estão agora; as que a página recebeu ao nascer podem ser de antes
+    /// de uma recarga.
+    pub settings: Settings,
 }
 
 /// Onde o anexo está preso.
@@ -707,6 +711,15 @@ pub enum RecentStateDto {
     Unreachable,
 }
 
+/// As versões que a tela Sobre mostra.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AboutDto {
+    pub version: String,
+    /// A versão do `WebView2`; `None` se o sistema não a diz.
+    pub webview: Option<String>,
+    pub system: String,
+}
+
 /// Um arquivo gravado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedFile {
@@ -748,11 +761,12 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        AttachmentDto, AttachmentListing, DocumentInfo, DocumentPreviewDto, FootnoteKindDto, IntegrityDto, KindDto,
-        MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto,
+        AboutDto, AttachmentDto, AttachmentListing, DocumentInfo, DocumentPreviewDto, FootnoteKindDto, IntegrityDto,
+        KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto,
         RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch, Session, UnreadableDto, UnreadableReasonDto,
     };
     use crate::error::{IpcError, IpcErrorCode};
+    use crate::settings::Settings;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -921,10 +935,28 @@ mod tests {
             documents: Vec::new(),
             failed: Vec::new(),
             opening: vec!["a.pdf".to_owned()],
+            settings: Settings::default(),
         };
+        let settings = serde_json::to_string(&session.settings)?;
         assert_eq!(
             serde_json::to_value(&session)?,
-            json(r#"{"documents":[],"failed":[],"opening":["a.pdf"]}"#)?
+            json(&format!(
+                r#"{{"documents":[],"failed":[],"opening":["a.pdf"],"settings":{settings}}}"#
+            ))?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_about_screen_wire_form() -> TestResult {
+        let about = AboutDto {
+            version: "0.1.0".to_owned(),
+            webview: None,
+            system: "Windows 11".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(&about)?,
+            json(r#"{"version":"0.1.0","webview":null,"system":"Windows 11"}"#)?
         );
         Ok(())
     }

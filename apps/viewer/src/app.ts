@@ -5,6 +5,7 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { showAbout } from "./about-dialog";
 import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf, shortcutText } from "./commands";
 import { copyText, installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
@@ -38,12 +39,24 @@ import { recentSection } from "./recents";
 import { focusNextArea } from "./regions";
 import { WindowCloser } from "./saving";
 import { rememberedTabs, rememberTabs } from "./session-tabs";
+import { changeSettings, receiveSettings } from "./settings";
+import { showSettings } from "./settings-dialog";
 import { comboOf } from "./shortcuts";
+import { showShortcuts } from "./shortcuts-dialog";
 import { cycleIndex, indexAfterClose, insertionIndex, restoredOrder } from "./tab-order";
 import { TabStrip } from "./tab-strip";
-import { applyTheme, currentTheme } from "./theme";
+import { currentTheme, watchTheme } from "./theme";
 import { Toolbar, type ToolbarActions } from "./toolbar";
-import { button, hasLayer, type MenuEntry, mountToasts, setFocusHome, toast } from "./ui";
+import {
+  button,
+  commandEntry,
+  hasLayer,
+  type MenuEntry,
+  mountToasts,
+  setFocusHome,
+  showMenu,
+  toast,
+} from "./ui";
 
 const APP_NAME = "Violeta PDF";
 
@@ -94,6 +107,7 @@ export class App {
       onClick: () => this.toggleTheme(),
     });
     this.renderThemeButton();
+    watchTheme(() => this.renderThemeButton());
   }
 
   async start(): Promise<void> {
@@ -118,6 +132,12 @@ export class App {
             icon: "maximize",
             command: "fullscreen",
             onClick: () => void toggleFullscreen(),
+          }),
+          button({
+            icon: "settings",
+            title: "Configurações e ajuda",
+            attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+            onClick: (event) => showAppMenu(event.currentTarget as HTMLElement),
           }),
         ]),
         this.toolbar.root,
@@ -164,6 +184,7 @@ export class App {
   /** As abas dos documentos que o Rust já tinha: os da linha de comando ou, numa recarga, os
    * de antes dela, na mesma ordem e com a mesma aba à frente. */
   private restore(session: Session): void {
+    receiveSettings(session.settings);
     this.opening.update(session.opening);
     session.failed.forEach(reportFailure);
     const saved = rememberedTabs();
@@ -361,8 +382,7 @@ export class App {
   }
 
   private toggleTheme(): void {
-    applyTheme(currentTheme() === "dark" ? "light" : "dark");
-    this.renderThemeButton();
+    void changeSettings({ appearance: { theme: currentTheme() === "dark" ? "light" : "dark" } });
   }
 
   private renderThemeButton(): void {
@@ -476,6 +496,8 @@ export class App {
     nextArea: () => focusNextArea(this.mount, 1),
     previousArea: () => focusNextArea(this.mount, -1),
     fullscreen: () => this.actions.toggleFullscreen(),
+    settings: showSettings,
+    shortcuts: showShortcuts,
   };
 
   /** O que cada comando faz no documento ativo. */
@@ -583,6 +605,16 @@ export class App {
     const index = this.active ? this.views.indexOf(this.active) : 0;
     this.activate(this.views[cycleIndex(index, this.views.length, delta)] ?? null);
   }
+}
+
+/** O menu do app, que existe também sem documento aberto. */
+function showAppMenu(anchor: HTMLElement): void {
+  showMenu(anchor, [
+    commandEntry("settings", { icon: "settings", run: showSettings }),
+    commandEntry("shortcuts", { icon: "keyboard", run: showShortcuts }),
+    { separator: true },
+    { label: "Sobre o Violeta PDF", icon: "info", run: () => void showAbout() },
+  ]);
 }
 
 function reportFailure(failure: OpenFailure): void {

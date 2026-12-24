@@ -1,0 +1,82 @@
+// As preferências, do lado do webview: o que está valendo e quem quer saber quando muda.
+//
+// Quem as guarda e valida é o Rust (`src-tauri/src/settings.rs`, que diz também como se
+// acrescenta uma). Ele as põe em `window.startupSettings` antes de qualquer script da página,
+// para o primeiro desenho já sair certo.
+
+import { toFailure, updateSettings } from "./ipc";
+import { DEFAULT_SETTINGS } from "./settings-defaults.generated";
+import { toast } from "./ui";
+
+export type ThemeChoice = "system" | "light" | "dark";
+export type ZoomChoice = "auto" | "page-width" | "page-fit" | "page-actual";
+export type ScrollModeName = "vertical" | "horizontal" | "wrapped" | "page";
+export type SpreadModeName = "none" | "odd" | "even";
+
+/** A forma do fio de `Settings`, travada lá por teste. */
+export interface Settings {
+  appearance: { theme: ThemeChoice };
+  /** Como um documento é mostrado ao abrir. */
+  reading: {
+    zoom: ZoomChoice;
+    scrollMode: ScrollModeName;
+    spreadMode: SpreadModeName;
+    sidebar: boolean;
+    nightMode: boolean;
+  };
+  attachments: {
+    /** Se um aviso conta que o documento que abriu tem anexos. */
+    notice: boolean;
+  };
+}
+
+/** O que muda, por grupo; o resto fica como está. */
+export type SettingsChange = { [Group in keyof Settings]?: Partial<Settings[Group]> };
+
+declare global {
+  interface Window {
+    /** Posto pelo Rust (`src-tauri/src/window.rs`). */
+    startupSettings?: Settings;
+  }
+}
+
+let current: Settings = window.startupSettings ?? DEFAULT_SETTINGS;
+const watchers = new Set<() => void>();
+
+/** As preferências em vigor. */
+export function settings(): Settings {
+  return current;
+}
+
+/** Chama `watcher` a cada mudança nas preferências. */
+export function watchSettings(watcher: () => void): void {
+  watchers.add(watcher);
+}
+
+/** O Rust disse como as preferências estão agora. */
+export function receiveSettings(received: Settings): void {
+  current = received;
+  for (const watcher of watchers) watcher();
+}
+
+/** Muda as preferências: valem já, e o Rust as guarda. */
+export async function changeSettings(change: SettingsChange): Promise<void> {
+  receiveSettings(merged(current, change));
+  try {
+    await updateSettings(change);
+  } catch (error) {
+    toast(
+      "warning",
+      `A preferência não pôde ser guardada e vale só até o app fechar. ${toFailure(error).message}`,
+    );
+  }
+}
+
+/** As preferências com `change` por cima. */
+export function merged(settings: Settings, change: SettingsChange): Settings {
+  return {
+    appearance: { ...settings.appearance, ...change.appearance },
+    reading: { ...settings.reading, ...change.reading },
+    attachments: { ...settings.attachments, ...change.attachments },
+  };
+}

@@ -165,10 +165,9 @@ fn ask_natively<R: Runtime>(window: &Window<R>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::error::Error;
 
     use super::{Closing, Decision};
-    use crate::error::IpcError;
     use crate::state::AppState;
 
     #[test]
@@ -200,9 +199,9 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_reloads_leaves_nothing_to_ask_about() -> Result<(), IpcError> {
-        // Nada disto vai ao disco.
-        let state = AppState::new(PathBuf::from("recent.json"), PathBuf::from("opened"));
+    fn a_page_that_reloads_leaves_nothing_to_ask_about() -> Result<(), Box<dyn Error>> {
+        let dir = tempfile::tempdir()?;
+        let state = AppState::new(dir.path(), dir.path().join("opened"));
         let closing = state.closing.clone();
         closing.set_unsaved(1, true);
         assert_eq!(closing.request(), Decision::Ask(1));
