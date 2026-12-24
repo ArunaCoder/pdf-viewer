@@ -352,6 +352,8 @@ export function errorMessage(code: IpcErrorCode): string {
       return "Este documento veio de um anexo e não está em nenhuma pasta. Salve uma cópia primeiro.";
     case "file_changed":
       return "O arquivo foi alterado por outro programa depois de aberto aqui.";
+    case "original_set_aside":
+      return "A gravação parou no meio, e o arquivo original ficou na mesma pasta com outro nome, que começa com “.violeta-”. Suas alterações continuam aqui: salve uma cópia.";
     case "read_only_file":
       return "O arquivo é somente leitura.";
     case "edit_mismatch":
