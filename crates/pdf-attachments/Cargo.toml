@@ -9,10 +9,18 @@ publish.workspace = true
 lopdf = { workspace = true }
 md-5 = { workspace = true }
 thiserror = { workspace = true }
+# A busca de uma palavra no arquivo inteiro (`obj`, `endstream`, `/ByteRange`), que byte a
+# byte pesa num PDF de centenas de MB. A árvore do Tauri já a compila.
+memchr = "2.8.3"
 # A leitura estrita do Flate, que diz se o anexo saiu inteiro: o `lopdf` usa esta mesma
 # crate, mas engole o erro dela. O motor é o `zlib-rs`, em Rust puro, que o leitor de
 # `.docx` já compila — e é o que o app inteiro usa, porque o Cargo une as features.
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
+
+[dev-dependencies]
+# O alocador que conta, para o teste que mede a memória de abrir um PDF hostil. Sem
+# dependências, e é ele que traz o `unsafe` que um alocador exige.
+peak_alloc = "0.3.0"
 
 [lints]
 workspace = true

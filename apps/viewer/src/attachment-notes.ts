@@ -142,10 +142,13 @@ function notice(text: string, warnings: string[]): Notice {
   return { kind: "warning", text: `${text}. ${warnings.join(" ")}` };
 }
 
-/** O que falta na lista, ou `null` quando ela foi lida inteira. */
+/**
+ * O que falta na lista, ou `null` quando ela foi lida inteira. A causa não se afirma: pode ser
+ * dano no arquivo ou um PDF que pede para ser lido mais do que o app aceita.
+ */
 export function missingNote(listing: AttachmentListing): string | null {
   if (!listing.incomplete) return null;
   return listing.attachments.length === 0
-    ? "Parte da estrutura do PDF está danificada, e ele pode ter anexos que não aparecem aqui."
-    : "A lista pode estar incompleta: parte da estrutura do PDF está danificada, e ele pode ter mais anexos.";
+    ? "Parte da estrutura do PDF não pôde ser lida, e ele pode ter anexos que não aparecem aqui."
+    : "A lista pode estar incompleta: parte da estrutura do PDF não pôde ser lida, e ele pode ter mais anexos.";
 }

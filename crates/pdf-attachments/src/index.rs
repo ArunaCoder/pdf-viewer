@@ -1,9 +1,8 @@
 //! O índice dos anexos de um PDF: aberto uma vez, consultado e extraído quantas vezes for
 //! preciso.
 //!
-//! O índice guarda só os streams dos anexos, ainda comprimidos, e descarta o resto do
-//! documento: o grafo inteiro do `lopdf` custa várias vezes o tamanho do arquivo, e o
-//! visualizador já tem os bytes do PDF para desenhar as páginas.
+//! O índice guarda onde está o conteúdo de cada anexo, e não o conteúdo: o visualizador já
+//! tem os bytes do PDF para desenhar as páginas, e os devolve na hora de extrair.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -12,6 +11,7 @@ use std::sync::Arc;
 use lopdf::{Document, ObjectId};
 use md5::{Digest as _, Md5};
 
+use crate::budget::Budget;
 use crate::collect::{Found, survey};
 use crate::date::PdfDate;
 use crate::decode::{DecodeError, Decoded, EncodedFile};
@@ -19,15 +19,9 @@ use crate::error::{ExtractError, OpenError};
 use crate::file_name::{FALLBACK_STEM, SafeFileName, safe_file_name};
 use crate::filespec::{self, Draft};
 use crate::kind::{self, FileKind, OpenVerdict};
-use crate::load;
+use crate::load::{Loaded, Scope, load, load_scanning};
+use crate::pdf::Content;
 use crate::portfolio::Portfolio;
-
-/// O teto de bytes de cada stream descomprimido durante a abertura.
-///
-/// São os streams de objetos (`/ObjStm`) e de referências cruzadas, que o `lopdf`
-/// descomprime antes de devolver o documento: sem teto, um stream de poucos KB esgotaria
-/// a memória antes de qualquer código daqui rodar.
-pub const MAX_OBJECT_STREAM_BYTES: usize = 256 * 1024 * 1024;
 
 /// O teto de itens listados, entre anexos e citações que não rendem um. Um PDF real tem
 /// dezenas; o teto existe para o PDF montado com milhões de especificações vazias, cuja
@@ -251,6 +245,10 @@ impl AttachmentIndex {
     /// varredura, e vale a leitura que achar mais. O que nem assim se lê fica dito em
     /// [`Self::is_incomplete`].
     ///
+    /// A memória e o tempo da leitura são limitados pelo tamanho do arquivo. O PDF que pede
+    /// mais que isso rende o índice do que se leu até ali, também dito incompleto — e vazio,
+    /// se nada se leu.
+    ///
     /// # Errors
     ///
     /// [`OpenError::PasswordRequired`] se o PDF pede senha e nenhuma foi dada,
@@ -258,25 +256,32 @@ impl AttachmentIndex {
     /// se a proteção não é das que o leitor desfaz, e [`OpenError::Malformed`] ou
     /// [`OpenError::MissingCatalog`] se o arquivo não for um PDF legível.
     pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Self, OpenError> {
-        let document = load::load(bytes, password)?;
-        let is_readable = load::is_readable(&document);
-        let (first, is_suspect) = Self::from_document(&document, bytes);
-        if load::was_scanned(&document) || (is_readable && !is_suspect) {
+        let budget = Budget::for_file(bytes.len());
+        let loaded = match load(bytes, password, Scope::Attachments, &budget) {
+            Err(OpenError::TooCostly) => return Ok(Self::unread()),
+            loaded => loaded?,
+        };
+        let was_scanned = loaded.was_scanned;
+        let (mut first, is_suspect) = Self::from_document(loaded);
+        first.is_incomplete |= budget.was_exceeded();
+        if was_scanned || !is_suspect || budget.is_exhausted() {
             return Ok(first);
         }
-        // O grafo de objetos custa várias vezes o tamanho do arquivo: um de cada vez.
-        drop(document);
-        match load::load_scanning(bytes, password) {
-            Ok(document) => {
-                let (second, _) = Self::from_document(&document, bytes);
-                Ok(if is_readable && !second.found_more_than(&first) {
-                    first
-                } else {
-                    second
-                })
-            }
-            Err(_) if is_readable => Ok(first),
-            Err(error) => Err(error),
+        let Ok(loaded) = load_scanning(bytes, password, Scope::Attachments, &budget) else {
+            return Ok(first);
+        };
+        let (mut second, _) = Self::from_document(loaded);
+        second.is_incomplete |= budget.was_exceeded();
+        Ok(if second.found_more_than(&first) { second } else { first })
+    }
+
+    /// O índice do documento de que nada se leu: pode haver anexos, e não se sabe quais.
+    fn unread() -> Self {
+        Self {
+            entries: Vec::new(),
+            unreadable: Vec::new(),
+            is_incomplete: true,
+            presentation: Presentation::default(),
         }
     }
 
@@ -288,12 +293,12 @@ impl AttachmentIndex {
     }
 
     /// O índice do documento, e se ele tem referências que não levam aonde deviam.
-    fn from_document(document: &Document, source: &[u8]) -> (Self, bool) {
+    fn from_document(loaded: Loaded) -> (Self, bool) {
+        let document = &loaded.document;
         let survey = survey(document);
         let mut builder = Builder {
             document,
-            // Num documento cifrado, os bytes do arquivo ainda estão cifrados.
-            source: (!document.was_encrypted()).then_some(source),
+            contents: loaded.contents,
             portfolio: Portfolio::read(document),
             files: HashMap::new(),
             seen: HashSet::new(),
@@ -351,7 +356,8 @@ impl AttachmentIndex {
     }
 
     /// Os bytes do anexo `id`, descomprimidos e conferidos contra o tamanho e o MD5 que o
-    /// PDF declara.
+    /// PDF declara. `source` são os bytes do PDF com que o índice foi aberto, ou outros que
+    /// comecem por eles.
     ///
     /// A conferência que falha **não** é erro: o arquivo pode ainda ser útil, e quem decide
     /// o que fazer com ele é quem o mostra. O veredito vai em [`Extracted::integrity`].
@@ -361,10 +367,10 @@ impl AttachmentIndex {
     /// [`ExtractError::UnknownAttachment`] para id de outro índice, [`ExtractError::TooLarge`]
     /// quando o conteúdo passa de `limits` — o tamanho declarado não conta, porque não prova
     /// nada —, e [`ExtractError::Decode`] para stream de que nada se decodifica.
-    pub fn extract(&self, id: AttachmentId, limits: ExtractLimits) -> Result<Extracted, ExtractError> {
+    pub fn extract(&self, source: &[u8], id: AttachmentId, limits: ExtractLimits) -> Result<Extracted, ExtractError> {
         let entry = self.entry(id).ok_or(ExtractError::UnknownAttachment(id))?;
         let max_output = usize::try_from(limits.max_bytes).unwrap_or(usize::MAX);
-        let decoded = entry.file.decode(max_output).map_err(|error| match error {
+        let decoded = entry.file.decode(source, max_output).map_err(|error| match error {
             DecodeError::TooLarge => ExtractError::TooLarge {
                 limit: limits.max_bytes,
             },
@@ -384,7 +390,7 @@ impl AttachmentIndex {
 /// A montagem do índice, citação por citação.
 struct Builder<'a> {
     document: &'a Document,
-    source: Option<&'a [u8]>,
+    contents: HashMap<ObjectId, Content>,
     portfolio: Portfolio,
     files: HashMap<ObjectId, Arc<EncodedFile>>,
     /// Os anexos já listados: o mesmo stream com o mesmo nome é o mesmo arquivo citado por
@@ -424,12 +430,14 @@ impl<'a> Builder<'a> {
             self.index.presentation.initial = Some(id);
         }
         let folder = folder.to_vec();
-        let file = self
-            .files
-            .entry(stream_id)
-            .or_insert_with(|| Arc::new(EncodedFile::new(self.document, stream, self.source)));
-        let entry = Entry::new(id, found.origin, draft, folder, Arc::clone(file));
-        self.index.entries.push(entry);
+        if let Some(content) = self.contents.remove(&stream_id) {
+            let file = Arc::new(EncodedFile::new(self.document, stream, content));
+            self.files.insert(stream_id, file);
+        }
+        if let Some(file) = self.files.get(&stream_id) {
+            let entry = Entry::new(id, found.origin, draft, folder, Arc::clone(file));
+            self.index.entries.push(entry);
+        }
     }
 
     fn add_unreadable(&mut self, found: &Found<'a>, reason: UnreadableReason) {

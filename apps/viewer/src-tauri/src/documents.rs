@@ -5,9 +5,9 @@
 //! um documento como outro qualquer, com bytes próprios — fechar o documento de onde ele
 //! saiu não o afeta.
 //!
-//! O índice dos anexos é lido na primeira vez que o painel o pede, e não na abertura: a
-//! leitura percorre o grafo inteiro do PDF, e o documento sem anexos não deve pagar por ela
-//! para desenhar a primeira página.
+//! O índice dos anexos é lido na primeira vez que o painel o pede, e não na abertura: o
+//! documento cifrado precisa da senha que a pessoa dá ao pdf.js, e o sem anexos não deve
+//! pagar pela leitura para desenhar a primeira página.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -77,6 +77,9 @@ impl OpenDocument {
     /// O índice dos anexos, lido na primeira chamada que dá certo e guardado para as
     /// seguintes. `password` só conta enquanto o índice não foi lido.
     ///
+    /// Ele diz onde está cada anexo em [`Self::opened_bytes`], e é delas que se extrai: uma
+    /// gravação troca o que vem depois, e as posições mudariam.
+    ///
     /// # Errors
     ///
     /// O [`OpenError`] da leitura, que não é guardado: a próxima chamada, com outra senha,
@@ -85,7 +88,7 @@ impl OpenDocument {
         if let Some(index) = self.index.get() {
             return Ok(Arc::clone(index));
         }
-        let index = Arc::new(AttachmentIndex::open(&self.bytes, password)?);
+        let index = Arc::new(AttachmentIndex::open(self.opened_bytes(), password)?);
         // Duas leituras simultâneas: fica a primeira gravada, e as duas são equivalentes.
         Ok(Arc::clone(self.index.get_or_init(|| index)))
     }

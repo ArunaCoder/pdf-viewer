@@ -25,9 +25,14 @@
 //! O arquivo vem de qualquer lugar, e cada limite daqui existe porque um PDF construído para
 //! isso o ultrapassaria:
 //!
+//! - **Custo desproporcional.** Poucos KB rendem GB de dados e milhões de objetos, e o mesmo
+//!   trecho do arquivo pode ser citado por milhares deles. A leitura da estrutura não monta o
+//!   documento: segue só o que leva aos anexos, um objeto por vez, com um orçamento de
+//!   trabalho e um teto de memória que dependem do tamanho do arquivo. Quando acabam, vale o
+//!   que se leu, e a lista se declara incompleta.
 //! - **Bomba de descompressão.** Um stream de poucos KB pode inflar para dezenas de GB. A
-//!   carga limita cada stream de objetos ([`MAX_OBJECT_STREAM_BYTES`]) e a extração limita o
-//!   anexo ([`ExtractLimits`]), enquanto ele é descomprimido e a cada filtro.
+//!   leitura limita os que descrevem o PDF e a extração limita o anexo ([`ExtractLimits`]),
+//!   enquanto ele é descomprimido e a cada filtro.
 //! - **Ciclos.** A árvore de nomes é um grafo de referências, e nada impede um nó de apontar
 //!   para o próprio ancestral: a travessia guarda os nós visitados e tem profundidade máxima.
 //! - **Nome de arquivo.** O nome do anexo é texto livre do autor do PDF — `..\..\x.exe`,
@@ -48,17 +53,22 @@ pub mod file_name;
 pub mod kind;
 pub mod signatures;
 
+mod budget;
+mod cipher;
 mod collect;
 mod decode;
 mod error;
 mod filespec;
 mod index;
 mod load;
+mod pdf;
 mod portfolio;
+mod syntax;
 mod text;
+mod xref;
 
 pub use error::{ExtractError, OpenError};
 pub use index::{
-    Attachment, AttachmentId, AttachmentIndex, ExtractLimits, Extracted, Integrity, MAX_OBJECT_STREAM_BYTES, Origin,
-    Presentation, Unreadable, UnreadableReason,
+    Attachment, AttachmentId, AttachmentIndex, ExtractLimits, Extracted, Integrity, Origin, Presentation, Unreadable,
+    UnreadableReason,
 };

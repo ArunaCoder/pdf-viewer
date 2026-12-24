@@ -143,7 +143,7 @@ pub async fn save_attachment<R: Runtime>(
         else {
             return Ok(None);
         };
-        let extracted = index.extract(attachment.id, ExtractLimits::default())?;
+        let extracted = index.extract(document.opened_bytes(), attachment.id, ExtractLimits::default())?;
         warn_on_integrity(attachment, extracted.integrity);
         let saved =
             write_downloaded(&path, &extracted.bytes).map_err(|error| IpcError::io("saving the attachment", &error))?;
@@ -173,13 +173,15 @@ pub async fn save_all_attachments<R: Runtime>(
         else {
             return Ok(None);
         };
-        Ok(Some(save_all_into(&index, &folder, include_blocked)))
+        let source = document.opened_bytes();
+        Ok(Some(save_all_into(&index, source, &folder, include_blocked)))
     })
     .await
 }
 
-/// Grava cada anexo de `index` em `folder`; a falha de um não interrompe os outros.
-fn save_all_into(index: &AttachmentIndex, folder: &Path, include_blocked: bool) -> SavedBatch {
+/// Grava em `folder` cada anexo que `index` achou em `source`; a falha de um não interrompe
+/// os outros.
+fn save_all_into(index: &AttachmentIndex, source: &[u8], folder: &Path, include_blocked: bool) -> SavedBatch {
     let mut used = HashSet::new();
     let mut batch = SavedBatch {
         folder: folder.display().to_string(),
@@ -195,7 +197,11 @@ fn save_all_into(index: &AttachmentIndex, folder: &Path, include_blocked: bool) 
             batch.skipped += 1;
             continue;
         }
-        match save_one_into(index, attachment, folder, &used) {
+        let written = index
+            .extract(source, attachment.id, ExtractLimits::default())
+            .map_err(IpcError::from)
+            .and_then(|extracted| save_one_into(attachment, &extracted, folder, &used));
+        match written {
             Ok((file, integrity)) => {
                 let name = file
                     .path
@@ -220,12 +226,11 @@ fn save_all_into(index: &AttachmentIndex, folder: &Path, include_blocked: bool) 
 
 /// Grava um anexo em `folder` com um nome que não esteja em `used` nem na pasta.
 fn save_one_into(
-    index: &AttachmentIndex,
     attachment: &Attachment,
+    extracted: &Extracted,
     folder: &Path,
     used: &HashSet<String>,
 ) -> Result<(Downloaded, Integrity), IpcError> {
-    let extracted = index.extract(attachment.id, ExtractLimits::default())?;
     warn_on_integrity(attachment, extracted.integrity);
     let file = write_new(folder, &attachment.file_name(), &extracted.bytes, used)
         .map_err(|error| IpcError::io("saving an attachment", &error))?;
@@ -252,7 +257,7 @@ pub async fn open_attachment_externally<R: Runtime>(
         let attachment = find(&index, attachment_id)?;
         let name = attachment.file_name();
         authorize_open(&name, confirmed)?;
-        let extracted = index.extract(attachment.id, ExtractLimits::default())?;
+        let extracted = index.extract(document.opened_bytes(), attachment.id, ExtractLimits::default())?;
         warn_on_integrity(attachment, extracted.integrity);
         let path = state
             .opened_copies
@@ -310,7 +315,7 @@ fn find(index: &AttachmentIndex, attachment_id: u32) -> Result<&Attachment, IpcE
 fn extract(document: &OpenDocument, attachment_id: u32, max_bytes: u64) -> Result<(Attachment, Extracted), IpcError> {
     let index = read_index(document)?;
     let attachment = find(&index, attachment_id)?.clone();
-    let extracted = index.extract(attachment.id, ExtractLimits { max_bytes })?;
+    let extracted = index.extract(document.opened_bytes(), attachment.id, ExtractLimits { max_bytes })?;
     Ok((attachment, extracted))
 }
 
@@ -398,12 +403,10 @@ mod tests {
 
     #[test]
     fn saving_all_can_leave_the_blocked_ones_out() -> TestResult {
-        let index = AttachmentIndex::open(
-            &pdf_with(&[("nota.xml", b"1"), ("atalho.lnk", b"2"), ("fotos.zip", b"3")])?,
-            None,
-        )?;
+        let pdf = pdf_with(&[("nota.xml", b"1"), ("atalho.lnk", b"2"), ("fotos.zip", b"3")])?;
+        let index = AttachmentIndex::open(&pdf, None)?;
         let folder = tempfile::tempdir()?;
-        let batch = save_all_into(&index, folder.path(), false);
+        let batch = save_all_into(&index, &pdf, folder.path(), false);
         assert_eq!((batch.saved, batch.skipped), (2, 1));
         assert_eq!(saved_in(folder.path())?, ["fotos.zip", "nota.xml"]);
         Ok(())
@@ -414,15 +417,13 @@ mod tests {
         let mut damaged = Stream::new(dictionary! {}, b"conteudo que se repete ".repeat(200));
         damaged.compress()?;
         damaged.content.truncate(damaged.content.len() / 2);
-        let index = AttachmentIndex::open(
-            &pdf_with_streams(vec![
-                ("inteiro.txt", Stream::new(dictionary! {}, b"1".to_vec())),
-                ("cortado.txt", damaged),
-            ])?,
-            None,
-        )?;
+        let pdf = pdf_with_streams(vec![
+            ("inteiro.txt", Stream::new(dictionary! {}, b"1".to_vec())),
+            ("cortado.txt", damaged),
+        ])?;
+        let index = AttachmentIndex::open(&pdf, None)?;
         let folder = tempfile::tempdir()?;
-        let batch = save_all_into(&index, folder.path(), true);
+        let batch = save_all_into(&index, &pdf, folder.path(), true);
         assert_eq!(batch.saved, 2, "o que se recuperou é gravado");
         assert_eq!(batch.suspect, ["cortado.txt"]);
         Ok(())
@@ -430,21 +431,19 @@ mod tests {
 
     #[test]
     fn saving_all_keeps_hostile_names_inside_the_folder_and_apart() -> TestResult {
-        let index = AttachmentIndex::open(
-            &pdf_with(&[
-                ("..\\..\\fuga.txt", b"1"),
-                ("nota.xml", b"2"),
-                ("NOTA.xml", b"3"),
-                ("CON", b"4"),
-            ])?,
-            None,
-        )?;
+        let pdf = pdf_with(&[
+            ("..\\..\\fuga.txt", b"1"),
+            ("nota.xml", b"2"),
+            ("NOTA.xml", b"3"),
+            ("CON", b"4"),
+        ])?;
+        let index = AttachmentIndex::open(&pdf, None)?;
         let parent = tempfile::tempdir()?;
         let folder = parent.path().join("destino");
         fs::create_dir(&folder)?;
         fs::write(folder.join("nota.xml"), b"do usuario")?;
 
-        let batch = save_all_into(&index, &folder, true);
+        let batch = save_all_into(&index, &pdf, &folder, true);
         assert_eq!((batch.saved, batch.skipped, batch.unmarked), (4, 0, 0));
         assert!(batch.failed.is_empty() && batch.suspect.is_empty());
 

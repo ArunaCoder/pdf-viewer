@@ -2725,6 +2725,8 @@ dependencies = [
  "flate2",
  "lopdf",
  "md-5",
+ "memchr",
+ "peak_alloc",
  "thiserror 2.0.21",
 ]
 
@@ -2752,6 +2754,12 @@ dependencies = [
  "thiserror 2.0.21",
  "winapi-util",
 ]
+
+[[package]]
+name = "peak_alloc"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccc90935a8dd139fdf341762773687a1e361d3f54b396a55d9dd1f7001e484bb"
 
 [[package]]
 name = "percent-encoding"

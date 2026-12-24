@@ -43,7 +43,7 @@ Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menu
 
 ```text
 crates/pdf-attachments/   núcleo puro (sem Tauri, sem disco): lê, classifica e extrai anexos, e lê as assinaturas
-  src/                    índice, travessia, datas PDF, nome seguro, tipo de arquivo, decodificação, portfólio
+  src/                    leitor de custo limitado, índice, travessia, datas PDF, nome seguro, tipo de arquivo, decodificação, portfólio
   tests/                  PDFs montados em memória para cada caso, mais um acervo de outros produtores em corpus/
   examples/sample_pdf.rs  gera um PDF de amostra com anexos de todos os tipos
 crates/office-preview/    núcleo puro: lê .docx e .odt como entrada hostil e devolve blocos com tipo

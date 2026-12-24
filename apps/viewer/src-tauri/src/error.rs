@@ -191,7 +191,7 @@ impl From<OpenError> for IpcError {
             OpenError::PasswordRequired => IpcErrorCode::PasswordRequired,
             OpenError::WrongPassword => IpcErrorCode::WrongPassword,
             OpenError::UnsupportedEncryption => IpcErrorCode::UnsupportedEncryption,
-            OpenError::Malformed(_) | OpenError::MissingCatalog => IpcErrorCode::MalformedPdf,
+            OpenError::Malformed | OpenError::MissingCatalog | OpenError::TooCostly => IpcErrorCode::MalformedPdf,
         };
         Self::new(code, error.to_string())
     }

@@ -16,6 +16,7 @@ use lopdf::filters::png;
 use lopdf::{DecompressError, Dictionary, Document, Object, Stream, dictionary};
 
 use crate::collect::resolve_array;
+use crate::pdf::Content;
 
 /// O máximo de filtros empilhados num stream. Um anexo real tem um ou dois, e cada camada a
 /// mais é uma descompressão inteira que o autor do PDF pede ao leitor.
@@ -47,6 +48,12 @@ impl From<lopdf::Error> for DecodeError {
     }
 }
 
+impl DecodeError {
+    pub const fn is_too_large(&self) -> bool {
+        matches!(self, Self::TooLarge)
+    }
+}
+
 /// O conteúdo decodificado.
 pub struct Decoded {
     pub bytes: Vec<u8>,
@@ -54,13 +61,11 @@ pub struct Decoded {
     pub damaged: bool,
 }
 
-/// O conteúdo de um anexo como está no PDF — decifrado, mas ainda codificado — e o caminho
-/// para decodificá-lo.
+/// Onde está o conteúdo de um anexo no PDF, e o caminho para decodificá-lo. Os bytes ficam no
+/// arquivo, que quem abriu o índice já tem na memória.
 pub struct EncodedFile {
-    content: Vec<u8>,
+    content: Content,
     layers: Vec<Layer>,
-    /// Se o fim do conteúdo é um palpite, porque o PDF não diz o tamanho dele.
-    has_guessed_end: bool,
 }
 
 /// Um filtro e os parâmetros dele, com as referências já seguidas.
@@ -70,42 +75,59 @@ struct Layer {
 }
 
 impl EncodedFile {
-    /// O conteúdo de `stream`. `source` são os bytes do PDF, quando dá para voltar a eles:
-    /// sem `/Length`, o leitor não sabe onde o conteúdo acaba e entrega o stream vazio.
-    pub fn new(document: &Document, stream: &Stream, source: Option<&[u8]>) -> Self {
-        let recovered = source
-            .filter(|_| stream.content.is_empty() && !has_length(document, &stream.dict))
-            .zip(stream.start_position)
-            .and_then(|(source, start)| content_until_endstream(source, start));
+    /// O arquivo que `stream` guarda, com o conteúdo em `content`.
+    pub fn new(document: &Document, stream: &Stream, content: Content) -> Self {
         Self {
-            has_guessed_end: recovered.is_some(),
-            content: recovered.unwrap_or(&stream.content).to_vec(),
+            content,
             layers: layers(document, &stream.dict),
         }
     }
 
-    /// Desfaz os filtros, na ordem em que o PDF os lista, sem deixar nenhuma camada passar
-    /// de `max_output` bytes.
-    pub fn decode(&self, max_output: usize) -> Result<Decoded, DecodeError> {
-        if self.content.len() > max_output && self.layers.is_empty() {
+    /// Decifra o conteúdo, que está em `source`, e desfaz os filtros, na ordem em que o PDF
+    /// os lista, sem deixar nenhuma camada passar de `max_output` bytes.
+    pub fn decode(&self, source: &[u8], max_output: usize) -> Result<Decoded, DecodeError> {
+        let content = source
+            .get(self.content.range.clone())
+            .ok_or_else(|| invalid("the stream is outside of the file"))?;
+        if content.len() > max_output && self.layers.is_empty() {
             return Err(DecodeError::TooLarge);
         }
-        if self.layers.len() > MAX_FILTERS {
-            return Err(invalid("too many filters in the stream"));
-        }
+        let content = match &self.content.cipher {
+            Some(cipher) => Cow::Owned(cipher.decipher(content)?),
+            None => Cow::Borrowed(content),
+        };
+        let mut decoded = decode_layers(&self.layers, content, max_output)?;
         // Sem filtro, só o tamanho diria onde o conteúdo acaba.
-        let mut damaged = self.has_guessed_end && self.layers.is_empty();
-        let mut bytes = Cow::Borrowed(self.content.as_slice());
-        for layer in &self.layers {
-            let output = layer.decode(bytes, max_output)?;
-            damaged |= output.damaged;
-            bytes = Cow::Owned(output.bytes);
-        }
-        Ok(Decoded {
-            bytes: bytes.into_owned(),
-            damaged,
-        })
+        decoded.damaged |= self.content.has_guessed_end && self.layers.is_empty();
+        Ok(decoded)
     }
+}
+
+/// O conteúdo de um stream que descreve o próprio PDF. `dict` tem os filtros dele, sem
+/// referências; o que saiu danificado vale pelo que se recuperou.
+pub fn decode_structure(dict: &Dictionary, content: Cow<'_, [u8]>, max_output: usize) -> Result<Vec<u8>, DecodeError> {
+    let decoded = decode_layers(&layers(&Document::new(), dict), content, max_output)?;
+    if decoded.bytes.len() > max_output {
+        return Err(DecodeError::TooLarge);
+    }
+    Ok(decoded.bytes)
+}
+
+fn decode_layers(layers: &[Layer], content: Cow<'_, [u8]>, max_output: usize) -> Result<Decoded, DecodeError> {
+    if layers.len() > MAX_FILTERS {
+        return Err(invalid("too many filters in the stream"));
+    }
+    let mut damaged = false;
+    let mut bytes = content;
+    for layer in layers {
+        let output = layer.decode(bytes, max_output)?;
+        damaged |= output.damaged;
+        bytes = Cow::Owned(output.bytes);
+    }
+    Ok(Decoded {
+        bytes: bytes.into_owned(),
+        damaged,
+    })
 }
 
 impl Layer {
@@ -145,28 +167,8 @@ impl Layer {
     }
 }
 
-fn invalid(message: impl Into<String>) -> DecodeError {
+pub fn invalid(message: impl Into<String>) -> DecodeError {
     DecodeError::Invalid(lopdf::Error::InvalidStream(message.into()))
-}
-
-fn has_length(document: &Document, dict: &Dictionary) -> bool {
-    dict.get(b"Length")
-        .and_then(|length| document.dereference(length))
-        .is_ok_and(|(_, length)| length.as_i64().is_ok())
-}
-
-/// Os bytes de `source` do começo do stream até o `endstream`, sem a quebra de linha que o
-/// antecede. `start` só vale se a palavra `stream` estiver mesmo logo antes dele.
-fn content_until_endstream(source: &[u8], start: usize) -> Option<&[u8]> {
-    const END: &[u8] = b"endstream";
-    let (before, after) = source.split_at_checked(start)?;
-    if !before.trim_ascii_end().ends_with(b"stream") {
-        return None;
-    }
-    let end = after.windows(END.len()).position(|window| window == END)?;
-    let content = after.get(..end)?;
-    let content = content.strip_suffix(b"\n").unwrap_or(content);
-    Some(content.strip_suffix(b"\r").unwrap_or(content))
 }
 
 /// Os filtros do stream na ordem de decodificação, com nome por extenso e parâmetros sem
@@ -386,6 +388,7 @@ mod tests {
     use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 
     use super::{DecodeError, Decoded, EncodedFile, MAX_FILTERS};
+    use crate::pdf::Content;
 
     const LIMIT: usize = 1 << 20;
 
@@ -396,7 +399,14 @@ mod tests {
     }
 
     fn decode(dict: Dictionary, content: Vec<u8>) -> Result<Decoded, DecodeError> {
-        EncodedFile::new(&Document::new(), &Stream::new(dict, content), None).decode(LIMIT)
+        const BEFORE: &[u8] = b"stream\n";
+        let place = Content {
+            range: BEFORE.len()..BEFORE.len() + content.len(),
+            has_guessed_end: false,
+            cipher: None,
+        };
+        let source = [BEFORE.to_vec(), content, b"\nendstream".to_vec()].concat();
+        EncodedFile::new(&Document::new(), &Stream::new(dict, Vec::new()), place).decode(&source, LIMIT)
     }
 
     fn inflate(content: Vec<u8>) -> Option<(Vec<u8>, bool)> {

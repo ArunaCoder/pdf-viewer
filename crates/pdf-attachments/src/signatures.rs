@@ -14,11 +14,14 @@
 use std::collections::HashSet;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
+use memchr::memmem;
 
+use crate::budget::Budget;
 use crate::collect::{resolve_array, resolve_dict};
 use crate::date::PdfDate;
 use crate::error::OpenError;
-use crate::load::load;
+use crate::load::{Scope, load};
+use crate::syntax::is_whitespace;
 use crate::text::display_text;
 
 /// A profundidade máxima da árvore de campos; a de um formulário real tem três ou quatro
@@ -92,11 +95,15 @@ pub enum Coverage {
 /// Os de [`crate::AttachmentIndex::open`]: senha que falta ou não serve, e PDF que não se
 /// interpreta.
 pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Vec<Signature>, OpenError> {
-    const MARKER: &[u8] = b"/ByteRange";
-    if !bytes.windows(MARKER.len()).any(|window| window == MARKER) {
+    if memmem::find(bytes, b"/ByteRange").is_none() {
         return Ok(Vec::new());
     }
-    let document = load(bytes, password)?;
+    let budget = Budget::for_file(bytes.len());
+    let document = load(bytes, password, Scope::Signatures, &budget)?.document;
+    // A lista pela metade esconderia uma assinatura, e isso não se cala.
+    if budget.was_exceeded() {
+        return Err(OpenError::TooCostly);
+    }
     let mut found: Vec<(Option<usize>, &Dictionary)> = signature_dictionaries(&document)
         .into_iter()
         .map(|dict| (covered_end(&document, dict, bytes), dict))
@@ -188,7 +195,7 @@ fn is_signature_value(gap: &[u8]) -> bool {
         && digits.len() <= MAX_CONTENTS_BYTES
         && digits
             .iter()
-            .all(|byte| byte.is_ascii_hexdigit() || is_whitespace(*byte))
+            .all(|&byte| byte.is_ascii_hexdigit() || is_whitespace(byte))
 }
 
 /// Onde termina o conteúdo do arquivo, sem o espaço em branco do fim — a quebra de linha que
@@ -198,11 +205,6 @@ fn content_end(bytes: &[u8]) -> usize {
         .iter()
         .rposition(|byte| !is_whitespace(*byte))
         .map_or(0, |last| last + 1)
-}
-
-/// O espaço em branco do PDF (PDF 32000-1 §7.2.2).
-const fn is_whitespace(byte: u8) -> bool {
-    matches!(byte, 0x00 | b'\t' | b'\n' | 0x0C | b'\r' | b' ')
 }
 
 // ── Travessia ───────────────────────────────────────────────────────────────
