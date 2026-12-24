@@ -1,0 +1,308 @@
+//! As assinaturas declaradas contra PDFs montados byte a byte: a cobertura é feita de
+//! posições no arquivo, e só um arquivo escrito à mão as tem onde o teste diz que estão.
+
+use std::assert_matches;
+use std::collections::BTreeMap;
+use std::error::Error;
+
+use lopdf::{Document, EncryptionState, EncryptionVersion, Object, Permissions};
+use pdf_attachments::OpenError;
+use pdf_attachments::signatures::{Coverage, Signature, SignatureKind, read};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// O valor da assinatura nos arquivos de teste: o que importa é o lugar que ele ocupa.
+const VALUE: &str = "<30820100>";
+
+/// As posições do `/ByteRange` antes de se saber onde o valor caiu, na largura final.
+const PLACEHOLDER: &str = "[0000000000 0000000000 0000000000 0000000000]";
+
+/// Um PDF escrito em revisões, cada uma acrescentada ao fim da anterior.
+struct Revisions {
+    bytes: Vec<u8>,
+    previous_xref: Option<usize>,
+    size: u32,
+}
+
+impl Revisions {
+    const fn new() -> Self {
+        Self {
+            bytes: Vec::new(),
+            previous_xref: None,
+            size: 1,
+        }
+    }
+
+    /// Acrescenta `objects` e a tabela deles. O catálogo é o objeto 1.
+    fn append(&mut self, objects: &[(u32, String)]) {
+        if self.bytes.is_empty() {
+            self.bytes.extend_from_slice(b"%PDF-1.7\n");
+        }
+        let mut offsets = BTreeMap::new();
+        for (id, body) in objects {
+            offsets.insert(*id, self.bytes.len());
+            self.bytes
+                .extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let xref = self.bytes.len();
+        let last = offsets.keys().next_back().copied().unwrap_or_default();
+        self.size = self.size.max(last + 1);
+        let entries: Vec<String> = offsets
+            .iter()
+            .map(|(id, offset)| format!("{id} 1\n{offset:010} 00000 n \n"))
+            .collect();
+        let previous = self.previous_xref.map(|at| format!(" /Prev {at}")).unwrap_or_default();
+        let table = format!(
+            "xref\n0 1\n0000000000 65535 f \n{}trailer\n<< /Size {} /Root 1 0 R{previous} >>\nstartxref\n{xref}\n%%EOF\n",
+            entries.concat(),
+            self.size
+        );
+        self.bytes.extend_from_slice(table.as_bytes());
+        self.previous_xref = Some(xref);
+    }
+
+    /// Escreve no último `/ByteRange` as posições do arquivo como ele está: tudo, menos o
+    /// valor da assinatura.
+    fn sign(&mut self) -> TestResult {
+        let text = String::from_utf8(self.bytes.clone())?;
+        let range = text.rfind(PLACEHOLDER).ok_or("o /ByteRange por preencher")?;
+        let value = text.rfind(VALUE).ok_or("o valor da assinatura")?;
+        let after = value + VALUE.len();
+        let filled = format!("[{:010} {value:010} {after:010} {:010}]", 0, text.len() - after);
+        self.bytes.splice(range..range + PLACEHOLDER.len(), filled.into_bytes());
+        Ok(())
+    }
+}
+
+fn signature(entries: &str) -> String {
+    format!("<< /Type /Sig /Filter /Adobe.PPKLite {entries} /ByteRange {PLACEHOLDER} /Contents {VALUE} >>")
+}
+
+fn base(fields: &str) -> Vec<(u32, String)> {
+    vec![
+        (
+            1,
+            format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{fields}] /SigFlags 3 >> >>"),
+        ),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned()),
+        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>".to_owned()),
+    ]
+}
+
+fn field(name: &str, value: u32) -> String {
+    format!("<< /FT /Sig /T ({name}) /V {value} 0 R >>")
+}
+
+/// Um documento assinado uma vez, sem nada depois.
+fn signed_once() -> Result<Revisions, Box<dyn Error>> {
+    let mut pdf = Revisions::new();
+    let mut objects = base("4 0 R");
+    objects.push((4, field("Assinatura1", 5)));
+    objects.push((
+        5,
+        signature("/Name (Ana Lima) /Reason (Aprovo) /Location (Recife) /M (D:20260302101500-03'00')"),
+    ));
+    pdf.append(&objects);
+    pdf.sign()?;
+    Ok(pdf)
+}
+
+fn coverages(signatures: &[Signature]) -> Vec<Coverage> {
+    signatures.iter().map(|signature| signature.coverage).collect()
+}
+
+#[test]
+fn an_unsigned_document_has_no_signatures() -> TestResult {
+    let mut pdf = Revisions::new();
+    pdf.append(&base(""));
+    assert_eq!(read(&pdf.bytes, None)?, []);
+    Ok(())
+}
+
+#[test]
+fn a_signature_says_who_when_and_why_and_covers_the_whole_file() -> TestResult {
+    let signatures = read(&signed_once()?.bytes, None)?;
+    let [signature] = signatures.as_slice() else {
+        return Err("deveria haver uma assinatura".into());
+    };
+    assert_eq!(signature.kind, SignatureKind::Signature);
+    assert_eq!(signature.signer.as_deref(), Some("Ana Lima"));
+    assert_eq!(signature.reason.as_deref(), Some("Aprovo"));
+    assert_eq!(signature.location.as_deref(), Some("Recife"));
+    assert_eq!(
+        signature.signed_at.map(|date| date.to_iso8601()).as_deref(),
+        Some("2026-03-02T10:15:00-03:00")
+    );
+    assert_eq!(signature.coverage, Coverage::WholeDocument);
+    Ok(())
+}
+
+#[test]
+fn blank_space_after_the_file_is_not_a_change() -> TestResult {
+    let mut pdf = signed_once()?;
+    pdf.bytes.extend_from_slice(b"\r\n\0 ");
+    assert_eq!(coverages(&read(&pdf.bytes, None)?), [Coverage::WholeDocument]);
+    Ok(())
+}
+
+#[test]
+fn content_written_after_the_signature_is_reported() -> TestResult {
+    let mut pdf = signed_once()?;
+    pdf.append(&[(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>".to_owned())]);
+    assert_eq!(coverages(&read(&pdf.bytes, None)?), [Coverage::ChangedAfter]);
+    Ok(())
+}
+
+#[test]
+fn the_first_of_two_signatures_comes_first_and_knows_there_is_another() -> TestResult {
+    let mut pdf = signed_once()?;
+    let mut objects = base("6 0 R 4 0 R");
+    objects.push((6, field("Assinatura2", 7)));
+    objects.push((7, signature("/Name (Bruno Reis)")));
+    pdf.append(&objects);
+    pdf.sign()?;
+    let signatures = read(&pdf.bytes, None)?;
+    let signers: Vec<_> = signatures.iter().filter_map(|s| s.signer.as_deref()).collect();
+    assert_eq!(
+        signers,
+        ["Ana Lima", "Bruno Reis"],
+        "a ordem é a de quem assinou primeiro"
+    );
+    assert_eq!(
+        coverages(&signatures),
+        [Coverage::BeforeLaterSignature, Coverage::WholeDocument]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_range_that_leaves_content_out_is_incomplete() -> TestResult {
+    let whole = signed_once()?.bytes;
+    let text = String::from_utf8(whole.clone())?;
+    let start = text.find("/ByteRange [").ok_or("o /ByteRange")? + "/ByteRange [".len();
+    let with_range = |range: &str| {
+        let mut bytes = whole.clone();
+        bytes.splice(start..start + PLACEHOLDER.len() - 2, range.bytes());
+        bytes
+    };
+    let value = text.rfind(VALUE).ok_or("o valor")?;
+    let after = value + VALUE.len();
+    let rest = whole.len() - after;
+    let cases = [
+        ("um buraco maior que o valor", [0, value - 20, after, rest]),
+        ("o começo do arquivo de fora", [9, value, after, rest]),
+        ("um fim além do arquivo", [0, value, after, rest + 1]),
+        ("os trechos fora de ordem", [0, after, value, rest]),
+        ("um tamanho que não cabe na conta", [0, value, after, 9_999_999_999]),
+    ];
+    for (case, [a, b, c, d]) in cases {
+        let bytes = with_range(&format!("{a:010} {b:010} {c:010} {d:010}"));
+        assert_eq!(coverages(&read(&bytes, None)?), [Coverage::Incomplete], "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_document_timestamp_is_not_a_signer() -> TestResult {
+    let mut pdf = Revisions::new();
+    let mut objects = base("4 0 R");
+    objects.push((4, field("Carimbo", 5)));
+    objects.push((5, signature("/SubFilter /ETSI.RFC3161")));
+    pdf.append(&objects);
+    pdf.sign()?;
+    let kinds: Vec<_> = read(&pdf.bytes, None)?.iter().map(|s| s.kind).collect();
+    assert_eq!(kinds, [SignatureKind::Timestamp]);
+    Ok(())
+}
+
+#[test]
+fn the_field_type_is_inherited_and_a_shared_or_empty_value_is_not_repeated() -> TestResult {
+    let mut pdf = Revisions::new();
+    let mut objects = base("4 0 R 6 0 R 8 0 R 9 0 R");
+    // O tipo vem do pai; o valor é citado por dois campos.
+    objects.push((4, "<< /FT /Sig /T (grupo) /Kids [7 0 R] >>".to_owned()));
+    objects.push((7, "<< /T (filho) /Parent 4 0 R /V 5 0 R >>".to_owned()));
+    objects.push((6, field("outro", 5)));
+    // Campo por assinar, e um campo de texto cujo valor imita uma assinatura.
+    objects.push((8, "<< /FT /Sig /T (vazio) >>".to_owned()));
+    objects.push((9, "<< /FT /Tx /T (texto) /V << /ByteRange [0 1 2 3] >> >>".to_owned()));
+    objects.push((5, signature("/Name (Ana Lima)")));
+    pdf.append(&objects);
+    pdf.sign()?;
+    assert_eq!(read(&pdf.bytes, None)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_cyclic_field_tree_is_walked_once_and_terminates() -> TestResult {
+    let mut pdf = Revisions::new();
+    let mut objects = base("4 0 R");
+    objects.push((4, "<< /FT /Sig /T (a) /Kids [6 0 R 4 0 R] >>".to_owned()));
+    objects.push((6, "<< /T (b) /Kids [4 0 R 6 0 R] /V 5 0 R >>".to_owned()));
+    objects.push((5, signature("/Name (Ana Lima)")));
+    pdf.append(&objects);
+    pdf.sign()?;
+    assert_eq!(read(&pdf.bytes, None)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn fields_nested_beyond_the_depth_limit_are_not_followed() -> TestResult {
+    let nested = |levels: u32| -> Result<usize, Box<dyn Error>> {
+        let mut pdf = Revisions::new();
+        let mut objects = base("6 0 R");
+        objects.push((5, signature("/Name (Ana Lima)")));
+        for id in 6..6 + levels {
+            objects.push((id, format!("<< /Kids [{} 0 R] >>", id + 1)));
+        }
+        objects.push((6 + levels, field("a", 5)));
+        pdf.append(&objects);
+        pdf.sign()?;
+        Ok(read(&pdf.bytes, None)?.len())
+    };
+    assert_eq!(nested(8)?, 1);
+    assert_eq!(nested(200)?, 0);
+    Ok(())
+}
+
+#[test]
+fn long_texts_are_cut() -> TestResult {
+    let mut pdf = Revisions::new();
+    let mut objects = base("4 0 R");
+    objects.push((4, field("a", 5)));
+    objects.push((5, signature(&format!("/Reason ({})", "x".repeat(5_000)))));
+    pdf.append(&objects);
+    pdf.sign()?;
+    let signatures = read(&pdf.bytes, None)?;
+    let reason = signatures.first().and_then(|s| s.reason.as_deref()).ok_or("motivo")?;
+    assert_eq!(reason.chars().count(), 301);
+    assert!(reason.ends_with('…'));
+    Ok(())
+}
+
+#[test]
+fn a_protected_document_needs_the_password_to_show_its_signatures() -> TestResult {
+    let mut doc = Document::load_mem(&signed_once()?.bytes)?;
+    let file_id = Object::string_literal("0123456789abcdef");
+    doc.trailer.set("ID", vec![file_id.clone(), file_id]);
+    let state = EncryptionState::try_from(EncryptionVersion::V2 {
+        document: &doc,
+        owner_password: "dona",
+        user_password: "segredo",
+        key_length: 128,
+        permissions: Permissions::all(),
+    })?;
+    doc.encrypt(&state)?;
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes)?;
+
+    assert_matches!(read(&bytes, None), Err(OpenError::PasswordRequired));
+    assert_matches!(read(&bytes, Some("errada")), Err(OpenError::WrongPassword));
+    let signatures = read(&bytes, Some("segredo"))?;
+    assert_eq!(
+        signatures.first().and_then(|s| s.signer.as_deref()),
+        Some("Ana Lima"),
+        "o nome sai decifrado"
+    );
+    Ok(())
+}

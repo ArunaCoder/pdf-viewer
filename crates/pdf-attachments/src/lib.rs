@@ -30,12 +30,16 @@
 //!   [`kind::is_executable`] é a régua que o app aplica antes de entregar o arquivo ao
 //!   sistema.
 //!
+//! Além dos anexos, o crate lê as **assinaturas digitais** que o documento declara
+//! ([`signatures`]), pela mesma carga e com as mesmas réguas.
+//!
 //! O crate não conhece o Tauri nem o disco: recebe bytes e devolve bytes. O que fazer com
 //! eles — salvar, abrir, exibir — é do app.
 
 pub mod date;
 pub mod file_name;
 pub mod kind;
+pub mod signatures;
 
 mod collect;
 mod error;

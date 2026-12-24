@@ -146,6 +146,6 @@ pub fn resolve_dict<'a>(document: &'a Document, object: Option<&'a Object>) -> O
 }
 
 /// O array que `object` é, ou para o qual aponta.
-fn resolve_array<'a>(document: &'a Document, object: Option<&'a Object>) -> Option<&'a [Object]> {
+pub fn resolve_array<'a>(document: &'a Document, object: Option<&'a Object>) -> Option<&'a [Object]> {
     document.dereference(object?).ok()?.1.as_array().ok().map(Vec::as_slice)
 }
