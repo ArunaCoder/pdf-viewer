@@ -225,6 +225,8 @@ test.describe("senha", () => {
       ],
     });
     const dialog = app.page.getByRole("dialog");
+    // No diálogo à vista: o que acabou de fechar ainda leva um instante para sair da página.
+    const password = dialog.getByLabel("Senha do documento");
     await app.page.waitForTimeout(500);
     await expect(dialog, "o documento aberto se lê sem interrupção").toHaveCount(0);
 
@@ -235,14 +237,14 @@ test.describe("senha", () => {
     await app.deliver("tres.pdf");
     await expect(dialog).toContainText("tres.pdf");
     await expect(dialog).toHaveCount(1);
-    await app.page.getByLabel("Senha do documento").fill("segredo");
+    await password.fill("segredo");
     await app.page.keyboard.press("Enter");
     await app.waitForPage();
     await expect(dialog).toHaveCount(0);
 
     await app.tab("um.pdf").click();
     await expect(dialog).toContainText("um.pdf");
-    await app.page.getByLabel("Senha do documento").fill("errada");
+    await password.fill("errada");
     await app.page.keyboard.press("Enter");
     await expect(dialog).toContainText("Senha incorreta");
     // Desistir de um fecha a aba dele, e a vizinha, também protegida, pede a sua.
