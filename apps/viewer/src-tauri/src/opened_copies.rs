@@ -240,7 +240,6 @@ mod tests {
     use pdf_attachments::file_name::safe_file_name;
 
     use super::{AttachmentKey, OpenedCopies};
-    use crate::fs_ops::write_replacing;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -258,9 +257,23 @@ mod tests {
         copies.clean(&copies.receipts());
     }
 
-    /// Salva por cima da cópia como fazem o Word e o Excel: grava ao lado e troca.
+    /// Muda a cópia como o programa que insiste em salvar nela: o Windows não deixa trocar um
+    /// arquivo somente leitura, e ele o apaga para gravar outro no lugar.
     fn edit(path: &Path, bytes: &[u8]) -> io::Result<()> {
-        write_replacing(path, bytes)
+        fs::remove_file(path)?;
+        fs::write(path, bytes)
+    }
+
+    /// O programa comum, que grava ao lado e troca, não passa pela cópia. Fora do Windows quem
+    /// manda na troca é a permissão da pasta, e não a do arquivo.
+    #[cfg(windows)]
+    #[test]
+    fn the_copy_cannot_be_replaced_by_the_editor() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = place(&copies_in(dir.path()), (1, 0), "contrato.docx", b"original")?;
+        assert!(crate::fs_ops::write_replacing(&path, b"trabalho").is_err());
+        assert_eq!(fs::read(&path)?, b"original");
+        Ok(())
     }
 
     #[test]
