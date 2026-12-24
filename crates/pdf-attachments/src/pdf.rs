@@ -8,7 +8,7 @@
 //! últimos streams de objetos usados.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
@@ -32,6 +32,11 @@ const MAX_REFERENCE_CHAIN: usize = 16;
 /// objetos em cada stream de objetos, e isso dá algumas centenas de KB; a tabela de
 /// referências chega a este tamanho com mais de quatro milhões de objetos.
 const MAX_STRUCTURE_BYTES: usize = 32 * 1024 * 1024;
+
+/// Quantos streams de objetos se leem um por causa do outro. O dicionário de um pode citar um
+/// valor que está em outro, e a leitura é recursiva: sem teto, a fila deles estoura a pilha. A
+/// especificação só prevê o primeiro (PDF 32000-1 §7.5.7).
+const MAX_NESTED_CONTAINERS: usize = 8;
 
 /// O teto de objetos num stream de objetos.
 const MAX_MEMBERS: usize = 1_000_000;
@@ -124,6 +129,8 @@ pub struct Pdf<'a> {
     pub table: Table,
     pub cipher: Option<Cipher>,
     containers: RefCell<Containers>,
+    /// Quantos streams de objetos estão sendo lidos agora, um por causa do outro.
+    nesting: Cell<usize>,
 }
 
 impl<'a> Pdf<'a> {
@@ -135,6 +142,7 @@ impl<'a> Pdf<'a> {
             table: Table::default(),
             cipher: None,
             containers: RefCell::default(),
+            nesting: Cell::new(0),
         }
     }
 
@@ -309,10 +317,18 @@ impl<'a> Pdf<'a> {
         if let Some(known) = self.containers.borrow().ready.get(&number) {
             return known.clone().ok_or(Lost);
         }
+        let nesting = self.nesting.get();
+        if nesting >= MAX_NESTED_CONTAINERS {
+            self.budget.refuse();
+            return Err(Lost);
+        }
         // Enquanto se lê, ele não existe: o que o próprio dicionário dele pede não pode estar
         // dentro dele.
         self.containers.borrow_mut().ready.insert(number, None);
-        let container = Rc::new(self.read_container(number)?);
+        self.nesting.set(nesting + 1);
+        let read = self.read_container(number);
+        self.nesting.set(nesting);
+        let container = Rc::new(read?);
         self.containers.borrow_mut().store(number, Rc::clone(&container));
         Ok(container)
     }

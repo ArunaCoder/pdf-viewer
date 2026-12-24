@@ -197,6 +197,21 @@ fn fields_with_a_long_array_per_level() -> Bytes {
     with_table(body(&objects))
 }
 
+/// Streams de objetos em fila: o tamanho de cada um está dentro do seguinte, e lê-los um por
+/// causa do outro gastaria a pilha.
+fn object_streams_that_need_one_another() -> Bytes {
+    const COUNT: u32 = 2_000;
+    let mut objects = basics("/AF 5000 0 R");
+    for number in 0..COUNT {
+        // Nove bytes, que é também o valor do objeto guardado.
+        let content = format!("{} 0 9 ", 5_000 + number);
+        let head = format!("<</Type/ObjStm/N 1/First 7/Length {} 0 R>>stream\n", 5_001 + number);
+        objects.push((1_000 + number, [&head, &content, "\nendstream"].concat().into_bytes()));
+    }
+    let inside = (0..COUNT).map(|number| (5_000 + number, 1_000 + number));
+    with_compressed_table(body(&objects), inside)
+}
+
 /// Uma página com muitas anotações, citada tantas vezes quantas elas são.
 fn one_page_cited_many_times() -> Bytes {
     const COUNT: u32 = 20_000;
@@ -218,7 +233,7 @@ fn one_page_cited_many_times() -> Bytes {
 fn the_cost_of_opening_a_pdf_has_a_ceiling() -> Result<(), Box<dyn Error>> {
     // O que se espera de cada um: quantos anexos, e se a lista se diz incompleta. A que não
     // deixou nada de fora não pode dizer que deixou.
-    let cases: [(&str, Build, (usize, bool)); 9] = [
+    let cases: [(&str, Build, (usize, bool)); 10] = [
         ("vetor longo num stream", long_array_in_an_object_stream, (0, true)),
         ("streams de objetos grandes", many_large_object_streams, (0, true)),
         ("objetos sobre o mesmo vetor", objects_that_share_one_array, (0, true)),
@@ -230,6 +245,7 @@ fn the_cost_of_opening_a_pdf_has_a_ceiling() -> Result<(), Box<dyn Error>> {
         ("tabela com linhas demais", table_with_too_many_rows, (0, true)),
         ("preditor com linha enorme", table_with_a_huge_predictor_row, (0, false)),
         ("campos com vetor longo", fields_with_a_long_array_per_level, (0, false)),
+        ("streams em fila", object_streams_that_need_one_another, (0, true)),
         ("página repetida", one_page_cited_many_times, (0, false)),
         ("arquivo comum", || with_table(body(&basics(""))), (0, false)),
     ];
