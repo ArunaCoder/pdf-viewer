@@ -179,6 +179,9 @@ export class Annotator {
         signal,
       });
     }
+    container.addEventListener("dblclick", ({ clientX, clientY }) => this.open(clientX, clientY), {
+      signal,
+    });
     // O texto que ainda se digita só entra no documento ao terminar, e fechar a janela antes
     // disso o perderia sem pergunta.
     container.addEventListener(
@@ -535,6 +538,15 @@ export class Annotator {
     else this.withSelected(uid, (editor) => void (kind === "text" && editor.enterInEditMode()));
   }
 
+  /** O clique duplo na anotação feita agora; o da que veio no arquivo, o pdf.js atende. */
+  private open(x: number, y: number): void {
+    const target = this.mode === Mode.NONE ? this.at(x, y) : null;
+    if (!target || this.editorBy(target.uid)?.annotationElementId !== null) return;
+    // O navegador selecionou a palavra que está debaixo dela.
+    document.getSelection()?.empty();
+    void this.edit(target);
+  }
+
   removeAt({ uid }: AnnotationTarget): Promise<void> {
     return this.change(uid, () => this.manager?.delete());
   }
@@ -788,6 +800,7 @@ export class Annotator {
     const addLayer = manager.addLayer.bind(manager);
     manager.addLayer = (layer) => {
       this.keepFocus(layer);
+      cancelOwnDoubleClick(layer, manager);
       addLayer(layer);
     };
     const register = manager.registerEditorTypes.bind(manager);
@@ -941,4 +954,22 @@ function nameHighlight(node: HTMLElement | null, text: string): void {
 
 function isEditor(value: unknown): value is Editor {
   return typeof value === "object" && value !== null && "annotationElementId" in value;
+}
+
+/**
+ * Fora do modo de anotar, o pdf.js toma por clique duplo dois toques quaisquer em meio segundo:
+ * dois do botão direito, ou um aqui e outro adiante, abririam a anotação e fechariam o menu. O
+ * ouvinte dele nasce cancelado, e o clique duplo quem reconhece é o navegador.
+ */
+function cancelOwnDoubleClick(layer: EditorLayer, manager: EditorManager): void {
+  const disable = layer.disable.bind(layer);
+  layer.disable = () => {
+    const { combinedSignal } = manager;
+    manager.combinedSignal = () => AbortSignal.abort();
+    try {
+      disable();
+    } finally {
+      manager.combinedSignal = combinedSignal;
+    }
+  };
 }

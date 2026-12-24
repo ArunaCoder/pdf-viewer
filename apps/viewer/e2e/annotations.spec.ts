@@ -70,6 +70,45 @@ test("o menu do botão direito realça a seleção na cor escolhida, muda a cor 
   expect(await annotationsIn(await save(app))).toEqual([]);
 });
 
+test("dois cliques seguidos do botão direito no realce só abrem o menu", async ({ app }) => {
+  await app.launch({ documents: [letter()] });
+  await selectLine(app, TITLE);
+  await app.page.keyboard.press("Control+h");
+  await expect(editors(app, "highlight")).toHaveCount(1);
+  await pageAt(app, 1).click({
+    button: "right",
+    clickCount: 2,
+    position: await titlePoint(app),
+  });
+  await menuItem(app.page, "Apagar").click();
+  await expect(editors(app, "highlight")).toHaveCount(0);
+  await expect(bar(app)).toBeHidden();
+});
+
+test("o clique duplo abre na barra a anotação feita agora: o realce, selecionado; o texto, para escrever", async ({
+  app,
+}) => {
+  await app.launch({ documents: [letter()] });
+  await selectLine(app, TITLE);
+  await app.page.keyboard.press("Control+h");
+  await expect(editors(app, "highlight")).toHaveCount(1);
+  await pageAt(app, 1).dblclick({ position: await titlePoint(app) });
+  await expect(tool(app, "Selecionar")).toHaveAttribute("aria-pressed", "true");
+  await expect(bar(app).getByRole("button", { name: "Apagar realce" })).toBeEnabled();
+  expect(await app.page.evaluate(() => String(document.getSelection()))).toBe("");
+
+  await pickTool(app, "Texto");
+  await pageAt(app, 1).click({ position: { x: 300, y: 40 } });
+  await app.page.keyboard.type("Conferido");
+  await app.page.keyboard.press("Escape");
+  await app.page.keyboard.press("Escape");
+  await expect(bar(app)).toBeHidden();
+  const box = await editors(app, "freeText").boundingBox();
+  if (!box) throw new Error("a caixa de texto não está na tela");
+  await app.page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(editors(app, "freeText").locator("[contenteditable=true]")).toBeFocused();
+});
+
 test("desfazer tira o realce e o documento volta a não ter o que salvar; refazer o põe de volta", async ({
   app,
 }) => {
@@ -207,8 +246,7 @@ test("o comentário preso ao realce vai para o arquivo, muda e sai", async ({ ap
     await line.click({ button: "right", position: await titlePoint(app) });
     await menuItem(app.page, name).click();
   };
-  // Sem o mouse: o clique direito logo depois do que seleciona contaria como clique duplo.
-  await selectBetween(app, TITLE, TITLE);
+  await selectLine(app, TITLE);
   await app.page.keyboard.press("Control+h");
   await expect(editors(app, "highlight")).toHaveCount(1);
   await comment("Comentar…");

@@ -52,6 +52,8 @@ export interface EditorLayer {
   deserialize(data: Record<string, unknown>): Promise<Editor | null>;
   addOrRebuild(editor: Editor): void;
   commitOrRemove(): boolean;
+  /** Tira a camada do modo de anotar. */
+  disable(): void;
   moveEditorInDOM(editor: Editor): void;
 }
 
@@ -86,6 +88,8 @@ export interface EditorManager {
   };
   getEditors(pageIndex: number): Iterable<Editor>;
   addLayer(layer: EditorLayer): void;
+  /** O fim do que se ouve até `controller` ou o documento se fecharem. */
+  combinedSignal(controller: AbortController): AbortSignal;
   getLayer(pageIndex: number): EditorLayer | undefined;
   isDeletedAnnotationElement(id: string): boolean;
   setSelected(editor: Editor): void;
