@@ -92,6 +92,25 @@ export interface Reopened {
   active: number | null;
 }
 
+/** Como estava a aba que a pessoa fechou: o lugar dela na faixa e o ponto da leitura. */
+export interface LeftTab {
+  place: number;
+  view: ReadingView | null;
+}
+
+/** Como está no disco o arquivo de um documento aberto. `version` só serve para comparar uma
+ * mudança com outra. */
+export type FileOnDisk =
+  | { state: "same" }
+  | { state: "changed"; version: string }
+  | { state: "away" };
+
+/** O que deu o pedido de reabrir a última aba fechada. */
+export type ReopenedTab =
+  | { state: "opened"; document: DocumentInfo; place: number }
+  | ({ state: "failed" } & OpenFailure)
+  | { state: "nothing" };
+
 /** As versões que a tela Sobre mostra. */
 export interface AboutInfo {
   version: string;
@@ -520,9 +539,23 @@ export const setTabs = (tabs: SavedTabs): Promise<void> => call("set_tabs", { ta
 export const restoreTabs = (accepted: boolean): Promise<Reopened> =>
   call("restore_tabs", { accepted });
 
-/** Fecha o documento. `seen` é quantas vezes ele já foi recebido: com outra a caminho, ele fica. */
-export const closeDocument = (documentId: number, seen: number): Promise<void> =>
-  call("close_document", { documentId, seen });
+/** Fecha o documento. `seen` é quantas vezes ele já foi recebido: com outra a caminho, ele fica.
+ * `tab` é a aba que a pessoa fechou, e que pode querer de volta. */
+export const closeDocument = (
+  documentId: number,
+  seen: number,
+  tab: LeftTab | null,
+): Promise<void> => call("close_document", { documentId, seen, tab });
+
+export const reopenClosedTab = (): Promise<ReopenedTab> => call("reopen_closed_tab");
+
+/** Se outro programa mudou o arquivo do documento; `known` é a mudança que já se conhece. */
+export const fileOnDisk = (documentId: number, known: string | null): Promise<FileOnDisk> =>
+  call("file_on_disk", { documentId, known });
+
+/** O arquivo do documento como ele está agora, em outro documento; `null` se não mudou. */
+export const reloadDocument = (documentId: number): Promise<DocumentInfo | null> =>
+  call("reload_document", { documentId });
 
 /** A imagem que a pessoa escolheu no seletor, já conferida; `null` se ela desistiu. */
 export async function pickImage(): Promise<ArrayBuffer | null> {

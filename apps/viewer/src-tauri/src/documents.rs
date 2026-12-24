@@ -51,6 +51,7 @@ pub enum Source {
 }
 
 /// Um documento aberto.
+#[derive(Clone)]
 pub struct OpenDocument {
     /// A identidade do documento.
     pub id: DocumentId,
@@ -138,6 +139,11 @@ impl OpenDocument {
     /// Os bytes do PDF como foi aberto, que nenhuma gravação desta sessão altera.
     pub fn opened_bytes(&self) -> &[u8] {
         self.bytes.get(..self.opened_len).unwrap_or(&self.bytes)
+    }
+
+    /// O arquivo em disco de que `bytes` é o conteúdo, se o app sabe qual é.
+    pub const fn version(&self) -> Option<&FileVersion> {
+        self.version.as_ref()
     }
 
     /// O tamanho do PDF em bytes.
@@ -453,6 +459,33 @@ impl Documents {
             Some(Entry::Waiting(path)) => self.open_waiting(id, &path),
             None => Err(not_open(id)),
         }
+    }
+
+    /// O documento `id`, se ele já foi lido; o que espera continua esperando.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn if_open(&self, id: DocumentId) -> Result<Option<Arc<OpenDocument>>, IpcError> {
+        Ok(match self.lock()?.get(&id).map(|registered| &registered.entry) {
+            Some(Entry::Open(document)) => Some(Arc::clone(document)),
+            _ => None,
+        })
+    }
+
+    /// O arquivo do documento `id`, que era o de versão `known`, é agora o de versão `current`,
+    /// com o mesmo conteúdo. Se ele foi gravado daqui no meio-tempo, vale a gravação.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn recognize(&self, id: DocumentId, known: &FileVersion, current: FileVersion) -> Result<(), IpcError> {
+        if let Some(Entry::Open(document)) = self.lock()?.get_mut(&id).map(|registered| &mut registered.entry)
+            && document.version() == Some(known)
+        {
+            Arc::make_mut(document).version = Some(current);
+        }
+        Ok(())
     }
 
     /// Troca os bytes do documento pelos que acabaram de ser gravados no arquivo dele, que é

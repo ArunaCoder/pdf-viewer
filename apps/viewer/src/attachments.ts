@@ -209,6 +209,11 @@ export class AttachmentsPanel {
     this.grid.destroy();
   }
 
+  /** Se a pessoa deixou anexos marcados ou a lista filtrada. */
+  get inUse(): boolean {
+    return this.selected.size > 0 || this.filter.value !== "";
+  }
+
   /** Quantos anexos legíveis o documento tem; `null` enquanto não se sabe. */
   get attachmentCount(): number | null {
     return this.state.kind === "ready" ? this.attachments.length : null;

@@ -1,0 +1,53 @@
+# Temporário: procura no Windows a abertura em que a primeira página não apareceu (`ci`,
+# commit 6de2ace). Sai da branch antes do merge.
+name: hunt
+
+on:
+  push:
+    branches: [claude/magical-edison-6ix4nk]
+    paths: [.github/workflows/hunt.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  first-page:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        wait: [before, after]
+        part: [1, 2]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/viewer/package-lock.json
+      - run: |
+          npm ci
+          npm --prefix apps/viewer ci
+          npm run build:web
+      - if: matrix.wait == 'before'
+        run: git show 5033c85:apps/viewer/e2e/app.ts > apps/viewer/e2e/app.ts
+      # A espera pela primeira página, antes e depois de trocada, com a conversa entre o teste e
+      # o navegador medida.
+      - working-directory: apps/viewer
+        env:
+          DEBUG: pw:protocol
+          DEBUG_COLORS: "0"
+        run: |
+          npx playwright test toolbar -g "abertura demorada" --repeat-each=40 --trace off > hunt.txt 2>&1 || true
+          grep -aE '^ +[0-9]+ (passed|failed)' hunt.txt || true
+          grep -aoE 'não apareceu: \{.*' hunt.txt | sort -u | cut -c1-900 | head -8 || true
+          grep -aE '^ +(Error|Received|Expected|- )' hunt.txt | sort | uniq -c | sort -rn | cut -c1-240 | head -20 || true
+          PYTHONIOENCODING=utf-8 python ../../.github/hunt/polls.py hunt.txt

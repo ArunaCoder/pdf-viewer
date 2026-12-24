@@ -1,5 +1,6 @@
 // A ordem das abas, em funções puras: qual fica ativa depois de fechar a ativa, para onde vai
-// o Ctrl+Tab, onde entra a nova e como elas voltam depois de uma recarga.
+// o Ctrl+Tab, para onde vai a que muda de lugar, onde entra a nova e como elas voltam depois
+// de uma recarga.
 
 /**
  * A posição da aba que fica ativa depois de fechar a da posição `closed`, numa lista que
@@ -16,6 +17,12 @@ export function indexAfterClose(closed: number, length: number): number | null {
 export function cycleIndex(current: number, length: number, delta: number): number {
   if (length <= 0) return 0;
   return (((current + delta) % length) + length) % length;
+}
+
+/** Leva o item da posição `from` à posição `to`, ou à ponta mais perto dela. */
+export function moveItem<T>(items: T[], from: number, to: number): void {
+  const place = Math.min(Math.max(to, 0), items.length - 1);
+  items.splice(place, 0, ...items.splice(from, 1));
 }
 
 /** O que a ordem das abas precisa saber de um documento. */

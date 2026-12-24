@@ -108,6 +108,8 @@
 
 .modal-footer {
   display: flex;
+  /* Rótulos compridos passam para a linha de baixo, em vez de sair do diálogo. */
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-5);

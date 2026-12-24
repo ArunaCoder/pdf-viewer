@@ -21,6 +21,8 @@
 mod about;
 mod assembly;
 mod bookmarks;
+mod changed_files;
+mod closed_tabs;
 mod closing;
 mod default_app;
 mod diagnostics;
