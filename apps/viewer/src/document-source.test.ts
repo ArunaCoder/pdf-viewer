@@ -79,13 +79,62 @@ describe("o documento que se lê por faixas", () => {
     expect(delivered.at(-1), "noutro lugar, a procura começa curta").toEqual([30 * MIB, CHUNK]);
   });
 
-  it("a faixa que já diz o tamanho vem como foi pedida, e a que segue dela, curta", async () => {
+  it("as páginas lidas em ordem vêm cada vez mais adiante, até o máximo de um pedido", async () => {
     const { range } = await reader();
-    range.requestDataRange(0, 3 * MIB);
-    range.requestDataRange(3 * MIB, 5 * MIB);
-    range.requestDataRange(5 * MIB, 5 * MIB + CHUNK);
+    const page = 17 * CHUNK;
+    let at = 0;
+    for (let times = 0; times < 6; times += 1) {
+      range.requestDataRange(at, at + page);
+      await settled();
+      // Um pedaço que já se tinha lido, com a descrição da página seguinte.
+      at += (delivered.at(-1)?.[1] ?? 0) + CHUNK;
+    }
+    expect(delivered.map(([, length]) => length / CHUNK)).toEqual([17, 34, 68, 128, 128, 128]);
+    expect(rust.documentRange).toHaveBeenCalledTimes(6);
+  });
+
+  it("páginas pequenas espalhadas não custam um pedido cada uma", async () => {
+    const { range } = await reader();
+    let at = 0;
+    while (at < RANGED.size) {
+      range.requestDataRange(at, Math.min(at + CHUNK, RANGED.size));
+      await settled();
+      at += (delivered.at(-1)?.[1] ?? 0) + 4 * CHUNK;
+    }
+    expect(delivered.length).toBeLessThan(15);
+  });
+
+  it("o que se pede de uma vez, e está perto, vem em poucos pedidos, cada trecho com o que é seu", async () => {
+    const contents = new Map<number, Uint8Array>();
+    const { range } = await reader();
+    range.onDataRange = (begin, bytes) => contents.set(begin / CHUNK, bytes ?? new Uint8Array());
+    rust.documentRange.mockImplementation((_id: number, begin: number, end: number) =>
+      Promise.resolve(
+        Uint8Array.from({ length: end - begin }, (_, at) => Math.floor((begin + at) / CHUNK) % 251)
+          .buffer,
+      ),
+    );
+    // A descrição de cada página ao lado da imagem dela, da última para a primeira.
+    const places = Array.from({ length: 120 }, (_, index) => 5 * (119 - index));
+    for (const place of places) range.requestDataRange(place * CHUNK, (place + 1) * CHUNK);
+    await vi.waitFor(() => expect(contents.size).toBe(places.length));
+    for (const place of places) {
+      const bytes = contents.get(place);
+      expect([bytes?.length, bytes?.[0], bytes?.at(-1)]).toEqual([CHUNK, place % 251, place % 251]);
+    }
+    expect(rust.documentRange.mock.calls.length).toBeLessThan(20);
+    for (const [, begin, end] of rust.documentRange.mock.calls) {
+      expect(end - begin).toBeLessThanOrEqual(RANGED.maxRange);
+    }
+  });
+
+  it("o que está longe um do outro vem como foi pedido", async () => {
+    const { range } = await reader();
+    for (const at of [0, 10 * MIB, 30 * MIB, 20 * MIB, 11 * MIB]) {
+      range.requestDataRange(at, at + CHUNK);
+    }
     await settled();
-    expect(delivered.map(([, length]) => length)).toEqual([3 * MIB, 2 * MIB, CHUNK]);
+    expect(delivered.map(([, length]) => length)).toEqual(Array.from({ length: 5 }, () => CHUNK));
   });
 
   it("uma procura no meio de outra não a faz recomeçar curta", async () => {

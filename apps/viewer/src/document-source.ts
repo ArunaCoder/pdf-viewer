@@ -22,6 +22,31 @@ export interface DocumentSource {
 /** O pedaço em que o pdf.js divide o arquivo, em bytes: cada faixa é de um ou mais, inteiros. */
 const CHUNK = 64 * 1024;
 
+/** Ler estes bytes, que ninguém pediu, custa menos do que mais um pedido. */
+const GAP = 256 * 1024;
+
+/** Quantos pedidos se fazem ao mesmo tempo; os outros esperam, e os vizinhos vão juntos. */
+const MAX_READING = 12;
+
+/** Quantas leituras se acompanham ao mesmo tempo: a página à vista, a busca, as miniaturas… */
+const MAX_RUNS = 8;
+
+/** Um trecho do arquivo, de `begin` até antes de `end`. */
+interface Span {
+  readonly begin: number;
+  readonly end: number;
+}
+
+/** Uma leitura que avança pelo arquivo. */
+interface Run {
+  /** Até onde ela foi. */
+  readonly end: number;
+  /** Quanto se leu da última vez. */
+  readonly length: number;
+  /** Se ela pede um pedaço de cada vez, sem dizer onde acaba. */
+  readonly searching: boolean;
+}
+
 export async function openSource(id: number): Promise<DocumentSource> {
   const found = await documentBytes(id);
   if (found instanceof ArrayBuffer) {
@@ -54,16 +79,15 @@ export async function wholeDocument(id: number): Promise<Uint8Array> {
   const found = await documentBytes(id);
   return found instanceof ArrayBuffer
     ? new Uint8Array(found)
-    : readRange(id, found, 0, found.size, () => false);
+    : readSpan(id, found, { begin: 0, end: found.size }, () => false);
 }
 
-/** O documento `id` de `begin` até antes de `end`, em quantos pedidos for preciso; para antes do
- * fim quando `stopped` diz que ninguém mais o espera. */
-async function readRange(
+/** O trecho do documento `id`, em quantos pedidos for preciso; para antes do fim quando `stopped`
+ * diz que ninguém mais o espera. */
+async function readSpan(
   id: number,
   { maxRange }: RangedDocument,
-  begin: number,
-  end: number,
+  { begin, end }: Span,
   stopped: () => boolean,
 ): Promise<Uint8Array> {
   if (end - begin <= maxRange) return new Uint8Array(await documentRange(id, begin, end));
@@ -78,8 +102,11 @@ async function readRange(
 /** Entrega ao pdf.js as faixas do documento `id`. */
 class RangeReader extends pdfjsLib.PDFDataRangeTransport {
   private stopped = false;
-  /** Onde cada procura parou, e quanto ela leu por último. */
-  private readonly runs = new Map<number, number>();
+  /** O que falta ler, na ordem em que se pediu. */
+  private waiting: Span[] = [];
+  private reading = 0;
+  /** Da mais recente para a mais antiga. */
+  private runs: Run[] = [];
 
   constructor(
     private readonly id: number,
@@ -90,31 +117,72 @@ class RangeReader extends pdfjsLib.PDFDataRangeTransport {
   }
 
   /**
-   * Quando o pdf.js procura algo que não está onde o arquivo diz, ele pede um pedaço de cada vez
-   * e recomeça do início a cada um que chega. Por isso o que segue de onde o anterior parou vem
-   * com o dobro do tamanho: com todos iguais, a procura custaria o quadrado do que ela percorre.
+   * O pdf.js pede cada coisa quando dá pela falta dela, e espera. Quem avança pelo arquivo — a
+   * busca, as páginas em ordem, a conta delas — recebe por isso cada vez mais adiante, até o
+   * máximo de um pedido. A procura do que não está onde o arquivo diz não tem esse máximo: ela
+   * recomeça do início a cada pedaço, e com todos iguais custaria o quadrado do que percorre.
    */
   override requestDataRange(begin: number, end: number): void {
-    let stop = end;
-    // Mais de um pedaço é de quem já sabe o tamanho do que quer.
-    if (end - begin <= CHUNK) {
-      const length = Math.max(2 * (this.runs.get(begin) ?? 0), CHUNK);
-      stop = Math.min(begin + length, this.document.size);
-      this.runs.delete(begin);
-      this.runs.set(stop, length);
-    }
-    void this.read(begin, stop);
+    const { size, maxRange } = this.document;
+    const before = this.runs.find((run) => begin >= run.end && begin <= run.end + GAP);
+    const searching =
+      end - begin <= CHUNK && (!before || (before.searching && before.end === begin));
+    const most = searching ? size : maxRange - (maxRange % CHUNK);
+    const length = Math.max(end - begin, CHUNK, Math.min(2 * (before?.length ?? 0), most));
+    const stop = Math.min(begin + length, size);
+    const others = this.runs.filter((run) => run !== before);
+    this.runs = [{ end: stop, length, searching }, ...others].slice(0, MAX_RUNS);
+    this.waiting.push({ begin, end: stop });
+    if (this.reading < MAX_READING) void this.readNext();
   }
 
   /** O documento se foi, e com ele quem esperava as faixas. */
   override abort(): void {
     this.stopped = true;
+    this.waiting = [];
   }
 
-  private async read(begin: number, end: number): Promise<void> {
+  private async readNext(): Promise<void> {
+    this.reading += 1;
+    for (let spans = this.takeNearby(); spans.length > 0; spans = this.takeNearby()) {
+      await this.read(spans);
+    }
+    this.reading -= 1;
+  }
+
+  /**
+   * Tira da espera o trecho mais antigo e os que cabem no mesmo pedido que ele. Ao abrir, o pdf.js
+   * pede de uma vez a descrição de todas as páginas: uma a uma, milhares delas demorariam mais do
+   * que o arquivo inteiro.
+   */
+  private takeNearby(): Span[] {
+    const [oldest, ...waiting] = this.waiting;
+    if (!oldest) return [];
+    const nearby = [oldest];
+    let { begin, end } = oldest;
+    this.waiting = waiting.filter((span) => {
+      const from = Math.min(begin, span.begin);
+      const to = Math.max(end, span.end);
+      const apart = span.begin > end + GAP || span.end < begin - GAP;
+      if (apart || to - from > this.document.maxRange) return true;
+      [begin, end] = [from, to];
+      nearby.push(span);
+      return false;
+    });
+    return nearby;
+  }
+
+  private async read(spans: Span[]): Promise<void> {
+    const begin = Math.min(...spans.map((span) => span.begin));
+    const end = Math.max(...spans.map((span) => span.end));
     try {
-      const bytes = await readRange(this.id, this.document, begin, end, () => this.stopped);
-      if (!this.stopped) this.onDataRange(begin, bytes);
+      const all = await readSpan(this.id, this.document, { begin, end }, () => this.stopped);
+      for (const span of spans) {
+        if (this.stopped) return;
+        // O pdf.js fica com os bytes que recebe: cada trecho vai no seu próprio pedaço da memória.
+        const own = spans.length === 1 ? all : all.slice(span.begin - begin, span.end - begin);
+        this.onDataRange(span.begin, own);
+      }
     } catch (error) {
       this.lose(error);
     }
