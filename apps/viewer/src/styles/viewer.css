@@ -76,6 +76,26 @@
   background: rgb(124 58 237 / 0.35);
 }
 
+/* Só aparece quando a espera existe: o documento comum abre antes disso. */
+.load-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  color: var(--text-2);
+  pointer-events: none;
+  animation: load-note var(--dur-med) var(--ease-out) 300ms both;
+}
+
+@keyframes load-note {
+  from {
+    opacity: 0;
+  }
+}
+
 .load-error {
   display: grid;
   justify-items: center;
