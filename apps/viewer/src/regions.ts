@@ -1,6 +1,14 @@
 // As áreas da janela, na ordem em que o F6 passa por elas.
 
-const AREAS = [".tabs", ".toolbar", ".sidebar", ".notice", ".viewer-container", ".drawer"];
+const AREAS = [
+  ".tabs",
+  ".toolbar",
+  ".sidebar",
+  ".notice",
+  ".annotation-bar",
+  ".viewer-container",
+  ".drawer",
+];
 
 const FOCUSABLE = [
   "a[href]",

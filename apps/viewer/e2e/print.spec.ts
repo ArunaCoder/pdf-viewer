@@ -1,8 +1,10 @@
 import type { Page } from "@playwright/test";
 import { getDocument, OPS, type PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 
+import { bar, editors, pickTool, png } from "./annotating";
 import { expect, test, type ViewerApp } from "./app";
 import { buildPdf, type PdfSpec, textPdf } from "./pdf";
+import { goToPage, pageAt } from "./view";
 
 declare global {
   interface Window {
@@ -315,6 +317,34 @@ test("o preenchido e a rotação vão para o papel; a leitura noturna, não", as
   // Em pé, o campo está a 16% do topo; com a página girada, a 16% da direita.
   expect(image?.left).toBeGreaterThan(0.8);
   expect(image?.right).toBeLessThan(0.9);
+});
+
+test("o que se anotou e ainda não se salvou sai no papel, em cada página", async ({ app }) => {
+  await app.launch({
+    documents: [{ name: "parecer.pdf", bytes: buildPdf({ pages: [{}, {}] }) }],
+    image: png(400, 200),
+  });
+  await app.page.keyboard.press("Control+e");
+  const insert = async (page: number) => {
+    await goToPage(app, page);
+    await bar(app).getByRole("button", { name: "Inserir imagem" }).click();
+    await expect(pageAt(app, page).locator(".stampEditor canvas")).toBeVisible();
+  };
+  await insert(1);
+  await insert(2);
+  await pickTool(app, "Texto");
+  await pageAt(app, 2).click({ position: { x: 60, y: 60 } });
+  await expect(editors(app, "freeText")).toHaveCount(1);
+  await app.page.keyboard.type("Ainda escrevendo");
+  await app.page.keyboard.press("Control+p");
+  await confirm(app);
+  const [first, second] = (await printed(app.page)).map(({ image }) => image);
+  expect(first?.ink, "a imagem da primeira página").toBeGreaterThan(0.02);
+  expect(second?.ink, "a da segunda").toBeGreaterThan(0.02);
+  expect(
+    (first?.top ?? 0) - (second?.top ?? 1),
+    "e o texto que ainda se escrevia, acima dela",
+  ).toBeGreaterThan(0.03);
 });
 
 test("a página fotografada sai em JPEG, para o trabalho caber na memória", async ({ app }) => {

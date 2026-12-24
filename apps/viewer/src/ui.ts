@@ -311,6 +311,8 @@ export type MenuEntry =
   | {
       label: string;
       icon?: IconName;
+      /** Uma cor no lugar do ícone, quando o item é escolhê-la. */
+      swatch?: string;
       shortcut?: string;
       checked?: boolean;
       /** `choice`: uma entre várias; `toggle`: liga e desliga sozinha. */
@@ -493,6 +495,13 @@ function menuGroups(entries: MenuEntry[], choose: Choose): HTMLElement[] {
   return rows;
 }
 
+function menuMark({ icon: name, swatch }: MenuAction): Element {
+  if (name) return icon(name, 16);
+  const mark = el("span", { class: swatch === undefined ? "menu-gap" : "menu-swatch" });
+  if (swatch !== undefined) mark.style.setProperty("--swatch", swatch);
+  return mark;
+}
+
 function menuItem(entry: MenuAction, choose: Choose): HTMLButtonElement {
   const attrs: Record<string, string> = { type: "button", role: "menuitem", tabindex: "-1" };
   if (entry.checked !== undefined) {
@@ -509,7 +518,7 @@ function menuItem(entry: MenuAction, choose: Choose): HTMLButtonElement {
     },
     [
       el("span", { class: "menu-check" }, [entry.checked ? icon("check", 15) : null]),
-      entry.icon ? icon(entry.icon, 16) : el("span", { class: "menu-gap" }),
+      menuMark(entry),
       el("span", { class: "menu-label", text: entry.label }),
       entry.shortcut ? el("kbd", { class: "menu-shortcut", text: entry.shortcut }) : null,
     ],

@@ -40,6 +40,19 @@ export interface ReadingView {
   drawer: boolean;
 }
 
+/** Uma página que a pessoa marcou, com o nome que lhe deu. */
+export interface Bookmark {
+  page: number;
+  name: string;
+}
+
+export interface DocumentBookmarks {
+  /** Na ordem das páginas. */
+  bookmarks: Bookmark[];
+  /** Se eles ficam guardados; se não, duram o que a aba durar. */
+  kept: boolean;
+}
+
 export interface IpcErrorPayload {
   code: IpcErrorCode;
   message: string;
@@ -431,6 +444,10 @@ export function errorMessage(code: IpcErrorCode): string {
       return "O arquivo é somente leitura.";
     case "edit_mismatch":
       return "As alterações não correspondem ao documento que foi aberto; nada foi gravado.";
+    case "unsupported_image":
+      return "Este arquivo não é uma imagem que dá para pôr na página. Use PNG, JPEG, WebP, GIF ou BMP.";
+    case "image_too_large":
+      return "A imagem é grande demais. Use uma de até 25 MB e 64 megapixels.";
     case "overwrites_source":
       return "O arquivo novo não pode tomar o lugar de um PDF que está em uso aqui. Escolha outro nome ou outra pasta.";
     case "unknown_recent":
@@ -504,6 +521,26 @@ export const restoreTabs = (accepted: boolean): Promise<Reopened> =>
 /** Fecha o documento. `seen` é quantas vezes ele já foi recebido: com outra a caminho, ele fica. */
 export const closeDocument = (documentId: number, seen: number): Promise<void> =>
   call("close_document", { documentId, seen });
+
+/** A imagem que a pessoa escolheu no seletor, já conferida; `null` se ela desistiu. */
+export async function pickImage(): Promise<ArrayBuffer | null> {
+  const bytes = await call<ArrayBuffer>("pick_image");
+  return bytes.byteLength > 0 ? bytes : null;
+}
+
+/** Os marcadores que a pessoa pôs no documento. */
+export const listBookmarks = (documentId: number): Promise<DocumentBookmarks> =>
+  call("list_bookmarks", { documentId });
+
+/** Troca os marcadores do documento; `false` se eles só duram o que a aba durar. */
+export const setBookmarks = (
+  documentId: number,
+  bookmarks: readonly Bookmark[],
+): Promise<boolean> => call("set_bookmarks", { documentId, bookmarks });
+
+/** Quantos marcadores se perdem com o recente `recentId` ou, sem ele, com o histórico inteiro. */
+export const countBookmarks = (recentId: number | null): Promise<number> =>
+  call("count_bookmarks", { recentId });
 
 export const saveDocumentCopy = (documentId: number): Promise<SavedFile | null> =>
   call("save_document_copy", { documentId });

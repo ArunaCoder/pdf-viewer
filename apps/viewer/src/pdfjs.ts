@@ -5,9 +5,9 @@
 
 import * as pdfjsLib from "pdfjs-dist";
 
-import { AnnotationLayer } from "./annotation-layer";
+import { AnnotationEditorLayer, AnnotationLayer } from "./annotation-layer";
 
-Object.assign(globalThis, { pdfjsLib: { ...pdfjsLib, AnnotationLayer } });
+Object.assign(globalThis, { pdfjsLib: { ...pdfjsLib, AnnotationLayer, AnnotationEditorLayer } });
 // A cópia do `vite.config.ts`, que não para na primeira página ilegível.
 pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
 

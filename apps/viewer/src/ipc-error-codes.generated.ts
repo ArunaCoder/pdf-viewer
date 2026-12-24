@@ -33,6 +33,8 @@ export type IpcErrorCode =
   | "read_only_file"
   | "original_set_aside"
   | "edit_mismatch"
+  | "unsupported_image"
+  | "image_too_large"
   | "overwrites_source"
   | "unknown_recent"
   | "update_check_failed"

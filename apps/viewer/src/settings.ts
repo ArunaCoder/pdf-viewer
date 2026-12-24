@@ -32,6 +32,19 @@ export interface Settings {
     /** Se um aviso conta que o documento que abriu tem anexos. */
     notice: boolean;
   };
+  /** Com que se anota: o escolhido por último em cada ferramenta. */
+  annotation: {
+    /** O nome gravado nas anotações novas; vazio, nenhum. */
+    author: string;
+    highlightColor: string;
+    highlightSize: number;
+    textColor: string;
+    textSize: number;
+    drawingColor: string;
+    drawingSize: number;
+    /** Em por cento. */
+    drawingOpacity: number;
+  };
   /** O que o app guarda sobre a leitura; sem a primeira, as outras não têm onde guardar. */
   privacy: {
     rememberDocuments: boolean;
@@ -96,6 +109,7 @@ export function merged(settings: Settings, change: SettingsChange): Settings {
     appearance: { ...settings.appearance, ...change.appearance },
     reading: { ...settings.reading, ...change.reading },
     attachments: { ...settings.attachments, ...change.attachments },
+    annotation: { ...settings.annotation, ...change.annotation },
     privacy: { ...settings.privacy, ...change.privacy },
     links: { ...settings.links, ...change.links },
     updates: { ...settings.updates, ...change.updates },

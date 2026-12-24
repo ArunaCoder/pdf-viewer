@@ -53,7 +53,15 @@ test("sobre a seleção: copiar e buscar o trecho", async ({ app }) => {
   const line = app.workspace.getByText("limite de crédito");
   await line.dblclick({ position: { x: 10, y: 8 } });
   await rightClick(line, { x: 10, y: 8 });
-  await expect(items(app)).toHaveText(["Copiar", "Buscar no documento"]);
+  await expect(items(app)).toHaveText([
+    "Copiar",
+    "Buscar no documento",
+    "Amarelo",
+    "Verde",
+    "Azul",
+    "Rosa",
+    "Laranja",
+  ]);
   await choose(app, "Copiar");
   await expect(menu(app)).toHaveCount(0);
   expect((await app.clipboard()).trim()).toBe("limite");
@@ -118,6 +126,8 @@ test("sobre a página: selecionar tudo copia o documento, e só ele", async ({ a
     "Página inteira",
     "Girar à direita",
     "Girar à esquerda",
+    "Anotar",
+    "Marcar esta página",
     "Imprimir…",
     "Propriedades",
   ]);

@@ -8,11 +8,24 @@ import { button, modal } from "./ui";
 export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: CommandId[]]> = [
   ["Arquivo", ["open", "save", "saveCopy", "print", "extractPages", "joinFiles", "properties"]],
   ["Abas", ["nextTab", "previousTab", "closeTab"]],
-  ["Páginas", ["goToPage", "nextPage", "previousPage", "firstPage", "lastPage", "back", "forward"]],
+  [
+    "Páginas",
+    [
+      "goToPage",
+      "nextPage",
+      "previousPage",
+      "firstPage",
+      "lastPage",
+      "back",
+      "forward",
+      "bookmark",
+    ],
+  ],
   [
     "Leitura",
     ["pageDown", "pageUp", "scrollDown", "scrollUp", "scrollRight", "scrollLeft", "selectAll"],
   ],
+  ["Anotação", ["annotate", "highlight", "undo", "redo"]],
   ["Busca", ["find", "findNext", "findPrevious"]],
   ["Zoom", ["zoomIn", "zoomOut", "fitPage", "actualSize", "fitWidth"]],
   ["Página", ["rotateRight", "rotateLeft"]],

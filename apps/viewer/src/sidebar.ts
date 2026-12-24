@@ -27,7 +27,8 @@ export class Sidebar {
   private rotation = 0;
   private destroyed = false;
 
-  constructor(pdf: PDFDocumentProxy, host: SidebarHost) {
+  /** `aboveOutline` fica no alto do sumário: é o que a própria pessoa marcou no documento. */
+  constructor(pdf: PDFDocumentProxy, host: SidebarHost, aboveOutline: HTMLElement) {
     this.sections = new SidebarSections(() => host.sectionChanged(this.sections.current));
     this.root = el("aside", { class: "sidebar", attrs: { "aria-label": "Navegação" } }, [
       this.sections.strip,
@@ -56,7 +57,7 @@ export class Sidebar {
       create: (panel) => {
         const outline = new Outline(pdf, host);
         outline.follow(this.page);
-        panel.append(outline.root);
+        panel.append(el("div", { class: "outline-section" }, [aboveOutline, outline.root]));
         this.outline = outline;
         return outline;
       },

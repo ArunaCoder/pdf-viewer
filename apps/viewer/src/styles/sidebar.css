@@ -86,8 +86,12 @@
 }
 
 /* Com muitas seções, as outras ficam só com o ícone, e o nome vai para a dica. */
+.segmented.compact .segment {
+  padding: 0 4px;
+}
+
 .segmented.compact .segment:not(.active) {
-  flex: 0 1 32px;
+  flex: 0 1 30px;
 }
 
 .segmented.compact .segment:not(.active) .segment-label {
