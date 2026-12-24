@@ -19,6 +19,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **PDF protegido** por senha (a mesma senha libera a leitura dos anexos).
 - **Anexos**, pelos três caminhos do formato — árvore `EmbeddedFiles`, arquivos associados `/AF` (PDF/A-3, PDF 2.0) e anotações de clipe nas páginas:
   - lista com tipo, tamanho, descrição e página de origem, que aguenta milhares de arquivos, com filtro, ordem e seleção de vários; o que pode executar código já aparece marcado nela;
+  - **busca no conteúdo**, a partir de três anexos: PDF, `.docx`, `.odt`, texto, HTML e XML, com as mesmas regras da busca no documento. Mostra em quais arquivos o termo aparece, quantas vezes e um trecho, e abre cada um na primeira ocorrência. Imagem, planilha, arquivo com senha, digitalizado, danificado ou grande demais fica numa lista de não buscados, com o motivo, e "não aparece em nenhum" só é dito quando todos foram lidos por inteiro;
   - **portfólio PDF** abre direto nos arquivos, com as pastas e o arquivo inicial em destaque;
   - **pré-visualização** de imagem e texto; anexo PDF abre **em nova aba** (e os anexos dele também);
   - **pré-visualização de leitura** de `.docx` e `.odt` — títulos, numeração das cláusulas, tabelas, caixas de texto, notas, cabeçalho e rodapé, alterações controladas e imagens —, que avisa o que não mostra e o número que não pôde calcular, com o formato decidido pelo conteúdo, macros só avisadas e nada externo buscado;
@@ -46,7 +47,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 | Leitura | `PageDown` ou `Espaço` desce uma tela · `PageUp` ou `Shift+Espaço` sobe · `↓` `↑` `→` `←` rolam |
 | Texto | `Ctrl+A` selecionar tudo |
 | Anotação | `Ctrl+E` abrir ou fechar a barra · `Ctrl+H` realçar o texto selecionado · `Ctrl+Z` desfazer · `Ctrl+Y` ou `Ctrl+Shift+Z` refazer · setas e `Delete` movem e apagam o que está selecionado · `Esc` volta à leitura |
-| Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior |
+| Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior (também na prévia do anexo achado pela busca) |
 | Zoom | `Ctrl +` aumentar · `Ctrl −` diminuir · `Ctrl+0` página inteira · `Ctrl+1` tamanho real · `Ctrl+2` ajustar à largura |
 | Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
 | Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+,` configurações · `F1` lista de atalhos |
