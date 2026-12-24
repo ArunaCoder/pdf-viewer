@@ -76,16 +76,6 @@ impl Level {
             None => true,
         }
     }
-
-    /// O formato em que o contador de `shown`, um nível citado no molde, sai neste nível.
-    const fn format_of(&self, shown: &Self) -> NumberFormat {
-        match shown.format {
-            // Os zeros à esquerda são algarismos arábicos: `Seção 1.01` é numeração jurídica.
-            format @ (NumberFormat::Padded(_) | NumberFormat::None | NumberFormat::Unknown) => format,
-            _ if self.legal => NumberFormat::Decimal,
-            format => format,
-        }
-    }
 }
 
 /// O formato de número do nível. O personalizado vem num `mc:AlternateContent`, com o
@@ -458,7 +448,7 @@ fn write_marker<'n>(level: &Level, run: &RunProps, shown: impl Fn(usize) -> Opti
         let language = level.run.language.as_deref().or(run.language.as_deref());
         fill(&level.text, |index| {
             let (other, count) = shown(index).filter(|(_, count)| count.certain)?;
-            level.format_of(other).render(count.value, language)
+            other.format.legal(level.legal).render(count.value, language)
         })
     };
     match text {

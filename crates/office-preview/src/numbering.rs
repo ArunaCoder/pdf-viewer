@@ -90,6 +90,17 @@ impl NumberFormat {
         }
     }
 
+    /// O formato em que o contador deste nível aparece no marcador de outro. Na numeração
+    /// jurídica (`is_legal`), os níveis citados saem em algarismos arábicos: `Art. II` dá
+    /// `2.1`. O de zeros à esquerda já é arábico, e continua (`Seção 1.01`).
+    pub const fn legal(self, is_legal: bool) -> Self {
+        match self {
+            Self::Padded(_) | Self::Bullet | Self::None | Self::Unknown => self,
+            _ if is_legal => Self::Decimal,
+            _ => self,
+        }
+    }
+
     /// O contador `n` escrito neste formato; `None` quando não dá para saber como o editor o
     /// escreveria. `language` é a língua do texto (`pt-BR`), que decide os ordinais e os
     /// números por extenso.

@@ -65,7 +65,7 @@ impl Output {
 /// Os campos de uma parte do documento, já casados.
 #[derive(Default)]
 pub struct Fields {
-    /// Os filhos de `w:r` que não são texto do documento.
+    /// Os elementos que não são texto do documento.
     hidden: HashSet<NodeId>,
     /// O que escrever na marca que abre o campo.
     outputs: HashMap<NodeId, Output>,
@@ -105,6 +105,7 @@ impl Fields {
                 }
                 "txbxContent" => self.story(node, paged),
                 "fldSimple" => {
+                    note_content(node, &mut open.fields);
                     let code = attr(node, "instr").unwrap_or_default();
                     if let Some(output) = output(code, None, paged, has_text(node)) {
                         self.outputs.insert(node.id(), output);
@@ -123,7 +124,11 @@ impl Fields {
 
     fn mark(&mut self, node: Node<'_, '_>, paged: bool, open: &mut Open) {
         match attr(node, "fldCharType") {
-            Some("begin") if open.fields.len() < MAX_NESTED => open.fields.push(OpenField::new(node)),
+            Some("begin") if open.fields.len() < MAX_NESTED => {
+                // Dentro do código de outro campo, nem o que este mostraria aparece.
+                note_content(node, &mut open.fields);
+                open.fields.push(OpenField::new(node));
+            }
             Some("begin") => open.ignored += 1,
             Some("separate") => {
                 if let Some(field) = open.current() {
@@ -200,21 +205,20 @@ impl OpenField {
     }
 }
 
-/// Registra o filho de um trecho no campo em que ele está. Dentro do código de algum campo,
-/// é o mais externo que o esconde.
+/// Registra um conteúdo nos campos em que ele está: no resultado do mais interno e, dentro
+/// do código de algum, no mais externo deles, que é quem o esconde.
 fn note_content(node: Node<'_, '_>, open: &mut [OpenField]) {
     if is(node, "rPr") {
         return;
     }
-    if let Some(field) = open.iter_mut().find(|field| !field.in_result) {
-        field.concealed.push(node.id());
-        return;
-    }
-    for field in open.iter_mut() {
+    for field in open.iter_mut().rev().take_while(|field| field.in_result) {
         field.has_result = true;
     }
-    if let Some(field) = open.last_mut() {
+    if let Some(field) = open.last_mut().filter(|field| field.in_result) {
         field.result.push(node.id());
+    }
+    if let Some(field) = open.iter_mut().find(|field| !field.in_result) {
+        field.concealed.push(node.id());
     }
 }
 

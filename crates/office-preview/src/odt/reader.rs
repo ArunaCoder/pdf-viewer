@@ -13,7 +13,7 @@ use crate::archive::Archive;
 use crate::numbering::Numbered;
 use crate::sink::{Sink, has_content};
 use crate::xml::{attr, child, elements, is, number_attr};
-use crate::{Align, Block, Footnote, Limits, MarkerGap, Omission, PageRegion, Paragraph, Role};
+use crate::{Align, Block, Footnote, Inline, Limits, MarkerGap, Omission, PageRegion, Paragraph, Role};
 
 /// Quantas páginas-mestras do texto são lembradas; os cabeçalhos mostrados são menos.
 const MAX_MASTERS: usize = 64;
@@ -284,7 +284,7 @@ impl<'s, 'a, 'd, 'i> Reader<'s, 'a, 'd, 'i> {
         for item in elements(list) {
             if is(item, "list-item") || is(item, "list-header") {
                 self.list_item(item, &context, is_first, at.deeper(), out);
-                is_first = false;
+                is_first &= is(item, "list-header");
             }
         }
     }
@@ -306,7 +306,7 @@ impl<'s, 'a, 'd, 'i> Reader<'s, 'a, 'd, 'i> {
         // Um item sem texto próprio, só com a lista de dentro. É como o editor retoma uma
         // lista já num nível fundo; em outro lugar, a norma conta o item e o editor não.
         let resumes = context.is_continued && is_first;
-        if !is_numbered {
+        if !is_numbered && !is_header {
             self.skip_item(context, style.as_deref(), resumes);
         }
         let inner = ListContext {
@@ -364,6 +364,7 @@ impl<'s, 'a, 'd, 'i> Reader<'s, 'a, 'd, 'i> {
         let first_box = self.boxes.len();
         let mut inlines = Vec::new();
         self.inlines(node, style.text, at.deeper(), &mut inlines);
+        trim_end(&mut inlines);
         let mut boxes = self.boxes.split_off(first_box);
         let is_flagged =
             elements(node).any(|field| is(field, "hidden-paragraph") && attr(field, "is-hidden") == Some("true"));
@@ -490,6 +491,16 @@ impl<'s, 'a, 'd, 'i> Reader<'s, 'a, 'd, 'i> {
 
 fn is_paragraph(node: &Node<'_, '_>) -> bool {
     is(*node, "p") || is(*node, "h")
+}
+
+/// Tira o espaço do fim do parágrafo, que o ODF também descarta.
+fn trim_end(inlines: &mut Vec<Inline>) {
+    if let Some(Inline::Text { text, .. }) = inlines.last_mut() {
+        text.truncate(text.trim_end_matches(' ').len());
+        if text.is_empty() {
+            inlines.pop();
+        }
+    }
 }
 
 /// O nível de título do parágrafo, de 1 a 10: o do próprio `text:h` ou o do estilo.

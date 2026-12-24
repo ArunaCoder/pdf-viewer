@@ -31,6 +31,8 @@ struct Level {
     /// Quantos níveis o marcador mostra (`1.2.`).
     display: usize,
     start: u32,
+    /// Numeração jurídica: os níveis citados no marcador saem em algarismos arábicos.
+    is_legal: bool,
     gap: MarkerGap,
     bullet: String,
     /// O estilo de caractere do marcador.
@@ -64,6 +66,7 @@ impl Level {
                 .and_then(|levels| levels.parse().ok())
                 .unwrap_or(1),
             start: number_attr(node, "start-value").unwrap_or(1),
+            is_legal: attr(node, "is-legal") == Some("true"),
             gap: match label.and_then(|node| attr(node, "label-followed-by")) {
                 Some("space") => MarkerGap::Space,
                 Some("nothing") => MarkerGap::None,
@@ -117,9 +120,9 @@ impl ListStyle {
             (NumberFormat::Bullet, _) => Some(level.bullet.clone()),
             // Sem número, o que o cerca continua: é como se escreve "Parágrafo único.".
             (NumberFormat::None, _) => Some(format!("{}{}", level.prefix, level.suffix)),
-            (_, Some(pattern)) => self.fill(pattern, counts),
+            (_, Some(pattern)) => self.fill(pattern, level, counts),
             _ => self
-                .number(index, level.display.max(1), counts)
+                .number(index, level, counts)
                 .map(|number| format!("{}{number}{}", level.prefix, level.suffix)),
         };
         let in_capitals = styles
@@ -133,27 +136,29 @@ impl ListStyle {
         }
     }
 
-    /// Os contadores dos últimos `display` níveis até `index`, separados por ponto.
-    fn number(&self, index: usize, display: usize, counts: &Counts) -> Option<String> {
-        let first = (index + 1).checked_sub(display)?;
+    /// Os contadores dos últimos níveis até `index`, quantos `level` mostra, separados por
+    /// ponto.
+    fn number(&self, index: usize, level: &Level, counts: &Counts) -> Option<String> {
+        let first = (index + 1).checked_sub(level.display.max(1))?;
         let numbers = (first..=index)
-            .map(|shown| self.count(shown, counts))
+            .map(|shown| self.count(shown, level, counts))
             .collect::<Option<Vec<_>>>()?;
         Some(numbers.join("."))
     }
 
-    fn count(&self, index: usize, counts: &Counts) -> Option<String> {
+    /// O contador do nível `index`, no marcador de `level`.
+    fn count(&self, index: usize, level: &Level, counts: &Counts) -> Option<String> {
         let count = counts.get(index).filter(|count| count.certain)?;
         match self.levels.get(&index)?.format {
             // O nível sem número citado por outro: a norma não diz o que fica no lugar.
             NumberFormat::None => None,
-            format => format.render(count.value, None),
+            format => format.legal(level.is_legal).render(count.value, None),
         }
     }
 
     /// `pattern` com cada `%1%` … `%10%` trocado pelo contador do nível. O texto que segue um
     /// nível sem número some com ele, até o próximo contador.
-    fn fill(&self, pattern: &str, counts: &Counts) -> Option<String> {
+    fn fill(&self, pattern: &str, level: &Level, counts: &Counts) -> Option<String> {
         let mut out = String::new();
         let mut skips = false;
         let mut rest = pattern;
@@ -174,7 +179,7 @@ impl ListStyle {
             };
             skips = self.levels.get(&index)?.format == NumberFormat::None;
             if !skips {
-                out.push_str(&self.count(index, counts)?);
+                out.push_str(&self.count(index, level, counts)?);
             }
             rest = tail;
         }

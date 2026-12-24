@@ -42,6 +42,7 @@ impl Reader<'_, '_> {
                 "r" => self.run(node, base, at, out),
                 "oMath" | "oMathPara" => self.omit(Omission::Equation, at, out),
                 "subDoc" => self.omit(Omission::Import, at, out),
+                "fldSimple" if self.part.fields.is_hidden(node) => {}
                 "fldSimple" => {
                     let output = self.part.fields.output(node).cloned();
                     if let Some(output) = &output {
