@@ -63,6 +63,7 @@ const ACTIONS: ToolbarActions = {
   open: vi.fn(),
   saveCopy: vi.fn(),
   showInFolder: vi.fn(),
+  print: vi.fn(),
   toggleFullscreen: vi.fn(),
 };
 
@@ -156,21 +157,28 @@ describe("busca", () => {
   });
 });
 
-describe("imprimir", () => {
-  const labels = () =>
-    [...document.querySelectorAll(".menu .menu-label")].map((node) => node.textContent);
+it("imprimir está na barra e no menu, e só age com o documento lido", () => {
+  const { named, toolbar } = mount(viewWith());
+  named("Imprimir").click();
+  expect(ACTIONS.print).toHaveBeenCalledOnce();
+  named("Mais opções").click();
+  const labels = [...document.querySelectorAll(".menu .menu-label")].map(
+    (node) => node.textContent,
+  );
+  expect(labels).toContain("Imprimir…");
+  closeMenu();
+  toolbar.bind(viewWith({ loaded: false }));
+  expect(named("Imprimir").disabled).toBe(true);
+});
 
-  it("o menu só oferece imprimir quando o app sabe imprimir", () => {
-    mount(viewWith()).named("Mais opções").click();
-    expect(labels()).toContain("Propriedades");
-    expect(labels()).not.toContain("Imprimir…");
-    closeMenu();
-    const print = vi.fn();
-    mount(viewWith(), { ...ACTIONS, print })
-      .named("Mais opções")
-      .click();
-    expect(labels()).toContain("Imprimir…");
-  });
+it("buscar o trecho escolhido na página fica guardado como o que se digitou", () => {
+  const view = viewWith();
+  const { toolbar, find } = mount(view);
+  toolbar.search("limite");
+  expect(view.find).toHaveBeenCalledWith("limite", { again: false, previous: false });
+  toolbar.bind(viewWith());
+  toolbar.bind(view);
+  expect(find<HTMLInputElement>(".search-input").value).toBe("limite");
 });
 
 it("enquanto o documento carrega, respondem só o menu e a busca, que espera por ele", () => {

@@ -63,7 +63,7 @@ describe("focusOwnsKey", () => {
 
   it("num campo de texto, toda tecla é do campo", () => {
     const field = place(input("text"));
-    for (const key of ["n", "space", "pagedown", "home"]) {
+    for (const key of ["n", "space", "pagedown", "home", "ctrl+a"]) {
       expect(focusOwnsKey(field, key), key).toBe(true);
     }
   });

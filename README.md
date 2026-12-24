@@ -17,16 +17,19 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - **abrir no app padrão**, recusado para executáveis;
   - **conferência de integridade** contra o tamanho e o MD5 declarados no PDF;
   - arquivos citados mas não embutidos aparecem à parte.
+- **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
+- **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
 - Propriedades do documento, leitura noturna, tema claro/escuro, tela cheia.
 
 ## Atalhos
 
 | Para | Teclas |
 |---|---|
-| Arquivo | `Ctrl+O` abrir · `Ctrl+S` ou `Ctrl+Shift+S` salvar cópia · `Ctrl+P` imprimir · `Ctrl+D` propriedades |
+| Arquivo | `Ctrl+O` abrir · `Ctrl+S` ou `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `Ctrl+D` propriedades |
 | Abas | `Ctrl+Tab` ou `Ctrl+PageDown` próxima · `Ctrl+Shift+Tab` ou `Ctrl+PageUp` anterior · `Ctrl+W` ou `Ctrl+F4` fechar |
 | Páginas | `Ctrl+G` ir para a página · `N` ou `J` próxima · `P` ou `K` anterior · `Home` primeira · `End` última · `Alt+←` voltar · `Alt+→` avançar |
 | Leitura | `PageDown` ou `Espaço` desce uma tela · `PageUp` ou `Shift+Espaço` sobe · `↓` `↑` `→` `←` rolam |
+| Texto | `Ctrl+A` selecionar tudo |
 | Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior |
 | Zoom | `Ctrl +` aumentar · `Ctrl −` diminuir · `Ctrl+0` página inteira · `Ctrl+1` tamanho real · `Ctrl+2` ajustar à largura |
 | Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |

@@ -5,7 +5,8 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf } from "./commands";
+import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf, shortcutText } from "./commands";
+import { copyText, installContextMenu } from "./context-menu";
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
 import { icon } from "./icons";
@@ -31,7 +32,15 @@ import { comboOf } from "./shortcuts";
 import { cycleIndex, indexAfterClose, insertionIndex } from "./tab-order";
 import { applyTheme, currentTheme } from "./theme";
 import { Toolbar, type ToolbarActions } from "./toolbar";
-import { button, hasLayer, mountToasts, setFocusHome, toast, withProgress } from "./ui";
+import {
+  button,
+  hasLayer,
+  type MenuEntry,
+  mountToasts,
+  setFocusHome,
+  toast,
+  withProgress,
+} from "./ui";
 
 const APP_NAME = "Violeta PDF";
 
@@ -58,6 +67,7 @@ export class App {
     open: () => void this.pick(),
     saveCopy: () => void this.saveCopy(),
     showInFolder: () => void this.showInFolder(),
+    print: () => void this.active?.print(),
     toggleFullscreen: () => void toggleFullscreen(),
   };
   private readonly toolbar: Toolbar;
@@ -110,6 +120,11 @@ export class App {
     // o teclado para isso.
     window.addEventListener("pointerdown", () => markNavigation("pointer"), true);
     this.stage.addEventListener("click", (event) => this.returnToDocument(event));
+    installContextMenu({
+      activeView: () => this.active,
+      tabEntries: (id) => this.tabEntries(id),
+      search: (text) => this.toolbar.search(text),
+    });
     await this.listenForDrops();
     await onDocumentsOpened((outcome) => this.receive(outcome));
     this.receive(await takePendingDocuments());
@@ -169,6 +184,52 @@ export class App {
     }
   }
 
+  /** Fecha `closing` um a um; a aba `keep` fica à vista se a ativa estiver entre elas. */
+  private async closeAll(closing: DocumentView[], keep: DocumentView): Promise<void> {
+    if (this.active && closing.includes(this.active)) this.activate(keep);
+    for (const view of closing) await this.close(view);
+  }
+
+  private tabEntries(id: number): MenuEntry[] {
+    const index = this.views.findIndex((view) => view.info.id === id);
+    const view = this.views[index];
+    if (!view) return [];
+    const { path } = view.info;
+    const others = this.views.filter((other) => other !== view);
+    const right = this.views.slice(index + 1);
+    return [
+      {
+        label: "Fechar",
+        icon: "x",
+        ...(view === this.active ? { shortcut: shortcutText("closeTab") } : {}),
+        run: () => void this.close(view),
+      },
+      {
+        label: "Fechar as outras",
+        disabled: others.length === 0,
+        run: () => void this.closeAll(others, view),
+      },
+      {
+        label: "Fechar as da direita",
+        disabled: right.length === 0,
+        run: () => void this.closeAll(right, view),
+      },
+      { separator: true },
+      {
+        label: "Mostrar na pasta",
+        icon: "folder-open",
+        disabled: path === null,
+        run: () => void this.showInFolder(view),
+      },
+      {
+        label: "Copiar caminho",
+        icon: "copy",
+        disabled: path === null,
+        run: () => void copyText(path ?? "", "Caminho copiado."),
+      },
+    ];
+  }
+
   private changed(view: DocumentView): void {
     if (view === this.active) this.toolbar.render();
     this.renderTabs();
@@ -204,10 +265,10 @@ export class App {
     }
   }
 
-  private async showInFolder(): Promise<void> {
-    if (!this.active) return;
+  private async showInFolder(view = this.active): Promise<void> {
+    if (!view) return;
     try {
-      await showInFolder(this.active.info.id);
+      await showInFolder(view.info.id);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
@@ -251,6 +312,7 @@ export class App {
         {
           class: `tab${active ? " active" : ""}`,
           title: view.info.path ?? `${view.info.name} (anexo)`,
+          dataset: { doc: String(view.info.id) },
           attrs: { role: "tab", "aria-selected": String(active), tabindex: active ? "0" : "-1" },
           on: {
             click: () => this.activate(view),
@@ -396,7 +458,7 @@ export class App {
   private readonly documentCommands: Record<CommandsOf<"document">, (view: DocumentView) => void> =
     {
       saveCopy: () => this.actions.saveCopy(),
-      print: () => this.actions.print?.(),
+      print: () => this.actions.print(),
       properties: (view) => void view.properties(),
       closeTab: (view) => void this.close(view),
       goToPage: () => this.toolbar.focusPage(),
@@ -434,6 +496,7 @@ export class App {
     scrollUp: (view) => scroll(view, "scrollUp"),
     scrollRight: (view) => scroll(view, "scrollRight"),
     scrollLeft: (view) => scroll(view, "scrollLeft"),
+    selectAll: (view) => void view.selectAll(),
   };
 
   private onKey(event: KeyboardEvent): void {
@@ -461,7 +524,8 @@ export class App {
 
   /** Executa o comando de leitura; `false` quando a tecla fica para o navegador. */
   private read(id: CommandsOf<"reading">): boolean {
-    if (!this.active?.state.loaded) return false;
+    // Sem documento lido, o Ctrl+A do navegador selecionaria os textos da interface.
+    if (!this.active?.state.loaded) return id === "selectAll";
     return this.readingCommands[id](this.active) !== false;
   }
 

@@ -21,6 +21,12 @@
   gap: var(--space-2);
 }
 
+/* O alerta é anunciado quando aparece, e não precisa estar lá antes; vazio, seria só um
+ * segundo alerta para quem percorre o diálogo. */
+.toast-list[role="alert"]:empty {
+  display: none;
+}
+
 .toast-list:not(:empty) + .toast-list:not(:empty) {
   margin-top: var(--space-2);
 }

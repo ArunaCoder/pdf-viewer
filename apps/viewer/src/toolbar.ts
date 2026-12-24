@@ -12,9 +12,8 @@ export interface ToolbarActions {
   open(): void;
   saveCopy(): void;
   showInFolder(): void;
+  print(): void;
   toggleFullscreen(): void;
-  /** Imprime o documento; sem ela, o app não oferece imprimir. */
-  print?(): void;
 }
 
 /** O que a barra usa da aba: o estado e os gestos, não quem os executa. */
@@ -68,6 +67,7 @@ export class Toolbar {
   private readonly searchBox: HTMLElement;
   private readonly searchButton: HTMLButtonElement;
   private readonly sidebarButton: HTMLButtonElement;
+  private readonly printButton: HTMLButtonElement;
   private readonly attachmentsButton: HTMLButtonElement;
   private readonly attachmentsLabel = el("span", { text: "Anexos" });
   private readonly attachmentsBadge = el("span", { class: "badge" });
@@ -165,6 +165,11 @@ export class Toolbar {
       attrs: { "aria-expanded": "false" },
       onClick: () => (this.searchOpen ? this.closeSearch() : this.focusSearch()),
     });
+    this.printButton = button({
+      icon: "printer",
+      command: "print",
+      onClick: () => this.actions.print(),
+    });
     this.attachmentsButton = button({
       icon: "paperclip",
       command: "attachments",
@@ -185,6 +190,8 @@ export class Toolbar {
     const rotation = piece([el("span", { class: "divider" }), ...this.rotateButtons]);
     this.pieces = [
       { hide: (hidden) => this.attachmentsLabel.toggleAttribute("hidden", hidden) },
+      // Sem linhas próprias: "Imprimir…" está sempre no menu.
+      { hide: (hidden) => this.printButton.toggleAttribute("hidden", hidden) },
       {
         hide: (hidden) => rotation.toggleAttribute("hidden", hidden),
         entries: () => [
@@ -257,6 +264,7 @@ export class Toolbar {
         el("div", { class: "toolbar-group" }, [
           this.searchButton,
           this.searchBox,
+          this.printButton,
           this.attachmentsButton,
           this.moreButton,
         ]),
@@ -273,7 +281,7 @@ export class Toolbar {
       class: "page-input",
       attrs: {
         type: "text",
-        "aria-label": "Página",
+        "aria-label": "Página atual",
         "aria-describedby": "page-total",
         autocomplete: "off",
         spellcheck: "false",
@@ -303,11 +311,7 @@ export class Toolbar {
         spellcheck: "false",
       },
       on: {
-        input: () => {
-          if (!this.view) return;
-          this.queries.set(this.view, this.searchInput.value);
-          this.view.find(this.searchInput.value, { again: false, previous: false });
-        },
+        input: () => this.searchTyped(),
         focus: () => this.render(),
         blur: () => this.render(),
         keydown: (event) => {
@@ -399,6 +403,19 @@ export class Toolbar {
     this.searchButton.setAttribute("aria-expanded", String(floating));
   }
 
+  /** Busca `text` no documento, como se tivesse sido digitado. */
+  search(text: string): void {
+    this.focusSearch();
+    this.searchInput.value = text;
+    this.searchTyped();
+  }
+
+  private searchTyped(): void {
+    if (!this.view) return;
+    this.queries.set(this.view, this.searchInput.value);
+    this.view.find(this.searchInput.value, { again: false, previous: false });
+  }
+
   findNext(previous: boolean): void {
     if (this.searchInput.value.trim().length === 0) {
       this.focusSearch();
@@ -434,6 +451,7 @@ export class Toolbar {
       this.pageInput,
       this.searchButton,
       this.sidebarButton,
+      this.printButton,
       this.attachmentsButton,
     ]) {
       control.disabled = !loaded;
@@ -589,7 +607,6 @@ export class Toolbar {
       checked: state.spreadMode === mode,
       run: () => view.setSpreadMode(mode),
     });
-    const print = this.actions.print?.bind(this.actions);
     const overflow = this.pieces
       .slice(0, this.hiddenPieces)
       .flatMap((hidden) => hidden.entries?.() ?? []);
@@ -598,7 +615,7 @@ export class Toolbar {
       ...(overflow.length > 0 ? [{ separator: true } as const] : []),
       commandEntry("open", { icon: "folder-open", run: () => this.actions.open() }),
       commandEntry("saveCopy", { icon: "download", run: () => this.actions.saveCopy() }),
-      ...(print ? [commandEntry("print", { icon: "printer", disabled, run: print })] : []),
+      commandEntry("print", { icon: "printer", disabled, run: () => this.actions.print() }),
       {
         label: "Mostrar na pasta",
         icon: "folder-open",

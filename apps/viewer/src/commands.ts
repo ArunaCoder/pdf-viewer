@@ -18,7 +18,7 @@ interface CommandSpec {
 export const COMMANDS = {
   open: { label: "Abrir PDF…", scope: "app", keys: ["ctrl+o"] },
   saveCopy: { label: "Salvar cópia…", scope: "document", keys: ["ctrl+s", "ctrl+shift+s"] },
-  print: { label: "Imprimir…", scope: "document", keys: ["ctrl+p"] },
+  print: { label: "Imprimir…", scope: "document", keys: ["ctrl+p", "ctrl+shift+p"] },
   properties: { label: "Propriedades", scope: "document", keys: ["ctrl+d"] },
 
   closeTab: { label: "Fechar aba", scope: "document", keys: ["ctrl+w", "ctrl+f4"] },
@@ -39,6 +39,7 @@ export const COMMANDS = {
   scrollRight: { label: "Rolar para a direita", scope: "reading", keys: ["arrowright"] },
   scrollLeft: { label: "Rolar para a esquerda", scope: "reading", keys: ["arrowleft"] },
 
+  selectAll: { label: "Selecionar tudo", scope: "reading", keys: ["ctrl+a"] },
   find: { label: "Buscar no documento", scope: "document", keys: ["ctrl+f"] },
   findNext: { label: "Próxima ocorrência", scope: "document", keys: ["f3"] },
   findPrevious: { label: "Ocorrência anterior", scope: "document", keys: ["shift+f3"] },

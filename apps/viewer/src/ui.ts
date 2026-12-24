@@ -267,8 +267,15 @@ export function commandEntry(
   return { label: COMMANDS[command].label, shortcut: shortcutText(command), ...options };
 }
 
+/** Um ponto da janela, em pixels. */
+export interface MenuPoint {
+  x: number;
+  y: number;
+}
+
 interface OpenMenu {
-  anchor: HTMLElement;
+  /** O botão que o abriu; `null` no menu aberto num ponto, que não é de botão nenhum. */
+  owner: HTMLElement | null;
   close: () => void;
 }
 
@@ -287,19 +294,22 @@ export function closeMenu(): void {
  * Abre um menu ancorado em `anchor`, ou fecha o que ele já tinha aberto. Fecha no clique
  * fora, no Esc, no Tab e na escolha. O foco volta à âncora; se a escolha foi com o mouse, ao
  * documento, que é onde a pessoa estava lendo.
+ *
+ * Com `at`, o menu abre nesse ponto, sempre, e `anchor` é só quem tinha o foco: ele o recebe
+ * de volta antes de o item agir, porque copiar e colar valem para quem está com o foco.
  */
-export function showMenu(anchor: HTMLElement, entries: MenuEntry[]): void {
-  const reopened = openMenu?.anchor === anchor;
+export function showMenu(anchor: HTMLElement, entries: MenuEntry[], at?: MenuPoint): void {
+  const reopened = !at && openMenu?.owner === anchor;
   closeMenu();
   if (reopened) return;
-  const name = anchor.getAttribute("aria-label") ?? anchor.textContent ?? "";
+  const name = at ? "Opções" : (anchor.getAttribute("aria-label") ?? anchor.textContent ?? "");
   const menu = el("div", {
     class: "menu",
     attrs: { role: "menu", tabindex: "-1", "aria-label": name },
   });
   const close = (): void => {
     menu.remove();
-    anchor.setAttribute("aria-expanded", "false");
+    if (!at) anchor.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", onPointer, true);
     document.removeEventListener("keydown", onKey, true);
     window.removeEventListener("resize", close);
@@ -307,35 +317,44 @@ export function showMenu(anchor: HTMLElement, entries: MenuEntry[]): void {
   };
   const onPointer = (event: PointerEvent): void => {
     const target = event.target as Node;
+    if (menu.contains(target)) return;
     // O clique na própria âncora chega a `showMenu`, que sabe que era para fechar.
-    if (!menu.contains(target) && !anchor.contains(target)) close();
+    if (at || !anchor.contains(target)) close();
   };
   const navigate = menuKeys(menu);
   const onKey = (event: KeyboardEvent): void => {
     if (event.key === "Escape" || event.key === "Tab") {
       close();
-      anchor.focus();
-      // O Tab segue adiante, a partir da âncora; o Esc termina aqui.
+      anchor.focus({ preventScroll: true });
+      // O Tab segue adiante, a partir da âncora; o Esc termina aqui, e não fecha também o
+      // diálogo em que o menu estava.
       if (event.key === "Tab") return;
-    } else if (!navigate(event)) return;
+    } else if (event.key === "Enter" || event.key === " ") return;
+    else navigate(event);
+    // Aberto, o menu é dono do teclado, como os do sistema: o que não anda nele não chega ao
+    // app nem ao navegador, em que Ctrl+A selecionaria a interface.
     event.preventDefault();
     event.stopPropagation();
   };
   const choose = (entry: MenuAction, event: MouseEvent): void => {
     close();
-    if (event.detail > 0) sendFocusHome();
-    else anchor.focus();
+    if (event.detail > 0 && !at) sendFocusHome();
+    else anchor.focus({ preventScroll: true });
     entry.run();
   };
   menu.append(...menuGroups(entries, choose));
   // Dentro de um diálogo modal, o que está fora dele não aparece nem recebe clique.
   (anchor.closest("dialog") ?? document.body).append(menu);
-  placeBelow(menu, anchor);
-  anchor.setAttribute("aria-expanded", "true");
+  if (at) {
+    placeAt(menu, at);
+  } else {
+    placeBelow(menu, anchor);
+    anchor.setAttribute("aria-expanded", "true");
+  }
   document.addEventListener("pointerdown", onPointer, true);
   document.addEventListener("keydown", onKey, true);
   window.addEventListener("resize", close);
-  openMenu = { anchor, close };
+  openMenu = { owner: at ? null : anchor, close };
   (startingItem(menu) ?? menu).focus();
 }
 
@@ -351,8 +370,8 @@ function menuItems(menu: HTMLElement): HTMLButtonElement[] {
   return [...menu.querySelectorAll<HTMLButtonElement>(".menu-item:not(:disabled)")];
 }
 
-/** O teclado do menu; devolve se a tecla era dele. */
-function menuKeys(menu: HTMLElement): (event: KeyboardEvent) => boolean {
+/** O teclado que anda no menu. */
+function menuKeys(menu: HTMLElement): (event: KeyboardEvent) => void {
   let typed = "";
   let timer = 0;
   const focusAt = (index: number): void => {
@@ -375,24 +394,21 @@ function menuKeys(menu: HTMLElement): (event: KeyboardEvent) => boolean {
     switch (event.key) {
       case "ArrowDown":
         focusAt(current + 1);
-        return true;
+        break;
       case "ArrowUp":
         focusAt(current < 0 ? -1 : current - 1);
-        return true;
+        break;
       case "Home":
       case "PageUp":
         focusAt(0);
-        return true;
+        break;
       case "End":
       case "PageDown":
         focusAt(-1);
-        return true;
+        break;
       default:
-        // Enter e espaço são do botão em foco.
-        if (event.key.length !== 1 || event.key === " ") return false;
-        if (event.ctrlKey || event.altKey || event.metaKey) return false;
+        if (event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey) break;
         typeahead(event.key);
-        return true;
     }
   };
 }
@@ -475,6 +491,17 @@ function placeBelow(menu: HTMLElement, anchor: HTMLElement): void {
   const right = window.innerWidth - width - MENU_MARGIN;
   menu.style.left = `${Math.max(MENU_MARGIN, Math.min(rect.right - width, right))}px`;
   menu.style.top = `${top}px`;
+}
+
+/** Posiciona `menu` com o canto em `at`, virando para cima ou para a esquerda se não couber. */
+function placeAt(menu: HTMLElement, at: MenuPoint): void {
+  menu.style.maxHeight = `${window.innerHeight - 2 * MENU_MARGIN}px`;
+  const { offsetWidth: width, offsetHeight: height } = menu;
+  const left = Math.min(at.x, window.innerWidth - width - MENU_MARGIN);
+  const below = at.y + height <= window.innerHeight - MENU_MARGIN;
+  menu.style.left = `${Math.max(MENU_MARGIN, left)}px`;
+  menu.style.top = `${Math.max(MENU_MARGIN, below ? at.y : at.y - height)}px`;
+  menu.style.transformOrigin = "top left";
 }
 
 // ── Diálogo modal ───────────────────────────────────────────────────────────

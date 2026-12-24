@@ -105,7 +105,7 @@ test.describe("atalhos", () => {
     await app.launch({ documents });
     const { page } = app;
     await page.keyboard.press("Control+G");
-    const field = page.getByLabel("Página", { exact: true });
+    const field = page.getByLabel("Página atual");
     await expect(field).toBeFocused();
     await page.keyboard.type("abc");
     await page.keyboard.press("Enter");
@@ -175,6 +175,7 @@ test.describe("atalhos", () => {
         "Ctrl+P": press("p", true),
         "Ctrl+F": press("f", true),
         "Ctrl+G": press("g", true),
+        "Ctrl+A": press("a", true),
         "Ctrl+C": press("c", true),
       };
     });
@@ -186,6 +187,7 @@ test.describe("atalhos", () => {
       "Ctrl+P": false,
       "Ctrl+F": false,
       "Ctrl+G": false,
+      "Ctrl+A": false,
       "Ctrl+C": true,
     });
   });

@@ -45,7 +45,10 @@ test("o que não cabe na barra passa para o menu, e volta com a janela", async (
   await expect(rotate).toBeVisible();
   await page.setViewportSize({ width: 720, height: 600 });
   await expect(rotate).toBeHidden();
+  const print = page.getByRole("button", { name: "Imprimir", exact: true });
+  await expect(print).toBeHidden();
   await page.getByRole("button", { name: "Mais opções" }).click();
+  await expect(page.getByRole("menuitem", { name: "Imprimir…" }), "uma linha só").toHaveCount(1);
   await page.getByRole("menuitem", { name: "Girar à direita" }).click();
   await expect
     .poll(() =>
@@ -57,6 +60,7 @@ test("o que não cabe na barra passa para o menu, e volta com a janela", async (
     .toBe(true);
   await page.setViewportSize({ width: 1360, height: 900 });
   await expect(rotate).toBeVisible();
+  await expect(print).toBeVisible();
   await page.getByRole("button", { name: "Mais opções" }).click();
   await expect(page.getByRole("menuitem", { name: "Girar à direita" })).toHaveCount(0);
 });
@@ -114,7 +118,7 @@ test("cada controle diz o próprio nome, valor e estado", async ({ app }) => {
   const { page } = app;
   await page.keyboard.press("Control+1");
   await expect(page.locator(".zoom-value")).toHaveAccessibleName("Zoom: 100%");
-  await expect(page.getByLabel("Página", { exact: true })).toHaveAccessibleDescription("de 1200");
+  await expect(page.getByLabel("Página atual")).toHaveAccessibleDescription("de 1200");
   const attachments = page.getByRole("button", { name: "Anexos do documento: 12" });
   await expect(attachments).toHaveAttribute("aria-expanded", "false");
   await expect(attachments).toHaveAttribute("title", "Anexos do documento (Ctrl+Shift+A)");
