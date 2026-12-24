@@ -1,9 +1,10 @@
 //! As assinaturas digitais de um PDF, como o próprio arquivo as descreve.
 //!
-//! Aqui se **lê**, não se valida. Nome, data, motivo e local são texto escrito por quem
-//! gerou o arquivo, e nenhum certificado é conferido. O que o módulo afirma por conta
+//! Aqui se **lê**, não se confere. Nome, data, motivo e local são texto escrito por quem
+//! gerou o arquivo, e nenhum certificado é olhado. O que o módulo afirma por conta
 //! própria é a **cobertura**: que parte do arquivo a assinatura abrange (`/ByteRange`,
-//! PDF 32000-1 §12.8.1) e se há conteúdo gravado depois dela.
+//! PDF 32000-1 §12.8.1) e se há conteúdo gravado depois dela. Se a assinatura vale é
+//! pergunta do crate `signature-check`, que parte do que o [`Seal`] separa.
 //!
 //! # Limites
 //!
@@ -26,8 +27,11 @@ use crate::date::PdfDate;
 use crate::error::OpenError;
 use crate::load::{Loaded, Scope, load, load_scanning};
 use crate::pages::pages;
+use crate::seal::{Covered, MAX_CONTENTS_BYTES, is_timestamp, seal};
 use crate::syntax::is_whitespace;
 use crate::text::display_text;
+
+pub use crate::seal::{Detached, Profile, Seal};
 
 /// A profundidade máxima da árvore de campos; a de um formulário real tem três ou quatro
 /// níveis.
@@ -38,10 +42,6 @@ const MAX_FIELD_VISITS: usize = 100_000;
 
 /// O teto de assinaturas listadas.
 const MAX_SIGNATURES: usize = 200;
-
-/// O maior valor de assinatura (`/Contents`) que se confere. Um com a cadeia de certificados
-/// e as listas de revogação embutidas tem dezenas de KB.
-const MAX_CONTENTS_BYTES: usize = 8 * 1024 * 1024;
 
 /// O teto de cada texto exibido, em caracteres.
 const MAX_TEXT_CHARS: usize = 300;
@@ -70,6 +70,8 @@ pub struct Signature {
     pub location: Option<String>,
     /// Que parte do arquivo a assinatura abrange.
     pub coverage: Coverage,
+    /// Se há como conferi-la, e com quê.
+    pub seal: Seal,
 }
 
 /// O papel da assinatura.
@@ -161,21 +163,25 @@ impl Reading {
         walk.form();
         let has_form_gap = walk.has_gap;
         walk.widgets();
-        let mut found: Vec<(Option<usize>, &Dictionary)> = walk
+        let mut found: Vec<(Option<Covered>, &Dictionary)> = walk
             .found
             .into_iter()
-            .map(|dict| (covered_end(document, dict, bytes), dict))
+            .map(|dict| (covered(document, dict, bytes), dict))
             .collect();
+        let end_of = |covered: &Option<Covered>| covered.as_ref().map(|covered| covered.end);
         // Cada assinatura nova abrange as anteriores, então a ordem do fim é a de quem assinou
         // primeiro; a que não se situa no arquivo vai por último.
-        found.sort_by_key(|(end, _)| end.unwrap_or(usize::MAX));
+        found.sort_by_key(|(covered, _)| end_of(covered).unwrap_or(usize::MAX));
 
         let content_end = content_end(bytes);
-        let last_end = found.iter().filter_map(|(end, _)| *end).max();
+        let last_end = found.iter().filter_map(|(covered, _)| end_of(covered)).max();
         Self {
             signatures: found
                 .into_iter()
-                .map(|(end, dict)| describe(document, dict, coverage(end, last_end, content_end)))
+                .map(|(covered, dict)| {
+                    let seal = seal(document, dict, covered.as_ref(), &loaded.signed_at, bytes);
+                    describe(document, dict, coverage(end_of(&covered), last_end, content_end), seal)
+                })
                 .collect(),
             has_form_gap,
             has_gap: walk.has_gap || loaded.has_losses,
@@ -198,7 +204,7 @@ fn coverage(end: Option<usize>, last_end: Option<usize>, content_end: usize) -> 
     }
 }
 
-fn describe(document: &Document, dict: &Dictionary, coverage: Coverage) -> Signature {
+fn describe(document: &Document, dict: &Dictionary, coverage: Coverage, seal: Seal) -> Signature {
     let text = |key: &[u8]| {
         dict.get(key)
             .ok()
@@ -216,16 +222,8 @@ fn describe(document: &Document, dict: &Dictionary, coverage: Coverage) -> Signa
         reason: text(b"Reason"),
         location: text(b"Location"),
         coverage,
+        seal,
     }
-}
-
-fn is_timestamp(dict: &Dictionary) -> bool {
-    let names = |key: &[u8], expected: &[u8]| {
-        dict.get(key)
-            .and_then(Object::as_name)
-            .is_ok_and(|name| name == expected)
-    };
-    names(b"Type", b"DocTimeStamp") || names(b"SubFilter", b"ETSI.RFC3161")
 }
 
 fn shortened(text: String) -> String {
@@ -237,9 +235,9 @@ fn shortened(text: String) -> String {
 
 // ── Cobertura ───────────────────────────────────────────────────────────────
 
-/// Onde termina o trecho que a assinatura abrange, se ele começa no início do arquivo e a
-/// única interrupção é o próprio valor da assinatura; `None` em qualquer outra forma.
-fn covered_end(document: &Document, dict: &Dictionary, bytes: &[u8]) -> Option<usize> {
+/// O trecho que a assinatura abrange, se ele começa no início do arquivo e a única interrupção
+/// é o próprio valor da assinatura; `None` em qualquer outra forma.
+fn covered(document: &Document, dict: &Dictionary, bytes: &[u8]) -> Option<Covered> {
     let ranges = resolve_array(document, dict.get(b"ByteRange").ok())?;
     let [start, before, after, rest] = ranges else {
         return None;
@@ -252,7 +250,11 @@ fn covered_end(document: &Document, dict: &Dictionary, bytes: &[u8]) -> Option<u
     if number(start)? != 0 || !is_signature_value(bytes.get(gap_start..gap_end)?) {
         return None;
     }
-    gap_end.checked_add(number(rest)?).filter(|&end| end <= bytes.len())
+    let end = gap_end.checked_add(number(rest)?).filter(|&end| end <= bytes.len())?;
+    Some(Covered {
+        hole: gap_start..gap_end,
+        end,
+    })
 }
 
 /// Se `gap` é só o valor da assinatura, em hexadecimal. É a conferência que importa: no

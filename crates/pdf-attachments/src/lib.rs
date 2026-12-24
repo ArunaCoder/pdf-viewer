@@ -69,6 +69,7 @@ mod pages;
 mod pdf;
 mod portfolio;
 mod reader;
+mod seal;
 mod syntax;
 mod text;
 mod xref;
@@ -78,3 +79,4 @@ pub use index::{
     Attachment, AttachmentId, AttachmentIndex, ExtractLimits, Extracted, INDEX_SLACK_BYTES, Integrity, Origin,
     Presentation, Unreadable, UnreadableReason,
 };
+pub use text::clean as clean_text;

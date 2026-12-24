@@ -7,7 +7,7 @@ use std::error::Error;
 
 use lopdf::{Document, EncryptionState, EncryptionVersion, Object, Permissions};
 use pdf_attachments::OpenError;
-use pdf_attachments::signatures::{self, Coverage, Signature, SignatureKind};
+use pdf_attachments::signatures::{self, Coverage, Profile, Seal, Signature, SignatureKind};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -349,6 +349,86 @@ fn a_list_that_lost_a_signature_says_so() -> TestResult {
         assert_eq!(signers, [left], "sem o {lost}");
         assert!(signatures.is_incomplete, "sem o {lost}, falta uma assinatura");
     }
+    Ok(())
+}
+
+/// O valor da assinatura e os trechos que ela assina, só quando não há dúvida de quais são.
+#[test]
+fn the_seal_is_what_was_signed_and_nothing_else() -> TestResult {
+    let signed = |entries: &str| -> Result<Revisions, Box<dyn Error>> {
+        let mut pdf = Revisions::new();
+        let mut objects = base("4 0 R");
+        objects.push((4, field("Assinatura1", 5)));
+        objects.push((5, signature(entries)));
+        pdf.append(&objects);
+        pdf.sign()?;
+        Ok(pdf)
+    };
+    let seal_of = |bytes: &[u8]| -> Result<Seal, Box<dyn Error>> {
+        let signatures = read(bytes, None)?;
+        Ok(signatures.first().ok_or("a assinatura")?.seal.clone())
+    };
+    for (format, profile) in [
+        ("adbe.pkcs7.detached", Profile::Pkcs7),
+        ("ETSI.CAdES.detached", Profile::Cades),
+    ] {
+        let pdf = signed(&format!("/SubFilter /{format}"))?;
+        let Seal::Detached(seal) = seal_of(&pdf.bytes)? else {
+            return Err("há como conferir".into());
+        };
+        assert_eq!(seal.profile, profile);
+        assert_eq!(seal.value(&pdf.bytes).as_deref(), Some(&[0x30, 0x82, 0x01, 0x00][..]));
+        let text = String::from_utf8(pdf.bytes.clone())?;
+        let (before, after) = text.split_once(VALUE).ok_or("o valor")?;
+        assert_eq!(seal.signed(&pdf.bytes), [before.as_bytes(), after.as_bytes()]);
+        assert_eq!(seal.value(b"%PDF-1.7"), None, "outro arquivo não tem o valor");
+    }
+    for format in ["adbe.pkcs7.sha1", "adbe.x509.rsa_sha1", "ETSI.RFC3161", "Outro"] {
+        assert_eq!(
+            seal_of(&signed(&format!("/SubFilter /{format}"))?.bytes)?,
+            Seal::OtherFormat
+        );
+    }
+
+    let stamp = signed("/Type /DocTimeStamp /SubFilter /adbe.pkcs7.detached")?;
+    assert_eq!(
+        seal_of(&stamp.bytes)?,
+        Seal::OtherFormat,
+        "um carimbo não diz quem assinou"
+    );
+
+    // O dicionário regravado depois, com o mesmo valor e outro motivo.
+    let mut rewritten = signed("/SubFilter /adbe.pkcs7.detached /Reason (Aprovo)")?;
+    let text = String::from_utf8(rewritten.bytes.clone())?;
+    let start = text.find("5 0 obj\n").ok_or("o dicionário")? + "5 0 obj\n".len();
+    let length = text
+        .get(start..)
+        .and_then(|rest| rest.find("\nendobj"))
+        .ok_or("o fim")?;
+    let dict = text.get(start..start + length).ok_or("o dicionário")?;
+    rewritten.append(&[(5, dict.replace("Aprovo", "Recuso"))]);
+    let signatures = read(&rewritten.bytes, None)?;
+    assert_eq!(signatures.first().and_then(|s| s.reason.as_deref()), Some("Recuso"));
+    assert_eq!(signatures.first().map(|s| &s.seal), Some(&Seal::Unsound));
+
+    // O valor noutro lugar do dicionário, e os sinais dele do lado assinado.
+    let whole = signed("/SubFilter /adbe.pkcs7.detached")?.bytes;
+    let text = String::from_utf8(whole.clone())?;
+    let renamed = text.replacen("/Contents", "/Contentz", 1);
+    assert_eq!(seal_of(renamed.as_bytes())?, Seal::Unsound);
+    let value = text.find(VALUE).ok_or("o valor")?;
+    let inside = format!(
+        "[{:010} {:010} {:010} {:010}]",
+        0,
+        value + 1,
+        value + VALUE.len() - 1,
+        whole.len() - value - VALUE.len() + 1
+    );
+    let range = text.find("/ByteRange ").ok_or("o /ByteRange")? + "/ByteRange ".len();
+    let mut bytes = whole;
+    bytes.splice(range..range + PLACEHOLDER.len(), inside.into_bytes());
+    assert_eq!(coverages(&read(&bytes, None)?), [Coverage::WholeDocument]);
+    assert_eq!(seal_of(&bytes)?, Seal::Unsound);
     Ok(())
 }
 

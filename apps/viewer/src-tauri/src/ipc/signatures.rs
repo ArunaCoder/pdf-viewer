@@ -96,7 +96,7 @@ mod tests {
     use std::error::Error;
 
     use pdf_attachments::date::PdfDate;
-    use pdf_attachments::signatures::{Coverage, Signature, SignatureKind, Signatures};
+    use pdf_attachments::signatures::{Coverage, Seal, Signature, SignatureKind, Signatures};
     use serde_json::{Value, json};
 
     use super::{CoverageDto, SignatureListing};
@@ -110,6 +110,7 @@ mod tests {
             reason: Some("Aprovo".to_owned()),
             location: None,
             coverage: Coverage::ChangedAfter,
+            seal: Seal::OtherFormat,
         };
         let expected: Value = serde_json::from_str(
             r#"{"signatures":[{"kind":"signature","signer":"Ana Lima","signedAt":"2026-03-02T10:15:00-03:00",

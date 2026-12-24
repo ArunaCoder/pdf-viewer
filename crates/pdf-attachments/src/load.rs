@@ -79,6 +79,8 @@ impl Scope {
 pub struct Loaded {
     pub document: Document,
     pub contents: HashMap<ObjectId, Content>,
+    /// De que posição do arquivo saiu cada dicionário com `/ByteRange`.
+    pub signed_at: HashMap<ObjectId, usize>,
     /// Se a leitura já foi pela varredura, e repeti-la não traria nada de novo.
     pub was_scanned: bool,
     /// Se há no arquivo partes danificadas, que podiam levar a algo que se consulta: entre os
@@ -191,6 +193,7 @@ fn graph(pdf: &Pdf<'_>, scope: Scope, was_scanned: bool) -> Loaded {
     };
     let mut document = Document::new();
     let mut contents = HashMap::new();
+    let mut signed_at = HashMap::new();
     if let Some(root) = pdf.table.trailer.root {
         document.trailer.set("Root", root);
         graph.pending.push(root);
@@ -221,11 +224,17 @@ fn graph(pdf: &Pdf<'_>, scope: Scope, was_scanned: bool) -> Loaded {
             }
             (object, _) => object,
         };
+        if let Some(Place::At(at)) = pdf.table.place(id.0)
+            && object.as_dict().is_ok_and(|dict| dict.has(b"ByteRange"))
+        {
+            signed_at.insert(id, at);
+        }
         document.objects.insert(id, object);
     }
     Loaded {
         document,
         contents,
+        signed_at,
         was_scanned,
         has_losses: pdf.has_losses(),
     }
