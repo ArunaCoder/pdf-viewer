@@ -118,6 +118,11 @@ export class Sidebar {
     this.thumbnails?.markCurrent(page);
   }
 
+  /** As páginas selecionadas nas miniaturas, em ordem. */
+  get selectedPages(): number[] {
+    return this.thumbnails?.selected ?? [];
+  }
+
   /** A leitura andou no documento, com ou sem mudar de página. */
   readingMoved(): void {
     this.outline?.follow(this.page);

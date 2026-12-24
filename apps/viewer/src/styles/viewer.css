@@ -136,6 +136,60 @@
   cursor: wait;
 }
 
+/* ── Ferramentas do mouse ────────────────────────────────────────────────── */
+
+/* A mão vale também por cima do texto, que tem cursor próprio. */
+.viewer-container.hand,
+.viewer-container.hand .textLayer :is(span, br) {
+  cursor: grab;
+  user-select: none;
+}
+
+.viewer-container.hand.grabbing,
+.viewer-container.hand.grabbing .textLayer :is(span, br) {
+  cursor: grabbing;
+}
+
+/* Enquanto se marca uma área, a página é só o fundo dela. */
+.viewer-container.picking {
+  cursor: crosshair;
+}
+
+.viewer-container.picking .pdfViewer {
+  isolation: isolate;
+  pointer-events: none;
+  user-select: none;
+}
+
+.area-mark {
+  position: absolute;
+  border: 2px solid var(--accent-ring);
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+
+.area-hint {
+  position: absolute;
+  top: var(--space-4);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--space-5));
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-1);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-sm);
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.area-hint:empty {
+  visibility: hidden;
+}
+
 .viewer-container .textLayer .highlight {
   --highlight-bg-color: var(--match);
   --highlight-selected-bg-color: var(--match-current);

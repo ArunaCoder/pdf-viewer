@@ -11,8 +11,12 @@ import { button, type Modal, modal } from "./ui";
 const PROBLEM_ID = "extract-error";
 const NOTES_ID = "extract-notes";
 
-/** Pergunta que páginas do documento vão para um arquivo novo, e o grava. */
-export async function showExtraction(source: OpenPdf): Promise<void> {
+/** Acima disto, em letras, a lista das páginas selecionadas não ajuda quem lê. */
+const MAX_LIST = 60;
+
+/** Pergunta que páginas do documento vão para um arquivo novo, e o grava. `selected` são as que a
+ * pessoa já escolheu nas miniaturas. */
+export async function showExtraction(source: OpenPdf, selected: number[]): Promise<void> {
   const dialog = modal({
     title: "Extrair páginas",
     subtitle: source.info.name,
@@ -30,17 +34,28 @@ export async function showExtraction(source: OpenPdf): Promise<void> {
   }
   if (!dialog.dialog.open) return;
   const refusal = extractionRefusal(facts);
-  if (refusal === null) showForm(dialog, source, facts);
+  if (refusal === null) showForm(dialog, source, facts, selected);
   else explain(dialog, refusal);
 }
 
-function showForm(dialog: Modal, source: OpenPdf, facts: PdfFacts): void {
+/** O texto da opção que leva as páginas escolhidas nas miniaturas. */
+function selectedText(pages: number[], labels: string[] | null): string {
+  const list = pageListText(pages, labels);
+  return list.length > MAX_LIST
+    ? `${pages.length} páginas selecionadas`
+    : `${pages.length === 1 ? "Página selecionada" : "Páginas selecionadas"} (${list})`;
+}
+
+function showForm(dialog: Modal, source: OpenPdf, facts: PdfFacts, selected: number[]): void {
   const numbering: Numbering = {
     total: facts.pages,
     current: source.page,
     labels: source.labels,
   };
-  const current = radio("extract-pages", "current", true);
+  // As selecionadas vão pela posição, e não pelo número escrito: num documento em que dois
+  // capítulos têm página 1, o número não diria qual.
+  const picked = selected.length > 0 ? radio("extract-pages", "selected", true) : null;
+  const current = radio("extract-pages", "current", picked === null);
   const range = radio("extract-pages", "range", false);
   const typed = rangeInput(range, PROBLEM_ID);
   const problem = el("p", { class: "field-error", attrs: { id: PROBLEM_ID, role: "alert" } });
@@ -48,10 +63,12 @@ function showForm(dialog: Modal, source: OpenPdf, facts: PdfFacts): void {
   const notes = notesBox(NOTES_ID);
 
   const chosen = (): number[] | null =>
-    selectPages(
-      { scope: range.checked ? "range" : "current", range: typed.value, parity: "both" },
-      numbering,
-    );
+    picked?.checked
+      ? selected
+      : selectPages(
+          { scope: range.checked ? "range" : "current", range: typed.value, parity: "both" },
+          numbering,
+        );
   const refresh = (): void => {
     const pages = chosen() ?? [];
     summary.textContent = pages.length === 0 ? "" : summaryOf(pages);
@@ -61,7 +78,7 @@ function showForm(dialog: Modal, source: OpenPdf, facts: PdfFacts): void {
   };
   const summaryOf = (pages: number[]): string =>
     // Com números do documento, o intervalo diz também que páginas são essas.
-    source.labels && range.checked
+    source.labels && !current.checked
       ? `${newFileSize(pages.length)}: ${describePositions(pages)} do original.`
       : `${newFileSize(pages.length)}.`;
   const submit = async (): Promise<void> => {
@@ -100,6 +117,7 @@ function showForm(dialog: Modal, source: OpenPdf, facts: PdfFacts): void {
     [
       el("fieldset", { class: "form-group" }, [
         el("legend", { text: "Páginas" }),
+        picked && radioOption(picked, selectedText(selected, source.labels)),
         radioOption(current, currentPageText(numbering)),
         el("div", { class: "form-row" }, [radioOption(range, "Intervalo"), typed]),
       ]),
@@ -125,5 +143,5 @@ function showForm(dialog: Modal, source: OpenPdf, facts: PdfFacts): void {
       attrs: { type: "submit", form: form.id, "aria-describedby": NOTES_ID },
     }),
   );
-  current.focus();
+  (picked ?? current).focus();
 }

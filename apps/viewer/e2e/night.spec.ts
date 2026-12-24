@@ -4,7 +4,7 @@ import { selectLine } from "./annotating";
 import { expect, test, type ViewerApp } from "./app";
 import { buildPdf, type PageSpec, type Rect } from "./pdf";
 import { contrastIn, difference, extremes, luminance, type Pixel, pixelsAt } from "./pixels";
-import { chooseView, chooseZoom, pageAt, settle } from "./view";
+import { chooseAppearance, chooseView, chooseZoom, pageAt, settle } from "./view";
 
 const SHEET = { width: 595, height: 842 };
 const PHOTO: Rect = { x: 60, y: 560, width: 200, height: 150 };
@@ -36,7 +36,7 @@ async function open(app: ViewerApp, page: PageSpec, reading: Record<string, unkn
   await settle(app);
 }
 
-const toggleNight = (app: ViewerApp) => chooseView(app, "Leitura noturna");
+const toggleNight = (app: ViewerApp) => chooseAppearance(app, "Leitura noturna");
 
 /** Um retângulo da página em pé, na janela, com `gap` pontos de folga para dentro. */
 async function onScreen(target: Locator, rect: Rect, gap = 0): Promise<Rect> {
@@ -114,7 +114,7 @@ test("a fotografia continua no lugar com a página girada e ampliada", async ({ 
     return difference(byDay, byNight);
   };
 
-  await app.page.getByRole("button", { name: "Girar à direita" }).click();
+  await chooseView(app, "Girar à direita");
   await expect(page.locator(".night-photo")).toHaveCount(3);
   await settle(app);
   const box = await page.boundingBox();
@@ -129,7 +129,7 @@ test("a fotografia continua no lugar com a página girada e ampliada", async ({ 
   };
   expect(await change(lying), "girada").toBeLessThan(ROUNDING);
 
-  await app.page.getByRole("button", { name: "Girar à esquerda" }).click();
+  await chooseView(app, "Girar à esquerda");
   await chooseZoom(app, "400%");
   await page.locator(".textLayer").evaluate((layer) => layer.scrollIntoView());
   await settle(app);
@@ -139,6 +139,58 @@ test("a fotografia continua no lugar com a página girada e ampliada", async ({ 
   ).toHaveCount(2);
   const large = await onScreen(page, { x: PHOTO.x + 10, y: 660, width: 90, height: 40 });
   expect(await change(large), "ampliada").toBeLessThan(ROUNDING);
+});
+
+test("uma página por vez, na leitura e na apresentação, a fotografia também fica como é", async ({
+  app,
+}) => {
+  await app.launch({
+    documents: [
+      { name: "laudo.pdf", bytes: buildPdf({ pages: [illustrated, illustrated, illustrated] }) },
+    ],
+    settings: { reading: { sidebar: false } },
+  });
+  const { page } = app;
+  await chooseView(app, "Uma página por vez");
+  /** A fotografia e um trecho de papel da página `number`, como estão na tela. */
+  const seen = async (number: number): Promise<Pixel[][]> => {
+    const sheet = pageAt(app, number);
+    await expect(sheet.locator(".textLayer span").first()).toBeVisible();
+    await settle(app);
+    return pixelsAt(app, [
+      await onScreen(sheet, PHOTO, 2),
+      await onScreen(sheet, { x: 60, y: 60, width: 100, height: 60 }),
+    ]);
+  };
+  const present = async (): Promise<void> => {
+    await page.keyboard.press("Control+l");
+    await expect(page.locator(".shell")).toHaveClass(/presenting/);
+  };
+  const [read = []] = await seen(1);
+  await present();
+  const [presented = []] = await seen(1);
+  await page.keyboard.press("Escape");
+
+  await toggleNight(app);
+  for (const [mode, byDay] of [
+    ["na leitura", read],
+    ["na apresentação", presented],
+  ] as const) {
+    if (byDay === presented) await present();
+    // A página seguinte é desenhada antes de ser mostrada.
+    for (const [key, number] of [
+      ["Home", 1],
+      ["ArrowRight", 2],
+      ["ArrowRight", 3],
+      ["ArrowLeft", 2],
+    ] as const) {
+      await page.keyboard.press(key);
+      const [photo = [], paper = []] = await seen(number);
+      const where = `${mode}, página ${number}`;
+      expect(difference(byDay, photo), `fotografia ${where}`).toBeLessThan(ROUNDING);
+      expect(brightest(paper), `papel ${where}`).toBeLessThan(DARK);
+    }
+  }
 });
 
 test("a miniatura escurece com a página e poupa a mesma fotografia", async ({ app }) => {

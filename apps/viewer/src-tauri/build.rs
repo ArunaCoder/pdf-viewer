@@ -53,6 +53,7 @@ const COMMANDS: &[&str] = &[
     "chosen_file_bytes",
     "save_new_file",
     "open_new_file",
+    "export_text",
     "update_settings",
     "open_default_apps",
     "about",

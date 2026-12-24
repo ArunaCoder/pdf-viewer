@@ -98,7 +98,7 @@ for (const [name, theme] of [
     await readable(page.locator(".attachments-button .badge"), "selo de anexos");
     await page.keyboard.press("Control+S");
     await readable(page.locator(".toast-error .toast-text"), "aviso de erro");
-    await page.getByRole("button", { name: "Mais opções" }).click();
+    await page.getByRole("button", { name: "Modo de página" }).click();
     await readable(page.locator(".menu-heading").first(), "título no menu");
     await readable(page.locator(".menu-shortcut").first(), "atalho no menu");
     await page.keyboard.press("Escape");
@@ -132,7 +132,7 @@ test("o foco do teclado se vê em cada parada da janela", async ({ app }) => {
     const seen = await page.evaluate(() => {
       const node = document.activeElement;
       if (!node || node === document.body) return { what: "nada", visible: true };
-      const marks = [node, node.closest(".search-box")].filter((one) => one !== null);
+      const marks = [node, node.closest(".search-box, .zoom-box")].filter((one) => one !== null);
       const visible = marks.some((one) => {
         const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(one);
         return (outlineStyle !== "none" && outlineWidth !== "0px") || boxShadow !== "none";

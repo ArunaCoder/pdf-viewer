@@ -5,6 +5,7 @@ import { el, replaceChildren } from "./dom";
 import { confirmForgetting } from "./forgetting";
 import { clearRecent, openDefaultApps, toFailure } from "./ipc";
 import { changeSettings, type Settings, settings } from "./settings";
+import { THEME_NAMES } from "./theme";
 import { button, modal, toast } from "./ui";
 import type { Updates } from "./updates";
 
@@ -32,13 +33,7 @@ const UPDATES_NOTE =
 export function showSettings(historyErased: () => void, updates: Updates | null): void {
   const { body, footer, close } = modal({ title: "Configurações", icon: "settings" });
   body.append(
-    section("Aparência", null, [
-      choice("appearance", "theme", "Tema", {
-        system: "Igual ao do Windows",
-        light: "Claro",
-        dark: "Escuro",
-      }),
-    ]),
+    section("Aparência", null, [choice("appearance", "theme", "Tema", THEME_NAMES)]),
     section("Ao abrir um documento", READING_NOTE, [
       choice("reading", "zoom", "Zoom", {
         auto: "Automático",

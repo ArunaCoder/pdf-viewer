@@ -34,6 +34,39 @@ test.describe("extrair páginas", () => {
   const pages = (count: number): PdfSpec["pages"] =>
     Array.from({ length: count }, (_, index) => ({ lines: [`página ${index + 1}`] }));
 
+  test("as páginas selecionadas nas miniaturas vão pela posição, mesmo com números repetidos", async ({
+    app,
+  }) => {
+    const twice = "<< /Nums [0 << /S /D >> 2 << /S /D >>] >>";
+    const bytes = buildPdf({ pages: pages(5), pageLabels: twice });
+    await app.launch({ documents: [doc("livro.pdf", bytes)] });
+    const thumb = (page: number) => app.workspace.locator(`.thumb[data-page="${page}"]`);
+    await expect(thumb(4).locator(".thumb-label")).toHaveText("2");
+    await thumb(3).click({ modifiers: ["ControlOrMeta"] });
+    await thumb(4).click({ modifiers: ["ControlOrMeta"] });
+    await app.workspace.getByRole("button", { name: "Extrair as páginas selecionadas" }).click();
+    const box = dialog(app);
+    const option = box.getByRole("radio", { name: "Páginas selecionadas (1-2)" });
+    await expect(option).toBeChecked();
+    await expect(option).toBeFocused();
+    await expect(box.locator(".form-summary")).toHaveText(
+      "O arquivo novo terá 2 páginas: da 3ª à 4ª do original.",
+    );
+    await box.getByRole("button", { name: "Extrair" }).click();
+    expect(await firstLines((await savedFile(app)).pdf)).toEqual(["página 3", "página 4"]);
+  });
+
+  test("com as miniaturas fora de vista, o que ficou selecionado nelas não conta", async ({
+    app,
+  }) => {
+    await app.launch({ documents: [doc("livro.pdf", buildPdf({ pages: pages(5) }))] });
+    await app.workspace.locator('.thumb[data-page="3"]').click({ modifiers: ["ControlOrMeta"] });
+    await app.page.keyboard.press("F4");
+    await app.page.keyboard.press("Control+Shift+E");
+    await expect(dialog(app).getByRole("radio", { name: "Página atual" })).toBeChecked();
+    await expect(dialog(app).getByRole("radio", { name: "selecionada" })).toHaveCount(0);
+  });
+
   test("um intervalo com os números do documento vira um arquivo só com aquelas páginas", async ({
     app,
   }) => {

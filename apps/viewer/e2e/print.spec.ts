@@ -4,7 +4,7 @@ import { getDocument, OPS, type PDFPageProxy } from "pdfjs-dist/legacy/build/pdf
 import { bar, editors, pickTool, png } from "./annotating";
 import { expect, test, type ViewerApp } from "./app";
 import { buildPdf, type PdfSpec, textPdf } from "./pdf";
-import { goToPage, pageAt } from "./view";
+import { chooseAppearance, chooseView, goToPage, pageAt } from "./view";
 
 declare global {
   interface Window {
@@ -303,9 +303,8 @@ test("o preenchido e a rotação vão para o papel; a leitura noturna, não", as
     ],
   });
   await app.workspace.locator(".annotationLayer input").fill("José da Conceição");
-  await app.page.getByRole("button", { name: "Girar à direita" }).click();
-  await app.page.getByRole("button", { name: "Mais opções" }).click();
-  await app.page.getByRole("menuitemcheckbox", { name: "Leitura noturna" }).click();
+  await chooseView(app, "Girar à direita");
+  await chooseAppearance(app, "Leitura noturna");
   await expect(app.workspace).toHaveClass(/night/);
   await app.page.keyboard.press("Control+p");
   await confirm(app);

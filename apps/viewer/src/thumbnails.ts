@@ -7,7 +7,10 @@
 import { el } from "./dom";
 import { type ListShape, listTarget } from "./list-keys";
 import { sparedPhotos } from "./night-photos";
+import { PageSelection } from "./page-selection";
 import type { PDFDocumentProxy, PDFPageProxy } from "./pdfjs";
+import { comboOf } from "./shortcuts";
+import { button } from "./ui";
 
 const THUMB_WIDTH = 148;
 /** Quantas miniaturas desenhadas ficam na memória, contando as que estão à vista. */
@@ -17,6 +20,8 @@ const AHEAD = "400px 0px";
 
 export interface ThumbnailHost {
   goToPage(page: number): void;
+  /** Tira do documento as páginas selecionadas. */
+  extractPages(): void;
   /** A miniatura foi desenhada, e os dados da página já podem ser soltos. */
   thumbnailRendered(pageNumber: number, page: PDFPageProxy): void;
 }
@@ -28,11 +33,35 @@ interface Thumbnail {
 }
 
 export class ThumbnailList {
-  readonly root = el("div", {
+  private readonly list = el("div", {
     class: "thumb-list",
-    attrs: { role: "listbox", "aria-label": "Páginas" },
+    attrs: { role: "listbox", "aria-label": "Páginas", "aria-multiselectable": "true" },
     on: { keydown: (event) => this.onKey(event) },
   });
+  private readonly count = el("span", { class: "thumb-count", attrs: { role: "status" } });
+  private readonly actions = el("div", { class: "thumb-actions" }, [
+    button({
+      label: "Extrair…",
+      size: "sm",
+      variant: "primary",
+      title: "Extrair as páginas selecionadas",
+      onClick: () => this.host.extractPages(),
+    }),
+    button({
+      icon: "x",
+      size: "sm",
+      title: "Desfazer a seleção",
+      onClick: () => {
+        this.clearSelection();
+        this.thumbs[this.current - 1]?.item.focus();
+      },
+    }),
+  ]);
+  readonly root = el("div", { class: "thumbs" }, [
+    this.list,
+    el("div", { class: "thumb-bar" }, [this.count, this.actions]),
+  ]);
+  private readonly selection = new PageSelection();
   private readonly thumbs: Thumbnail[];
   private readonly observer: IntersectionObserver;
   /** As páginas à vista. */
@@ -56,9 +85,10 @@ export class ThumbnailList {
       rootMargin: AHEAD,
     });
     this.thumbs = Array.from({ length: pdf.numPages }, (_, index) => this.build(index + 1));
-    this.root.append(...this.thumbs.map(({ item }) => item));
+    this.list.append(...this.thumbs.map(({ item }) => item));
     for (const { item } of this.thumbs) this.observer.observe(item);
     this.markCurrent(1);
+    this.showSelection();
     void this.matchFirstPage();
   }
 
@@ -77,7 +107,7 @@ export class ThumbnailList {
           "aria-label": `Página ${page}`,
           "aria-selected": "false",
         },
-        on: { click: () => this.host.goToPage(page) },
+        on: { click: (event) => this.onClick(event, page) },
       },
       [frame, label],
     );
@@ -101,14 +131,47 @@ export class ThumbnailList {
     this.current = page;
     if (before && before !== now) {
       before.classList.remove("current");
-      before.setAttribute("aria-selected", "false");
+      before.removeAttribute("aria-current");
       before.tabIndex = -1;
     }
     if (!now) return;
     now.classList.add("current");
-    now.setAttribute("aria-selected", "true");
+    now.setAttribute("aria-current", "page");
     now.tabIndex = 0;
     if (this.shown) now.scrollIntoView({ block: "nearest" });
+  }
+
+  // ── Seleção ───────────────────────────────────────────────────────────────
+
+  /** As páginas selecionadas, em ordem. */
+  get selected(): number[] {
+    return this.selection.pages;
+  }
+
+  private onClick(event: MouseEvent, page: number): void {
+    if (event.shiftKey) this.selection.extendTo(page);
+    else if (event.ctrlKey) this.selection.toggle(page);
+    else {
+      this.selection.clear(page);
+      this.host.goToPage(page);
+    }
+    this.showSelection();
+  }
+
+  private clearSelection(): void {
+    this.selection.clear();
+    this.showSelection();
+  }
+
+  private showSelection(): void {
+    this.thumbs.forEach(({ item }, index) => {
+      item.setAttribute("aria-selected", String(this.selection.has(index + 1)));
+    });
+    const { size } = this.selection;
+    this.root.classList.toggle("selecting", size > 0);
+    this.actions.hidden = size === 0;
+    const ending = size === 1 ? "selecionada" : "selecionadas";
+    this.count.textContent = size === 0 ? "" : `${size} ${ending}`;
   }
 
   /** A lista apareceu ou sumiu; ao aparecer, alcança a página atual. */
@@ -134,15 +197,39 @@ export class ThumbnailList {
     for (const page of [...this.drawn]) this.release(page);
   }
 
-  /** As setas andam pelas miniaturas; Enter e espaço, que são do botão, vão à página. */
+  /**
+   * As setas andam pelas miniaturas, e com Shift selecionam o caminho; Enter e espaço, que são do
+   * botão, vão à página.
+   */
   private onKey(event: KeyboardEvent): void {
-    if (event.ctrlKey || event.altKey || event.metaKey) return;
     const from = this.thumbs.findIndex(({ item }) => item === event.target);
-    const target = from < 0 ? null : listTarget(event.key, from, this.shape());
-    if (target === null) return;
+    if (from < 0 || !(this.select(comboOf(event), from + 1) || this.walk(event, from))) return;
     event.preventDefault();
     event.stopPropagation();
+  }
+
+  /** O que `combo` faz com a seleção, com o foco em `page`; `false` se não faz nada. */
+  private select(combo: string, page: number): boolean {
+    if (combo === "ctrl+space") this.selection.toggle(page);
+    else if (combo === "shift+space") this.selection.extendTo(page);
+    else if (combo === "ctrl+a") this.selection.all(this.thumbs.length);
+    else if (combo === "escape" && this.selection.size > 0) this.selection.clear();
+    else return false;
+    this.showSelection();
+    return true;
+  }
+
+  private walk(event: KeyboardEvent, from: number): boolean {
+    if (event.ctrlKey || event.altKey || event.metaKey) return false;
+    const target = listTarget(event.key, from, this.shape());
+    if (target === null) return false;
     this.thumbs[target]?.item.focus();
+    if (event.shiftKey) {
+      if (this.selection.size === 0) this.selection.clear(from + 1);
+      this.selection.extendTo(target + 1);
+      this.showSelection();
+    }
+    return true;
   }
 
   /** Quantas miniaturas há lado a lado e quantas cabem numa tela, com a barra como está. */

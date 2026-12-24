@@ -1,7 +1,7 @@
 import type { ViewerApp } from "./app";
 import { expect, test } from "./app";
 import { buildPdf, textPdf } from "./pdf";
-import { area, goToPage, pageAt, pageField, readingPoint, settle } from "./view";
+import { area, goToPage, pageAt, pageField, readingPoint, settle, zoomField } from "./view";
 
 const LINK = { x: 60, y: 60, width: 300, height: 40 };
 
@@ -92,12 +92,12 @@ test("a volta devolve o zoom em que se lia", async ({ app }) => {
   await app.launch({ documents: linked() });
   await app.page.keyboard.press("Control+0");
   await settle(app);
-  const zoom = await app.page.locator(".zoom-text").textContent();
+  const zoom = await zoomField(app).inputValue();
   await goToPage(app, 7);
   await app.page.keyboard.press("Control+-");
-  await expect(app.page.locator(".zoom-text")).not.toHaveText(zoom ?? "");
+  await expect(zoomField(app)).not.toHaveValue(zoom);
   await app.page.keyboard.press("Alt+ArrowLeft");
-  await expect(app.page.locator(".zoom-text")).toHaveText(zoom ?? "");
+  await expect(zoomField(app)).toHaveValue(zoom);
   await expect(pageField(app)).toHaveValue("1");
 });
 

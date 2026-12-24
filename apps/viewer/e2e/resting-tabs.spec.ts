@@ -6,7 +6,16 @@ import { bar, drag, editors, pickTool } from "./annotating";
 import { attachment, expect, listing, test, type ViewerApp } from "./app";
 import { requestForm } from "./forms";
 import { textPdf } from "./pdf";
-import { chooseZoom, goToPage, pageAt, pageField, readingPoint, settle } from "./view";
+import {
+  area,
+  chooseZoom,
+  goToPage,
+  pageAt,
+  pageField,
+  readingPoint,
+  settle,
+  zoomField,
+} from "./view";
 
 const text = (app: ViewerApp, words: string) => app.workspace.getByText(words, { exact: true });
 
@@ -67,7 +76,7 @@ test("a aba que há muito não se vê solta o documento e volta no mesmo ponto",
   expect(after.down).toBeCloseTo(before.down, 2);
   expect(await reads(app, 1)).toBe(2);
   expect(await app.calls("close_document"), "para o Rust, a aba nunca fechou").toHaveLength(0);
-  await expect(app.page.getByRole("button", { name: "Zoom: 150%" })).toBeVisible();
+  await expect(zoomField(app)).toHaveValue("150%");
   await expect(app.workspace.getByRole("tab", { name: "Sumário" })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -76,6 +85,26 @@ test("a aba que há muito não se vê solta o documento e volta no mesmo ponto",
 
   await app.page.keyboard.press("Alt+ArrowLeft");
   await expect(pageField(app), "o Voltar ainda sabe de onde se veio").toHaveValue("7");
+});
+
+test("a mão ligada volta com a aba, e a tela cheia recebe o documento que se carrega de novo", async ({
+  app,
+}) => {
+  await app.launch({
+    documents: [{ name: "a.pdf", bytes: textPdf("A", 9) }, ...others],
+    front: "a.pdf",
+  });
+  await app.page.keyboard.press("h");
+  await visitOthers(app);
+  await expect.poll(() => app.page.workers().length).toBe(MAX_LOADED);
+  await app.page.keyboard.press("F11");
+  await app.page.keyboard.press("Alt+1");
+  await expect(text(app, "A, página 1")).toBeVisible();
+  expect(await reads(app, 1)).toBe(2);
+  await expect(area(app)).toHaveClass(/hand/);
+  await expect(app.workspace, "os painéis continuam escondidos").not.toHaveClass(/sidebar-open/);
+  await app.page.keyboard.press("F11");
+  await expect(app.workspace).toHaveClass(/sidebar-open/);
 });
 
 test("a aba com um campo preenchido nunca solta o documento", async ({ app }) => {

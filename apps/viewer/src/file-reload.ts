@@ -221,6 +221,7 @@ function isInUse(view: DocumentView): boolean {
     hasLayer() ||
     isTypingTarget(document.activeElement) ||
     view.state.annotating ||
+    view.engaged ||
     view.state.find.query !== "" ||
     (selection !== null && !selection.isCollapsed && view.root.contains(selection.anchorNode))
   );

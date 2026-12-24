@@ -33,6 +33,7 @@ pub mod dto;
 mod saving;
 mod signatures;
 mod tabs;
+mod text;
 mod updates;
 
 use tauri::{AppHandle, Manager as _, Runtime};
@@ -86,6 +87,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         assembly::chosen_file_bytes,
         assembly::save_new_file,
         assembly::open_new_file,
+        text::export_text,
         app::update_settings,
         app::open_default_apps,
         app::about,

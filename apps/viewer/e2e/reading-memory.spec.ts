@@ -13,6 +13,7 @@ import {
   pageField,
   readingPoint,
   settle,
+  zoomField,
 } from "./view";
 
 const view = (fields: Partial<ReadingView> = {}): ReadingView => ({
@@ -55,7 +56,7 @@ test("o documento reabre como foi deixado", async ({ app }) => {
     ],
   });
   await expect(pageField(app)).toHaveValue("5");
-  await expect(app.page.locator(".zoom-text")).toHaveText("150%");
+  await expect(zoomField(app)).toHaveValue("150%");
   await expect(app.workspace).not.toHaveClass(/sidebar-open/);
   const landscape = await pageAt(app, 5).evaluate((page) => page.clientWidth > page.clientHeight);
   expect(landscape, "a página continua girada").toBe(true);

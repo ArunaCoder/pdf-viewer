@@ -183,7 +183,9 @@ export class NightPhotos {
   private sparePage(view: DrawnPage): void {
     const spared = this.pages.get(view);
     const { canvas } = view;
-    if (!spared || !canvas?.isConnected) return;
+    // Numa página por vez, a seguinte é desenhada antes de entrar na tela: basta que o desenho
+    // já esteja na folha dela.
+    if (!spared || !canvas?.parentNode) return;
     spared.photos = photosIn(canvas, spared.places);
     spared.page = copies({ canvas, area: WHOLE_PAGE }, spared.photos);
     canvas.after(...spared.page);
@@ -193,7 +195,7 @@ export class NightPhotos {
   private spareDetail(view: DrawnPage): void {
     const spared = this.pages.get(view);
     const canvas = view.detailView?.canvas;
-    if (!spared || !canvas?.isConnected) return;
+    if (!spared || !canvas?.parentNode) return;
     for (const copy of spared.detail) release(copy);
     const share = (side: "left" | "top" | "width" | "height"): number =>
       Number.parseFloat(canvas.style[side]) / 100;
