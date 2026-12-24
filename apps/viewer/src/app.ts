@@ -27,6 +27,7 @@ import { comboOf } from "./shortcuts";
 import { cycleIndex, indexAfterClose, insertionIndex } from "./tab-order";
 import { applyTheme, currentTheme } from "./theme";
 import { Toolbar } from "./toolbar";
+import { isTypingTarget } from "./typing-target";
 import { button, toast } from "./ui";
 
 const APP_NAME = "Violeta PDF";
@@ -417,7 +418,8 @@ export class App {
     const view = this.active;
     const global = this.globalKeys[combo];
     const forDocument = view ? this.documentKeys[combo] : undefined;
-    const forNavigation = view && !isTyping(event.target) ? this.navigationKeys[combo] : undefined;
+    const forNavigation =
+      view && !isTypingTarget(event.target) ? this.navigationKeys[combo] : undefined;
     if (!global && !forDocument && !forNavigation) return;
     event.preventDefault();
     event.stopPropagation();
@@ -431,14 +433,6 @@ export class App {
     const index = this.active ? this.views.indexOf(this.active) : 0;
     this.activate(this.views[cycleIndex(index, this.views.length, delta)] ?? null);
   }
-}
-
-function isTyping(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLElement && target.isContentEditable)
-  );
 }
 
 async function toggleFullscreen(): Promise<void> {
