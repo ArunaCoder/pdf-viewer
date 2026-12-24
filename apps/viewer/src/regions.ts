@@ -8,6 +8,7 @@ const AREAS = [
   ".annotation-bar",
   ".viewer-container",
   ".drawer",
+  ".welcome",
 ];
 
 const FOCUSABLE = [

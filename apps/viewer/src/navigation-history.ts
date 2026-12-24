@@ -24,6 +24,12 @@ export class NavigationHistory {
     return this.future.length > 0;
   }
 
+  /** Segue de onde `other` parou: é o histórico do mesmo documento, noutra aba. */
+  continueFrom(other: NavigationHistory): void {
+    this.past.push(...other.past);
+    this.future.push(...other.future);
+  }
+
   /** Registra o ponto de que um salto parte. O que havia para avançar deixa de valer. */
   leave(from: ReadingPosition): void {
     this.future.length = 0;
