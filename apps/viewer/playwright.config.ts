@@ -21,6 +21,8 @@ export default defineConfig({
     baseURL: `http://localhost:${PORT}`,
     viewport: { width: 1360, height: 900 },
     locale: "pt-BR",
+    // O tema das preferências é o do sistema; aqui, o sistema está no escuro.
+    colorScheme: "dark",
     timezoneId: "America/Sao_Paulo",
     ...browser,
   },

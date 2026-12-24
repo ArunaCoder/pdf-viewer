@@ -514,7 +514,7 @@ test("um link para o endereço do próprio app não recarrega a janela", async (
   await app.workspace.locator(".linkAnnotation a").click();
   await expect
     .poll(async () => (await app.calls("open_external_link")).map((call) => call.args))
-    .toEqual([{ url }]);
+    .toEqual([{ url, label: "" }]);
   await expect(field(app, "nome")).toHaveValue("Ana");
   expect(loads, "a janela não foi trocada").toBe(0);
 });

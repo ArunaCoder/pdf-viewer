@@ -266,7 +266,8 @@ async function documentRows(pdf: PDFDocumentProxy): Promise<Row[]> {
   ];
 }
 
-function propertyList(rows: Row[]): HTMLElement {
+/** Uma lista de nome e valor; o valor que não existe aparece como travessão. */
+export function propertyList(rows: readonly Row[]): HTMLElement {
   return el(
     "dl",
     { class: "properties" },

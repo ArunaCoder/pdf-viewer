@@ -8,15 +8,34 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type { IpcErrorCode } from "./ipc-error-codes.generated";
+import type { ScrollModeName, Settings, SettingsChange, SpreadModeName } from "./settings";
+import type { SavedTabs } from "./tab-order";
 
 export type { IpcErrorCode };
 
 export interface DocumentInfo {
   id: number;
   name: string;
-  size: number;
+  /** Em bytes; `null` enquanto o Rust não leu o arquivo, que é quando alguém escolhe a aba. */
+  size: number | null;
   path: string | null;
   parentId: number | null;
+  /** Como ele foi deixado da última vez, se há o que retomar. */
+  view: ReadingView | null;
+}
+
+/** O ponto de leitura e o modo de exibição de um documento. */
+export interface ReadingView {
+  page: number;
+  /** O canto visível da página, em pontos do PDF. */
+  left: number;
+  top: number;
+  /** Um ajuste (`page-width`) ou uma escala (`1.25`). */
+  zoom: string;
+  rotation: number;
+  scrollMode: ScrollModeName;
+  spreadMode: SpreadModeName;
+  sidebar: boolean;
 }
 
 export interface IpcErrorPayload {
@@ -43,6 +62,24 @@ export interface Session {
   failed: OpenFailure[];
   /** Os nomes dos arquivos que ainda estão abrindo. */
   opening: string[];
+  settings: Settings;
+  /** As abas de antes da recarga ou, na partida, as da última vez. */
+  tabs: SavedTabs;
+  /** Quantas abas ficaram de uma sessão que não terminou bem, para oferecer. */
+  interrupted: number;
+}
+
+/** As abas que a pessoa aceitou reabrir. */
+export interface Reopened {
+  documents: DocumentInfo[];
+  active: number | null;
+}
+
+/** As versões que a tela Sobre mostra. */
+export interface AboutInfo {
+  version: string;
+  webview: string | null;
+  system: string;
 }
 
 export type Origin = { kind: "document" } | { kind: "page"; number: number };
@@ -381,6 +418,11 @@ export const pickDocuments = (): Promise<void> => call("pick_documents");
 
 export const startSession = (): Promise<Session> => call("start_session");
 
+export const updateSettings = (changes: SettingsChange): Promise<void> =>
+  call("update_settings", { changes });
+
+export const about = (): Promise<AboutInfo> => call("about");
+
 export const recentDocuments = (): Promise<RecentEntry[]> => call("recent_documents");
 
 export const recentState = (recentId: number): Promise<RecentState> =>
@@ -396,6 +438,19 @@ export const clearRecent = (): Promise<void> => call("clear_recent");
 
 export const documentBytes = (documentId: number): Promise<ArrayBuffer> =>
   call("document_bytes", { documentId });
+
+/** O documento apareceu, ou a tela disse por que não: ele não travou o app. */
+export const documentShown = (documentId: number): Promise<void> =>
+  call("document_shown", { documentId });
+
+export const rememberView = (documentId: number, view: ReadingView): Promise<void> =>
+  call("remember_view", { documentId, view });
+
+export const setTabs = (tabs: SavedTabs): Promise<void> => call("set_tabs", { tabs });
+
+/** Reabre as abas de uma sessão que não terminou bem, ou as esquece. */
+export const restoreTabs = (accepted: boolean): Promise<Reopened> =>
+  call("restore_tabs", { accepted });
 
 /** Fecha o documento. `seen` é quantas vezes ele já foi recebido: com outra a caminho, ele fica. */
 export const closeDocument = (documentId: number, seen: number): Promise<void> =>
@@ -436,7 +491,9 @@ export const closeWindow = (interrupt: boolean): Promise<CloseOutcome> =>
 export const showInFolder = (documentId: number): Promise<void> =>
   call("show_in_folder", { documentId });
 
-export const openExternalLink = (url: string): Promise<void> => call("open_external_link", { url });
+/** Pergunta à pessoa e abre `url`; `label` é o que o link diz na página. */
+export const openExternalLink = (url: string, label: string): Promise<void> =>
+  call("open_external_link", { url, label });
 
 export const listAttachments = (
   documentId: number,
@@ -485,6 +542,10 @@ export const onDocumentsOpened = (handler: (outcome: OpenOutcome) => void): Prom
 /** Os nomes dos arquivos que estão abrindo agora, a cada mudança; vazio quando não há nenhum. */
 export const onDocumentsOpening = (handler: (names: string[]) => void): Promise<UnlistenFn> =>
   listen<string[]>("documents-opening", (event) => handler(event.payload));
+
+/** O Rust mudou uma preferência por conta própria. */
+export const onSettingsChanged = (handler: (settings: Settings) => void): Promise<UnlistenFn> =>
+  listen<Settings>("settings-changed", (event) => handler(event.payload));
 
 /** A janela foi mandada fechar com alterações por salvar (`src-tauri/src/closing.rs`). */
 export const onCloseRequested = (handler: () => void): Promise<UnlistenFn> =>

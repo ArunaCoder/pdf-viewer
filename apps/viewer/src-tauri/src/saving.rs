@@ -81,10 +81,7 @@ fn replace_original(path: &Path, known: &[u8], bytes: &[u8]) -> Result<(), IpcEr
     let target = through_link(path).map_err(reach_error)?;
     let metadata = fs::metadata(&target).map_err(reach_error)?;
     if metadata.permissions().readonly() {
-        return Err(IpcError::new(
-            IpcErrorCode::ReadOnlyFile,
-            format!("{} is read-only", target.display()),
-        ));
+        return Err(IpcError::new(IpcErrorCode::ReadOnlyFile, "the file is read-only"));
     }
     replace_with(&target, bytes, |temporary| {
         // O arquivo trocado é outro para o sistema, e a marca de baixado não o acompanha.
@@ -101,7 +98,7 @@ fn replace_original(path: &Path, known: &[u8], bytes: &[u8]) -> Result<(), IpcEr
         SwapError::Io(error) => io_error(error),
         SwapError::Changed => IpcError::new(
             IpcErrorCode::FileChanged,
-            format!("{} changed on disk after it was opened", target.display()),
+            "the file changed on disk after it was opened",
         ),
     })
 }

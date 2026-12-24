@@ -37,14 +37,13 @@ test("a falha ao iniciar aparece, e dá para tentar de novo", async ({ app }) =>
   await reloaded;
 });
 
-for (const theme of ["dark", "light"]) {
+for (const theme of ["dark", "light"] as const) {
   test(`a tela de atualização cabe na janela mínima, no tema ${theme}`, async ({ app }) => {
     await app.page.setViewportSize({ width: 720, height: 480 });
-    await app.page.addInitScript((value) => {
-      localStorage.setItem("violeta.theme", value);
+    await app.page.addInitScript(() => {
       Reflect.deleteProperty(Math, "sumPrecise");
-    }, theme);
-    await app.launch();
+    });
+    await app.launch({ settings: { appearance: { theme } } });
     const button = app.page.getByRole("button", { name: "Abrir a página da Microsoft" });
     await button.scrollIntoViewIfNeeded();
     await expect(button).toBeInViewport();

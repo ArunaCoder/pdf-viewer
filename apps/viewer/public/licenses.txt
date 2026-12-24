@@ -1,0 +1,16 @@
+O Violeta PDF é feito com software livre de outros autores. Os principais componentes:
+
+pdf.js (desenho das páginas, texto e busca)
+  Copyright Mozilla Foundation
+  Apache License 2.0
+  https://github.com/mozilla/pdf.js
+
+Tauri (a janela do aplicativo)
+  Copyright Tauri Programme within The Commons Conservancy
+  MIT ou Apache License 2.0
+  https://github.com/tauri-apps/tauri
+
+lopdf (leitura da estrutura do PDF)
+  Copyright Junfeng Liu
+  MIT License
+  https://github.com/J-F-Liu/lopdf

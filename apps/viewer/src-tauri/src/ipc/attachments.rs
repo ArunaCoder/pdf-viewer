@@ -15,10 +15,9 @@ use super::dto::{
     AttachmentListing, DocumentInfo, DocumentPreviewDto, IntegrityDto, OpenFailure, SavedAttachment, SavedBatch,
 };
 use super::{blocking, file_dialog, state_of};
-use crate::documents::{DocumentId, MAX_DOCUMENT_BYTES, OpenDocument};
+use crate::documents::{DocumentId, MAX_DOCUMENT_BYTES, OpenDocument, display_name};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::fs_ops::{Downloaded, write_downloaded, write_new};
-use crate::state::display_name;
 
 /// O maior anexo que a prévia dentro do app recebe. A prévia de imagem e texto vive na
 /// memória do webview; o arquivo maior que isso se salva ou se abre fora.

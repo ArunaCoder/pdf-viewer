@@ -1,34 +1,17 @@
-// A ordem das abas e a que está à frente, para uma recarga devolvê-las como estavam. Os
-// documentos quem guarda é o Rust; isto é só a arrumação deles na tela, e por isso mora no
-// armazenamento da sessão da janela, que a recarga mantém e o fechar do app apaga.
+// As abas contadas ao Rust a cada mudança: é ele quem as devolve, depois de uma recarga ou na
+// próxima vez que o app abrir.
 
+import { setTabs } from "./ipc";
 import type { SavedTabs } from "./tab-order";
 
-const KEY = "violeta.tabs";
-
-const NOTHING: SavedTabs = { order: [], active: null };
+let known = "";
+let sending = Promise.resolve();
 
 export function rememberTabs(tabs: SavedTabs): void {
-  try {
-    sessionStorage.setItem(KEY, JSON.stringify(tabs));
-  } catch {
-    // Sem armazenamento, a recarga traz as abas na ordem em que foram abertas.
-  }
-}
-
-export function rememberedTabs(): SavedTabs {
-  try {
-    return parse(JSON.parse(sessionStorage.getItem(KEY) ?? "null"));
-  } catch {
-    return NOTHING;
-  }
-}
-
-function parse(value: unknown): SavedTabs {
-  if (typeof value !== "object" || value === null) return NOTHING;
-  const { order, active } = value as { order?: unknown; active?: unknown };
-  return {
-    order: Array.isArray(order) ? order.filter((id) => typeof id === "number") : [],
-    active: typeof active === "number" ? active : null,
-  };
+  const text = JSON.stringify(tabs);
+  if (text === known) return;
+  known = text;
+  // Uma de cada vez: o Rust as atende em paralelo, e a mais velha poderia ser a última. A
+  // falha custa a ordem das abas numa recarga, e não atrapalha a leitura.
+  sending = sending.then(() => setTabs(tabs)).catch(() => undefined);
 }
