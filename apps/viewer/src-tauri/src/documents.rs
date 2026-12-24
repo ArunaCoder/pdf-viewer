@@ -50,8 +50,11 @@ pub struct OpenDocument {
     pub name: String,
     /// De onde veio.
     pub source: Source,
-    /// Os bytes do PDF.
+    /// Os bytes do PDF: os da abertura ou, depois de salvar, os que foram gravados.
     pub bytes: Arc<[u8]>,
+    /// O tamanho do PDF como foi aberto. Tudo o que se grava sobre ele nesta sessão é
+    /// acréscimo a este começo, que é o que o visualizador do webview tem carregado.
+    opened_len: usize,
     index: OnceLock<Arc<AttachmentIndex>>,
 }
 
@@ -86,6 +89,11 @@ impl OpenDocument {
     /// O índice, se já foi lido.
     pub fn attachments_if_read(&self) -> Option<Arc<AttachmentIndex>> {
         self.index.get().cloned()
+    }
+
+    /// Os bytes do PDF como foi aberto, que nenhuma gravação desta sessão altera.
+    pub fn opened_bytes(&self) -> &[u8] {
+        self.bytes.get(..self.opened_len).unwrap_or(&self.bytes)
     }
 
     /// O tamanho do PDF em bytes.
@@ -143,6 +151,7 @@ impl Documents {
             id,
             name,
             source,
+            opened_len: bytes.len(),
             bytes: bytes.into(),
             index: OnceLock::new(),
         });
@@ -160,6 +169,28 @@ impl Documents {
             .get(&id)
             .cloned()
             .ok_or_else(|| IpcError::new(IpcErrorCode::UnknownDocument, format!("document {id} is not open")))
+    }
+
+    /// Troca os bytes do documento pelos que acabaram de ser gravados no arquivo dele.
+    ///
+    /// Só entra aqui o que passou por [`crate::saving::check_edit`]: o começo é o mesmo, e
+    /// por isso o índice dos anexos já lido continua valendo.
+    ///
+    /// # Errors
+    ///
+    /// [`IpcErrorCode::UnknownDocument`] se ele foi fechado enquanto se gravava.
+    pub fn replace_content(&self, id: DocumentId, bytes: Vec<u8>) -> Result<(), IpcError> {
+        let document = self.get(id)?;
+        let updated = Arc::new(OpenDocument {
+            id,
+            name: document.name.clone(),
+            source: document.source.clone(),
+            opened_len: document.opened_len,
+            bytes: bytes.into(),
+            index: document.index.clone(),
+        });
+        self.lock()?.insert(id, updated);
+        Ok(())
     }
 
     /// Fecha o documento `id`; os bytes são liberados quando o último comando em curso
@@ -253,6 +284,28 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let result = Documents::default().open_file(&dir.path().join("sumiu.pdf"));
         assert_matches!(result, Err(error) if error.code == IpcErrorCode::FileNotFound);
+        Ok(())
+    }
+
+    #[test]
+    fn saving_changes_the_bytes_and_keeps_what_was_opened() -> TestResult {
+        let documents = Documents::default();
+        let opened = documents.open_attachment("a.pdf".to_owned(), 0, AttachmentId::new(0), b"%PDF-1.4".to_vec())?;
+        for content in [b"%PDF-1.4 mais".to_vec(), b"%PDF-1.4 outra coisa".to_vec()] {
+            documents.replace_content(opened.id, content.clone())?;
+            let current = documents.get(opened.id)?;
+            assert_eq!(current.bytes.as_ref(), content);
+            assert_eq!(
+                current.opened_bytes(),
+                b"%PDF-1.4",
+                "o começo continua o do arquivo como foi aberto"
+            );
+        }
+        documents.close(opened.id)?;
+        assert_matches!(
+            documents.replace_content(opened.id, b"%PDF-1.4".to_vec()),
+            Err(error) if error.code == IpcErrorCode::UnknownDocument
+        );
         Ok(())
     }
 

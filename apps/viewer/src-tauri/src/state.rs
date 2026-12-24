@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tauri::{AppHandle, Emitter as _, Runtime};
 
+use crate::closing::Closing;
 use crate::documents::Documents;
 use crate::error::IpcError;
 use crate::ipc::dto::{DocumentInfo, OpenFailure, OpenOutcome};
@@ -19,6 +20,8 @@ pub struct AppState {
     pub documents: Arc<Documents>,
     pub recent: Arc<Mutex<RecentFiles>>,
     pub inbox: Arc<Mutex<Inbox>>,
+    /// O que está por salvar, que segura o fechamento da janela.
+    pub closing: Closing,
     /// A pasta onde os anexos são gravados para abrir com o programa padrão; esvaziada ao
     /// iniciar e ao sair.
     pub opened_dir: PathBuf,
@@ -30,6 +33,7 @@ impl AppState {
             documents: Arc::default(),
             recent: Arc::new(Mutex::new(RecentFiles::load(recent_file))),
             inbox: Arc::default(),
+            closing: Closing::default(),
             opened_dir,
         }
     }
