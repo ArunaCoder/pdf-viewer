@@ -42,6 +42,11 @@ tauri-plugin-opener = { workspace = true }
 # o arquivo à janela existente, numa aba nova, em vez de abrir uma segunda janela.
 tauri-plugin-single-instance = { workspace = true }
 
+# A caixa de mensagem do sistema para a falha que acontece antes de existir janela. O plugin
+# de diálogo só serve ao app já montado; esta é a crate que ele usa por baixo, na mesma
+# versão e com as features que ele escolhe.
+rfd = { version = "0.16.0", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 # O volume e o número do arquivo no NTFS, por uma função sem `unsafe`: é como se sabe que
 # dois caminhos são o mesmo arquivo. Já vem na árvore com o `tauri-utils` (`walkdir`).

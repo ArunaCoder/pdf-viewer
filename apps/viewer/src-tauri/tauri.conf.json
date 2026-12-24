@@ -39,6 +39,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "windows": {
+      "minimumWebview2Version": "147.0.0.0"
+    },
     "fileAssociations": [
       {
         "ext": ["pdf"],

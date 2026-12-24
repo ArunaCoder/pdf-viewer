@@ -20,6 +20,7 @@
 
 mod documents;
 mod error;
+mod failure;
 mod file_version;
 mod fs_ops;
 mod ipc;
@@ -74,6 +75,7 @@ pub fn run() {
 fn stop(error: &tauri::Error) -> ! {
     log::error!("the app failed to start: {error}");
     eprintln!("pdf-viewer: the app failed to start: {error}");
+    failure::show(failure::of_startup(error));
     std::process::exit(1);
 }
 
@@ -83,6 +85,9 @@ fn state_plugin<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::new("app-state")
         .setup(|app, _| {
             let paths = app.path();
+            if let Ok(dir) = paths.app_log_dir() {
+                failure::set_log_dir(dir);
+            }
             // Sem as pastas do perfil, o app ainda lê PDF; só não lembra dos recentes depois.
             let fallback = || std::env::temp_dir().join(&app.config().identifier);
             let config_dir = paths.app_config_dir().unwrap_or_else(|_| fallback());

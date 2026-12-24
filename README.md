@@ -7,14 +7,14 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Leitura completa**: rolagem contínua, horizontal, em grade ou página a página; páginas lado a lado; zoom (Ctrl+roda, presets, ajustar à largura/página); rotação; seleção e cópia de texto; links internos.
 - **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) expansível, campo de página, `Home`/`End`, `n`/`p`.
 - **Busca** no texto com destaque de todas as ocorrências, contador, maiúsculas e palavras inteiras.
-- **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova.
+- **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova, e o que já está aberto volta para a frente. O recente de um pendrive ou servidor fora do ar continua na lista, com o motivo.
 - **PDF protegido** por senha (a mesma senha libera a leitura dos anexos).
 - **Anexos**, pelos três caminhos do formato — árvore `EmbeddedFiles`, arquivos associados `/AF` (PDF/A-3, PDF 2.0) e anotações de clipe nas páginas:
   - lista com tipo, tamanho, datas, descrição, página de origem e relação PDF/A-3;
   - **pré-visualização** de imagem e texto; anexo PDF abre **em nova aba** (e os anexos dele também);
   - **pré-visualização de leitura** de `.docx` e `.odt` — títulos, listas, tabelas, negrito/itálico e imagens —, com o formato decidido pelo conteúdo, macros só avisadas e nada externo buscado;
   - **salvar** um ou **todos** de uma vez, sem nunca sobrescrever arquivo existente;
-  - **abrir no app padrão**, recusado para executáveis;
+  - **abrir no app padrão**, recusado para executáveis; a cópia aberta é somente leitura, e a que alguém editou nunca é apagada pelo app;
   - **conferência de integridade** contra o tamanho e o MD5 declarados no PDF;
   - arquivos citados mas não embutidos aparecem à parte.
 - Propriedades do documento, leitura noturna, tema claro/escuro, tela cheia.
@@ -38,6 +38,10 @@ apps/viewer/              o app
 ```
 
 Por que o pdf.js renderiza e o Rust lê os anexos: os motores de renderização maduros em Rust embrulham C/C++ (MuPDF, PDFium), que a estação de build não compila. O pdf.js é o renderizador mais completo disponível no webview, e os anexos — onde mora o risco de segurança — ficam com o Rust, testado e com as réguas no núcleo.
+
+## Requisitos
+
+Windows com o Microsoft Edge WebView2 na versão 147 ou mais nova. O instalador o atualiza quando precisa, e o app explica o que fazer se encontrar um mais antigo.
 
 ## Desenvolvimento
 

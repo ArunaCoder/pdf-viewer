@@ -2736,6 +2736,7 @@ dependencies = [
  "lopdf",
  "office-preview",
  "pdf-attachments",
+ "rfd",
  "serde",
  "serde_json",
  "sha2 0.11.1",
