@@ -306,3 +306,35 @@ test("a opção que restringe a busca fica à vista no campo, e explica a falta 
   await expect(options).toHaveAccessibleName("Opções de busca");
   await expect(note).toHaveText("");
 });
+
+test("o recado que some com o foco não tira do lugar o que se está clicando", async ({ app }) => {
+  // Só um campo de formulário: um documento sem texto, que põe recado na busca.
+  const field = {
+    kind: "text" as const,
+    name: "n",
+    rect: { x: 60, y: 700, width: 300, height: 20 },
+  };
+  await app.launch({
+    documents: [{ name: "a.pdf", bytes: buildPdf({ pages: [{ fields: [field] }] }) }],
+  });
+  const { page } = app;
+  const input = app.workspace.locator(".annotationLayer input");
+  const bar = page.locator(".toolbar");
+  const press = async (): Promise<void> => {
+    await expect(bar).toHaveClass(/with-note/);
+    const box = await input.boundingBox();
+    if (!box) throw new Error("the field is not on screen");
+    // Rente à borda de cima: qualquer deslocamento poria o clique em outro lugar.
+    await page.mouse.move(box.x + 40, box.y + 3);
+    await page.mouse.down();
+    expect(await input.boundingBox(), "com o botão apertado, nada se move").toEqual(box);
+    await page.mouse.up();
+    await expect(input).toBeFocused();
+    await expect(bar, "solto o botão, a linha vazia sai").not.toHaveClass(/with-note/);
+  };
+  await page.locator(".search-input").click();
+  await press();
+  await page.locator(".page-input").fill("99");
+  await page.keyboard.press("Enter");
+  await press();
+});

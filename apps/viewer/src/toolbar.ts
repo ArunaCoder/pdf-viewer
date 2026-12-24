@@ -96,6 +96,8 @@ export class Toolbar {
   /** A busca não coube na barra: vira um botão, e o campo abre numa linha só dele. */
   private searchCollapsed = false;
   private searchOpen = false;
+  /** Há um botão do mouse apertado, ou um dedo na tela. */
+  private pressing = false;
   /** O que decide a largura da barra; igual, não há o que medir de novo. */
   private measured = "";
 
@@ -297,6 +299,7 @@ export class Toolbar {
       ],
     );
     this.root.addEventListener("click", (event) => this.returnToDocument(event));
+    this.watchPress();
     this.collapseSearch(false);
     this.render();
     new ResizeObserver(() => this.fit()).observe(this.root);
@@ -433,14 +436,32 @@ export class Toolbar {
   /**
    * O campo de busca que não coube e o recado de um campo ganham linha própria, e a barra
    * cresce: por cima do que vem abaixo, eles cobririam os botões da gaveta e o aviso de
-   * assinatura.
+   * assinatura. Com o botão do mouse apertado ela não encolhe: o aperto tira o foco do campo,
+   * o recado some, e o que se está clicando sairia de baixo do ponteiro.
    */
   private renderRows(): void {
     const floating = this.searchBox.classList.contains("floating");
     const noted =
       this.pageNote.textContent !== "" || (!floating && this.searchNote.textContent !== "");
-    this.root.classList.toggle("with-search", floating);
-    this.root.classList.toggle("with-note", noted);
+    for (const [row, shown] of [
+      ["with-search", floating],
+      ["with-note", noted],
+    ] as const) {
+      if (shown || !this.pressing) this.root.classList.toggle(row, shown);
+    }
+  }
+
+  private watchPress(): void {
+    window.addEventListener("pointerdown", () => (this.pressing = true), true);
+    for (const type of ["pointerup", "pointercancel"]) {
+      // Depois do clique, que o navegador só dispara em seguida.
+      window.addEventListener(type, () => window.setTimeout(() => this.release()), true);
+    }
+  }
+
+  private release(): void {
+    this.pressing = false;
+    this.renderRows();
   }
 
   /** Busca `text` no documento, como se tivesse sido digitado. */
