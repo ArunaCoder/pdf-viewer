@@ -10,6 +10,7 @@ import {
   refusalGroups,
   rowHit,
   summaryText,
+  type Tally,
   tally,
 } from "./attachment-search-notes";
 import { clear, el } from "./dom";
@@ -67,7 +68,8 @@ export class ContentSearch {
     el("label", {}, [this.box, "Buscar também no conteúdo"]),
     this.optionsButton,
   ]);
-  private readonly spinner = el("span", { class: "spinner" });
+  /** Quantos já terminaram; um giro, redesenhado sem parar, tiraria quadros de quem está lendo. */
+  private readonly bar = el("progress", { attrs: { "aria-hidden": "true" } });
   private readonly progressLine = el("span");
   private readonly readingLine = el("span", { class: "attachment-reading" });
   private readonly action = button({
@@ -77,9 +79,9 @@ export class ContentSearch {
   });
   /** Em cima da lista: o andamento e, no fim, o resultado. */
   readonly progress = el("div", { class: "attachment-progress" }, [
-    this.spinner,
     el("p", {}, [this.progressLine, this.readingLine]),
     this.action,
+    this.bar,
   ]);
   private readonly refused = leftover(true);
   private readonly partial = leftover(false);
@@ -198,10 +200,13 @@ export class ContentSearch {
     this.optionsButton.setAttribute("aria-label", this.optionsButton.title);
     if (!running) window.clearInterval(this.speaking);
     if (term === null) return;
-    const text = this.statusText();
+    const sum = this.sum();
+    const text = this.statusText(sum);
     this.progressLine.textContent = text;
     this.readingLine.textContent = running && reading !== null ? ` Lendo ${reading}` : "";
-    this.spinner.hidden = !running;
+    this.bar.hidden = !running;
+    this.bar.max = sum.total;
+    this.bar.value = sum.settled;
     this.renderAction();
     this.renderLeftovers();
     if (!running) this.host.announce(`Busca por “${term.query.trim()}”: ${text}`);
@@ -219,14 +224,17 @@ export class ContentSearch {
     this.action.hidden = hidden;
   }
 
-  private statusText(): string {
-    const { outcomes, running } = this.search;
-    const sum = tally(outcomes.values(), this.listing?.unreadable.length ?? 0);
-    return running ? progressText(sum) : summaryText(sum, this.listing?.incomplete ?? false);
+  private sum(): Tally {
+    return tally(this.search.outcomes.values(), this.listing?.unreadable.length ?? 0);
+  }
+
+  private statusText(sum: Tally): string {
+    if (this.search.running) return progressText(sum);
+    return summaryText(sum, this.listing?.incomplete ?? false);
   }
 
   private speakProgress(): void {
-    if (this.search.running) this.host.announce(this.statusText());
+    if (this.search.running) this.host.announce(this.statusText(this.sum()));
   }
 
   // ── O que ficou de fora ───────────────────────────────────────────────────

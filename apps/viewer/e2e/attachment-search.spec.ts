@@ -419,12 +419,36 @@ test("a prévia de texto abre na ocorrência, destacada, e o F3 anda por elas", 
   await expect(bar.getByRole("status")).toContainText("2 de 2");
 
   await app.page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
+  // O diálogo some da tela antes de sair do documento, que é quando a pintura é desfeita.
+  await expect(app.page.locator(".preview-stage")).toHaveCount(0);
   expect(await painted(app), "fechada a prévia, nada fica pintado").toBeNull();
   await expect(
     panelOf(app).getByRole("button", { name: "edital.txt", exact: true }),
     "o foco volta ao anexo de onde a pessoa saiu",
   ).toBeFocused();
+});
+
+test("de um texto enorme, a prévia mostra o trecho em volta de cada ocorrência", async ({
+  app,
+}) => {
+  const filler = "Linha comum do arquivo.\n".repeat(30_000);
+  const [first, ...rest] = READABLE;
+  if (!first) throw new Error("faltam anexos no cenário");
+  const bytes = Buffer.from(`${filler}O limite um.\n${filler}O limite dois.\n`);
+  await openPanel(app, [[first[0], { bytes }], ...rest]);
+  await search(app, "limite");
+  await expect(row(app, "edital.txt")).toContainText("2 ocorrências");
+  await panelOf(app).getByRole("button", { name: "edital.txt", exact: true }).click();
+  const dialog = app.page.getByRole("dialog");
+  const counter = dialog.getByRole("group", { name: "Ocorrências" }).getByRole("status");
+  await expect(counter).toHaveText(/^1 de 2:.*O limite um\./);
+  await expect(dialog.getByText("Só aparece aqui o trecho do texto")).toBeVisible();
+  await expect.poll(() => painted(app)).toEqual({ text: "limite", others: 0, inView: true });
+  await app.page.keyboard.press("F3");
+  await expect(counter).toHaveText(/^2 de 2:.*O limite dois\./);
+  await expect.poll(() => painted(app)).toEqual({ text: "limite", others: 0, inView: true });
+  const shown = await dialog.locator(".preview-text").evaluate((pre) => pre.textContent?.length);
+  expect(shown, "o texto inteiro travaria a tela").toBeLessThanOrEqual(400_000);
 });
 
 test("a prévia de documento abre na ocorrência, com o texto partido em pedaços", async ({

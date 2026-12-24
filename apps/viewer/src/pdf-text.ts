@@ -103,6 +103,8 @@ async function readPages(
   }
   progress.nested = (attachments?.size ?? 0) > 0;
   for (let number = 1; number <= pdf.numPages && progress.chars < MAX_CHARS; number += 1) {
+    // Rolar e desenhar o documento aberto passam na frente de cada página lida.
+    await scheduler.postTask(() => undefined, { priority: "background" });
     if (stop.aborted) return;
     progress.pages.push(await readPage(pdf, number, progress));
   }
