@@ -294,3 +294,17 @@ for (const width of [1100, 1000]) {
     await expect(count(app)).toHaveText("3 de 3");
   });
 }
+
+test("em toda largura, o termo digitado aparece inteiro ao lado da contagem", async ({ app }) => {
+  await app.launch({ documents: [{ name: "longo.pdf", bytes: textPdf("Longo", 40) }] });
+  await app.page.keyboard.press("Control+F");
+  await field(app).fill("operação");
+  await expect(count(app)).toHaveText("1 de 1200");
+  for (const width of [720, 860, 960, 1024, 1100, 1280, 1600]) {
+    await app.page.setViewportSize({ width, height: 600 });
+    await expect(field(app)).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() => field(app).evaluate((input) => input.scrollWidth - input.clientWidth), `${width}`)
+      .toBe(0);
+  }
+});
