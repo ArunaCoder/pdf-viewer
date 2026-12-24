@@ -6,6 +6,7 @@
 import { AttachmentsPanel } from "./attachments";
 import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
+import { hasText } from "./document-text";
 import { el } from "./dom";
 import { icon } from "./icons";
 import {
@@ -47,6 +48,8 @@ export interface ViewState {
   nightMode: boolean;
   attachmentCount: number | null;
   attachmentsFailed: boolean;
+  /** `false` quando o documento parece digitalizado; `null` enquanto não se sabe. */
+  hasText: boolean | null;
   find: FindState;
 }
 
@@ -86,7 +89,10 @@ export class DocumentView {
     });
     this.search = new DocumentFind(this.eventBus, this.linkService, {
       changed: () => this.host.changed(this),
-      firstMatch: () => this.navigation.leave(),
+      firstMatch: () => {
+        this.setHasText(true);
+        this.navigation.leave();
+      },
     });
     this.findOptions = this.search.options;
     this.state = {
@@ -105,6 +111,7 @@ export class DocumentView {
       nightMode: false,
       attachmentCount: null,
       attachmentsFailed: false,
+      hasText: null,
       find: this.search.state,
     };
     const viewerElement = el("div", { class: "pdfViewer" });
@@ -179,9 +186,32 @@ export class DocumentView {
       this.host.changed(this);
       this.container.focus({ preventScroll: true });
       void this.loadAttachments();
+      void this.probeText(pdf);
     } catch (error) {
       if (this.destroyed) return;
       this.showLoadError(error);
+    }
+  }
+
+  /** Espera a primeira página aparecer, para não atrasá-la. */
+  private async probeText(pdf: PDFDocumentProxy): Promise<void> {
+    await this.viewer.onePageRendered;
+    const found = await hasText(pdf);
+    // A busca já pode ter achado texto numa página fora da amostra.
+    if (this.destroyed || this.state.hasText !== null) return;
+    this.setHasText(found);
+    this.host.changed(this);
+  }
+
+  /** O leitor de tela, que não vê a página, fica sabendo que não há texto nela. */
+  private setHasText(found: boolean): void {
+    this.state.hasText = found;
+    if (found) this.container.removeAttribute("aria-description");
+    else {
+      this.container.setAttribute(
+        "aria-description",
+        "Documento digitalizado: as páginas são imagens, sem texto para buscar ou copiar.",
+      );
     }
   }
 
