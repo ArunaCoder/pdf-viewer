@@ -122,6 +122,7 @@ export class DocumentView {
       externalLinkTarget: viewerLib.LinkTarget.NONE,
     });
     this.search = new DocumentFind(this.eventBus, this.linkService, {
+      visible: () => this.foreground.active,
       changed: () => this.host.changed(this),
       firstMatch: () => {
         this.setHasText(true);
@@ -467,6 +468,7 @@ export class DocumentView {
   setShown(shown: boolean): void {
     this.root.classList.toggle("active", shown);
     this.foreground.set(shown);
+    if (shown) this.search.resume();
   }
 
   // ── Comandos da barra ─────────────────────────────────────────────────────
