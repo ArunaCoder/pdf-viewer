@@ -162,6 +162,7 @@ function installFakeRust(setup: MockSetup): void {
       if (!settings.privacy.rememberDocuments) recent = [];
       return null;
     },
+    open_default_apps: () => null,
     about: () => ({ version: "0.1.0", webview: "147.0.1", system: "Windows 11" }),
     recent_documents: () => recent.map(({ id, name, folder }) => ({ id, name, folder })),
     recent_state: ({ recentId }) => recent.find(({ id }) => id === recentId)?.state ?? "available",

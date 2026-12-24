@@ -421,6 +421,9 @@ export const startSession = (): Promise<Session> => call("start_session");
 export const updateSettings = (changes: SettingsChange): Promise<void> =>
   call("update_settings", { changes });
 
+/** Abre a tela do Windows em que se escolhe o leitor padrão de PDF. */
+export const openDefaultApps = (): Promise<void> => call("open_default_apps");
+
 export const about = (): Promise<AboutInfo> => call("about");
 
 export const recentDocuments = (): Promise<RecentEntry[]> => call("recent_documents");

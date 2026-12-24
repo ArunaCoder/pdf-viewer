@@ -123,6 +123,16 @@ test("o tema guardado por uma versão antiga passa às preferências, uma vez s�
   expect(await app.calls("update_settings"), "na partida seguinte, nada a trazer").toEqual([]);
 });
 
+test("Tornar padrão abre a tela do Windows, e a falha em abri-la aparece", async ({ app }) => {
+  await app.launch({ failures: { open_default_apps: "io" } });
+  await expect(appMenu(app)).toBeVisible();
+  await app.page.keyboard.press("Control+,");
+  const dialog = app.page.getByRole("dialog", { name: "Configurações" });
+  await dialog.getByRole("button", { name: "Tornar padrão" }).click();
+  await expect(app.page.locator(".toast-error")).toBeVisible();
+  expect(await app.calls("open_default_apps")).toHaveLength(1);
+});
+
 test("o aviso de anexos pode ser desligado", async ({ app }) => {
   const attached = listing({ attachments: [attachment()] });
   await app.launch({

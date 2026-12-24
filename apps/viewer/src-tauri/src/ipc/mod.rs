@@ -69,6 +69,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         saving::close_window,
         signatures::list_signatures,
         app::update_settings,
+        app::open_default_apps,
         app::about,
     ]
 }

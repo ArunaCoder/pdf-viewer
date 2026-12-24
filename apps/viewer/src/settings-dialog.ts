@@ -2,7 +2,7 @@
 // confirmar nem o que perder ao fechar.
 
 import { el, replaceChildren } from "./dom";
-import { clearRecent, toFailure } from "./ipc";
+import { clearRecent, openDefaultApps, toFailure } from "./ipc";
 import { changeSettings, type Settings, settings } from "./settings";
 import { button, modal, toast } from "./ui";
 
@@ -58,6 +58,7 @@ export function showSettings(historyErased: () => void): void {
       toggle("attachments", "notice", "Avisar quando o documento tem anexos"),
     ]),
     linksSection(),
+    defaultReaderSection(),
     privacySection(body, historyErased),
   );
   footer.append(button({ label: "Fechar", variant: "primary", onClick: close }));
@@ -95,6 +96,34 @@ function linksSection(): HTMLElement {
   };
   render();
   return section("Links", LINKS_NOTE, [list]);
+}
+
+/** Só o Windows muda o leitor padrão: daqui se vai à tela dele. */
+function defaultReaderSection(): HTMLElement {
+  const open = async (): Promise<void> => {
+    try {
+      await openDefaultApps();
+    } catch (error) {
+      toast("error", toFailure(error).message);
+    }
+  };
+  return section("Leitor padrão", null, [
+    el("div", { class: "settings-row" }, [
+      el("span", { class: "settings-text" }, [
+        el("span", { text: "Abrir com o Violeta os PDFs do computador" }),
+        el("span", {
+          class: "settings-hint",
+          text: "O Windows mostra a tela dele, e a escolha é feita lá.",
+        }),
+      ]),
+      button({
+        label: "Tornar padrão",
+        variant: "soft",
+        size: "sm",
+        onClick: () => void open(),
+      }),
+    ]),
+  ]);
 }
 
 /** O que o app guarda sobre a leitura: desligar também apaga. */

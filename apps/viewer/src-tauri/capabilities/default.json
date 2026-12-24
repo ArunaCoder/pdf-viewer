@@ -41,6 +41,7 @@
     "allow-close-window",
     "allow-list-signatures",
     "allow-update-settings",
+    "allow-open-default-apps",
     "allow-about"
   ]
 }

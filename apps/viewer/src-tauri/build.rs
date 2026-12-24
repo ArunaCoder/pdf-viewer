@@ -42,6 +42,7 @@ const COMMANDS: &[&str] = &[
     "close_window",
     "list_signatures",
     "update_settings",
+    "open_default_apps",
     "about",
 ];
 

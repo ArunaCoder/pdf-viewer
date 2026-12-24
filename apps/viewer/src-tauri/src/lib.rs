@@ -20,6 +20,7 @@
 
 mod about;
 mod closing;
+mod default_app;
 mod documents;
 mod error;
 mod failure;

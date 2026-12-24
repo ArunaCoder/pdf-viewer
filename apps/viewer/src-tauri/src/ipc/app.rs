@@ -6,7 +6,7 @@ use tauri::{AppHandle, Runtime};
 use super::dto::AboutDto;
 use super::{blocking, state_of};
 use crate::error::IpcError;
-use crate::{about, window};
+use crate::{about, default_app, window};
 
 /// Muda as preferências de `changes`, na forma `{ grupo: { nome: valor } }`. A que não pôde ser
 /// gravada vale até o app fechar, e a falha diz isso.
@@ -22,6 +22,12 @@ pub async fn update_settings<R: Runtime>(changes: Map<String, Value>, app: AppHa
         updated
     })
     .await
+}
+
+/// Abre a tela do Windows em que a pessoa escolhe o leitor padrão de PDF.
+#[tauri::command]
+pub async fn open_default_apps<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcError> {
+    blocking(move || default_app::show_system_page(&app)).await
 }
 
 /// As versões do app e do que está embaixo dele.
