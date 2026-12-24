@@ -700,7 +700,8 @@ export class App {
   private returnToDocument(event: MouseEvent): void {
     if (event.detail === 0) return;
     const target = event.target as Element;
-    if (target.closest(".thumb, .outline-item") && !target.closest(".outline-toggle")) {
+    const goes = target.closest(".thumb, .outline-item, .find-result");
+    if (goes && !target.closest(".outline-toggle")) {
       this.active?.focus();
     }
   }

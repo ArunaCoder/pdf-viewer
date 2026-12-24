@@ -63,14 +63,18 @@ export async function confirmOpen(attachment: Attachment, risk: OpenRisk): Promi
 }
 
 /**
- * O que fazer, ao salvar todos, com os anexos que executam código: salvar também, deixá-los
- * de fora ou, com `null`, desistir. `others` é quantos anexos há além deles.
+ * O que fazer, ao salvar vários, com os anexos que executam código: salvar também, deixá-los
+ * de fora ou, com `null`, desistir. `others` é quantos vão além deles.
  */
 export function askAboutBlocked(
   blocked: Attachment[],
   others: number,
 ): Promise<"include" | "skip" | null> {
-  const include = { label: "Salvar todos", answer: "include" as const };
+  const alone = blocked.length === 1 && others === 0;
+  const include = {
+    label: alone ? "Salvar mesmo assim" : "Salvar todos",
+    answer: "include" as const,
+  };
   const skip = {
     label: others === 1 ? "Salvar só o outro" : "Salvar só os outros",
     answer: "skip" as const,
@@ -84,7 +88,7 @@ export function askAboutBlocked(
       }),
       el("p", {
         class: "modal-text",
-        text: "Salvar não executa nada. Antes de abrir um arquivo desses, verifique-o com o antivírus.",
+        text: "Salvar não executa nada. Antes de abrir um arquivo assim, verifique-o com o antivírus.",
       }),
     ],
     others > 0 ? [include, skip] : [include, { label: "Cancelar", answer: null }],

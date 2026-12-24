@@ -6,7 +6,7 @@
 import type { OpenPdf } from "./assembly";
 import { AttachmentsPanel } from "./attachments";
 import { copyDocumentText } from "./copy";
-import { askPassword, showProperties } from "./dialogs";
+import { askPassword } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
 import { el } from "./dom";
@@ -29,9 +29,11 @@ import {
 } from "./ipc";
 import { linkText } from "./link-text";
 import { linkEventBus, Navigation } from "./navigation";
+import { NO_WISHES, openingWishes } from "./opening-wishes";
 import { watchPageFailures } from "./page-failures";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import { isInternalLink } from "./page-link";
+import { heightInArea } from "./page-point";
 import {
   createL10n,
   type EventBus,
@@ -45,11 +47,13 @@ import {
   viewerLib,
 } from "./pdfjs";
 import { printDocument } from "./print";
+import { showProperties } from "./properties";
 import { ReadingMemory } from "./reading-memory";
 import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
 import { settings } from "./settings";
 import { Sidebar } from "./sidebar";
+import { MATCHES } from "./sidebar-sections";
 import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
 import { modeName, SCROLL_MODES, SPREAD_MODES } from "./view-modes";
@@ -72,6 +76,8 @@ export interface ViewState {
   sidebarOpen: boolean;
   /** A barra lateral está à vista. */
   sidebarShown: boolean;
+  /** O `id` da seção que a barra lateral mostra, ou mostraria se estivesse aberta. */
+  sidebarSection: string | null;
   drawerOpen: boolean;
   nightMode: boolean;
   attachmentCount: number | null;
@@ -111,7 +117,7 @@ export class DocumentView {
   private readonly gestures: Gestures;
   private readonly memory: ReadingMemory;
   private readonly l10n = createL10n();
-  private readonly panel: AttachmentsPanel;
+  readonly panel: AttachmentsPanel;
   private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
   private readonly signatureNotice = new SignatureNotice(() => void this.showSignatures());
@@ -124,6 +130,8 @@ export class DocumentView {
   private loading: Promise<void> | null = null;
   /** Se a pessoa quer o painel lateral, que numa janela estreita começa fechado mesmo assim. */
   private sidebarWanted: boolean;
+  /** Se já se sabe como o painel de anexos fica: a pessoa mexeu nele, agora ou da última vez. */
+  private drawerSettled: boolean;
   /** Se o Rust ainda espera saber que o documento apareceu. */
   private unannounced = true;
   private destroyed = false;
@@ -146,16 +154,21 @@ export class DocumentView {
     });
     this.search = new DocumentFind(this.eventBus, this.linkService, {
       visible: () => this.foreground.active,
-      changed: () => this.host.changed(this),
+      changed: () => {
+        this.sidebar?.searchChanged();
+        this.host.changed(this);
+      },
       firstMatch: () => {
         this.setHasText(true);
         this.navigation.leave();
       },
+      searched: () => this.sidebar?.searchChanged(),
     });
     this.findOptions = this.search.options;
     const { reading } = settings();
     const { view } = info;
     this.sidebarWanted = view?.sidebar ?? reading.sidebar;
+    this.drawerSettled = view !== null;
     this.state = {
       loaded: false,
       page: 1,
@@ -170,7 +183,8 @@ export class DocumentView {
       spreadMode: SPREAD_MODES[view?.spreadMode ?? reading.spreadMode],
       sidebarOpen: this.sidebarWanted && window.innerWidth >= 1100,
       sidebarShown: false,
-      drawerOpen: false,
+      sidebarSection: null,
+      drawerOpen: view?.drawer ?? false,
       nightMode: reading.nightMode,
       attachmentCount: null,
       attachmentsFailed: false,
@@ -209,6 +223,7 @@ export class DocumentView {
     this.root = el("section", { class: "workspace", dataset: { doc: String(info.id) } }, [
       this.sidebarSlot,
       el("div", { class: "viewer-wrap" }, [this.signatureNotice.root, this.area.root]),
+      this.panel.announcement,
       this.panel.root,
     ]);
 
@@ -273,12 +288,15 @@ export class DocumentView {
         });
       };
       const pdf = await task.promise;
+      const wishes = this.info.view ? NO_WISHES : await openingWishes(pdf);
       if (this.destroyed) {
         void pdf.loadingTask.destroy();
         return;
       }
       this.pdf = pdf;
       this.saver.attach(pdf);
+      if (wishes.page !== null) this.memory.startAt(wishes.page);
+      this.state.spreadMode = wishes.spreadMode ?? this.state.spreadMode;
       watchPageFailures(pdf, this.viewer, this.eventBus);
       this.viewer.setDocument(pdf);
       // A primeira página ilegível falha aqui, depois de o documento já ter sido aceito.
@@ -291,13 +309,23 @@ export class DocumentView {
       this.loadingNote.remove();
       this.sidebar = new Sidebar(pdf, {
         goToPage: (page) => this.goToPage(page),
-        goToDestination: (dest) => void this.linkService.goToDestination(dest as string),
+        goToDestination: (dest) => this.linkService.goToDestination(dest as string),
         openLink: (url, label) => void this.openLink(url, label),
+        heightOf: (point) => heightInArea(this.container, this.viewer, point),
+        search: this.search,
+        hasText: () => this.state.hasText,
+        pageName: (page) => labelOf(this.pageLabels, page) ?? String(page),
+        goToMatch: (index) => this.goToMatch(index),
+        sectionChanged: (id) => {
+          this.state.sidebarSection = id;
+          this.host.changed(this);
+        },
         // O visualizador solta os dados da página, se não a estiver mostrando.
         thumbnailRendered: (pageNumber, pdfPage) =>
           this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
       });
       this.sidebarSlot.append(this.sidebar.root);
+      if (this.search.state.status !== "idle") this.sidebar.searchStarted();
       this.sidebar.setOpen(this.state.sidebarShown);
       this.host.changed(this);
       if (this.container.clientWidth === 0) this.announce();
@@ -353,6 +381,7 @@ export class DocumentView {
   /** O leitor de tela, que não vê a página, fica sabendo que não há texto nela. */
   private setHasText(found: boolean): void {
     this.state.hasText = found;
+    this.sidebar?.searchChanged();
     if (found) this.container.removeAttribute("aria-description");
     else {
       this.container.setAttribute(
@@ -369,8 +398,12 @@ export class DocumentView {
       this.panel.setListing(listing);
       this.state.attachmentCount = listing.attachments.length;
       this.state.attachmentsFailed = listing.incomplete && listing.attachments.length === 0;
-      if (listing.attachments.length > 0 && settings().attachments.notice) {
-        const count = listing.attachments.length;
+      const count = listing.attachments.length;
+      if (listing.openPanel && count > 0 && !this.drawerSettled) {
+        this.setDrawer(true);
+        this.panel.announceOpening();
+      }
+      if (count > 0 && !this.state.drawerOpen && settings().attachments.notice) {
         this.dismissNotice = toast(
           "info",
           `${this.info.name} tem ${count === 1 ? "1 anexo" : `${count} anexos`}.`,
@@ -477,6 +510,7 @@ export class DocumentView {
       scrollMode: modeName(SCROLL_MODES, scrollMode),
       spreadMode: modeName(SPREAD_MODES, spreadMode),
       sidebar: this.sidebarWanted,
+      drawer: this.state.drawerOpen,
     };
   }
 
@@ -501,6 +535,7 @@ export class DocumentView {
       this.sidebar?.markCurrent(pageNumber);
       this.host.changed(this);
     });
+    bus.on("updateviewarea", () => this.sidebar?.readingMoved());
     bus.on("scalechanging", ({ scale, presetValue }: { scale: number; presetValue?: string }) => {
       this.state.scale = scale;
       this.state.scaleValue = presetValue ?? String(scale);
@@ -648,11 +683,45 @@ export class DocumentView {
   }
 
   find(query: string, options: { again: boolean; previous: boolean }): void {
-    this.search.run(query, options);
+    this.withSearch(() => this.search.run(query, options));
   }
 
   clearFind(): void {
-    this.search.clear();
+    this.withSearch(() => this.search.clear());
+  }
+
+  setFindOption(name: keyof FindOptions, value: boolean): void {
+    this.search.setOption(name, value);
+  }
+
+  /** Faz `change` na busca, e a barra lateral mostra as ocorrências enquanto houver uma. */
+  private withSearch(change: () => void): void {
+    const before = this.search.state.status === "idle";
+    change();
+    const after = this.search.state.status === "idle";
+    if (after && !before) this.sidebar?.searchCleared();
+    // No documento digitalizado não há o que listar, e a barra diz isso.
+    else if (before && !after && this.state.hasText !== false) this.sidebar?.searchStarted();
+  }
+
+  private goToMatch(index: number): void {
+    const match = this.search.results.at(index);
+    if (match && match.page + 1 !== this.state.page) this.navigation.leave();
+    this.search.goTo(index);
+  }
+
+  /** Abre a barra lateral na lista de ocorrências, ou a fecha, se é a lista que está à vista. */
+  toggleMatches(): void {
+    const shown = this.state.sidebarShown && this.state.sidebarSection === MATCHES;
+    if (!shown) this.sidebar?.sections.show(MATCHES);
+    this.setSidebar(!shown);
+  }
+
+  /** Leva o foco à lista de ocorrências, se houver alguma. */
+  focusMatches(): void {
+    if (this.search.results.total === 0) return;
+    if (!this.state.sidebarShown) this.setSidebar(true);
+    this.sidebar?.focusMatches();
   }
 
   /** Copia o texto do documento inteiro, inclusive o das páginas ainda não desenhadas. */
@@ -683,6 +752,8 @@ export class DocumentView {
     // Com a gaveta aberta, o convite para abri-la sobra.
     if (open) this.dismissNotice?.();
     this.state.drawerOpen = open;
+    this.drawerSettled = true;
+    this.memory.changed();
     this.applyLayout();
   }
 
@@ -713,8 +784,11 @@ export class DocumentView {
   }
 
   async properties(): Promise<void> {
-    const { name, path, size } = this.info;
-    if (this.pdf && size !== null) await showProperties(this.pdf, name, path, size);
+    const { pdf, signatures, info } = this;
+    const { name, path, size } = info;
+    if (!pdf || size === null) return;
+    const password = this.password !== null;
+    await showProperties({ pdf, name, path, size, password, signatures });
   }
 
   /** Seleciona o documento inteiro, com as páginas ainda não desenhadas, e nada da casca. */
@@ -762,6 +836,7 @@ export class DocumentView {
     this.fit.destroy();
     this.gestures.destroy();
     this.sidebar?.destroy();
+    this.panel.destroy();
     this.viewer.cleanup();
     this.viewer.setDocument(null);
     this.linkService.setDocument(null);

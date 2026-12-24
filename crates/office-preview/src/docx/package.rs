@@ -39,6 +39,8 @@ pub struct Relationships {
     /// O alvo de cada relação interna, pelo `r:id`: o caminho da parte dentro do ZIP. A
     /// relação externa não entra, porque nada de fora do arquivo é buscado.
     by_id: HashMap<String, String>,
+    /// O endereço de cada link para fora do documento, que só se mostra.
+    links: HashMap<String, String>,
     /// O alvo da primeira relação interna de cada tipo, pelo último segmento da URI dele
     /// (`image`, `styles`).
     by_kind: HashMap<String, String>,
@@ -68,11 +70,14 @@ impl Relationships {
             else {
                 continue;
             };
+            let kind = kind.rsplit('/').next().unwrap_or(kind).to_owned();
             if attr(node, "TargetMode").is_some_and(|mode| mode.eq_ignore_ascii_case("External")) {
+                if kind == "hyperlink" {
+                    relationships.links.insert(id.to_owned(), target.to_owned());
+                }
                 continue;
             }
             let target = resolve_path(base, target);
-            let kind = kind.rsplit('/').next().unwrap_or(kind).to_owned();
             relationships.by_kind.entry(kind).or_insert_with(|| target.clone());
             relationships.by_id.insert(id.to_owned(), target);
         }
@@ -82,6 +87,11 @@ impl Relationships {
     /// O alvo da relação interna `id`.
     pub fn target(&self, id: &str) -> Option<&str> {
         self.by_id.get(id).map(String::as_str)
+    }
+
+    /// O endereço do link `id`, se ele leva para fora do documento.
+    pub fn link(&self, id: &str) -> Option<&str> {
+        self.links.get(id).map(String::as_str)
     }
 
     /// O alvo da primeira relação interna do tipo `kind`.

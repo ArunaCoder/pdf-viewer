@@ -166,6 +166,9 @@ pub enum Inline {
     PageNumber,
     /// O total de páginas, num cabeçalho ou rodapé.
     PageCount,
+    /// O endereço do link que acabou aqui, quando o texto dele não o diz: quem lê a prévia
+    /// não tem onde passar o mouse para saber aonde o "clique aqui" leva.
+    LinkTarget(String),
     /// O lugar de algo que a prévia não mostra.
     Omitted(Omission),
 }

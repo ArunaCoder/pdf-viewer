@@ -5,6 +5,7 @@ import {
   integrityNote,
   missingNote,
   nameList,
+  relationshipLabel,
   riskNote,
   savedNotice,
 } from "./attachment-notes";
@@ -141,6 +142,16 @@ describe("missingNote", () => {
     expect(missingNote(partial)).toContain("pode estar incompleta");
     // O PDF que passa dos limites de leitura pode estar perfeito.
     expect(missingNote(partial)).not.toContain("danificad");
+  });
+});
+
+describe("relationshipLabel", () => {
+  it("traduz o que o padrão define, cala o que não diz nada e mostra o resto como veio", () => {
+    expect(relationshipLabel("Source")).toBe("Arquivo de origem");
+    expect(relationshipLabel("Unspecified")).toBeNull();
+    expect(relationshipLabel(null)).toBeNull();
+    expect(relationshipLabel("ACME_Anexo")).toBe("ACME_Anexo");
+    expect(relationshipLabel("constructor"), "nome herdado de objeto").toBe("constructor");
   });
 });
 

@@ -183,6 +183,55 @@ fn content_controls_and_wrappers_never_hide_their_text() -> TestResult {
 }
 
 #[test]
+fn a_link_says_where_it_goes_when_its_text_does_not() -> TestResult {
+    let relation = |id: &str, target: &str| {
+        format!(r#"<Relationship Id="{id}" Type="{REL}/hyperlink" Target="{target}" TargetMode="External"/>"#)
+    };
+    let link = |id: &str, text: &str| {
+        format!(r#"<w:hyperlink r:id="{id}"><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:hyperlink>"#)
+    };
+    let long = format!("https://exemplo.gov.br/{}", "a".repeat(400));
+    let rels = [
+        relation("site", "https://www.exemplo.gov.br/"),
+        relation("falso", "http://exemplo.gov.br.ataque.invalido"),
+        relation("mail", "mailto:ouvidoria@exemplo.gov.br"),
+        relation("inverte", "https://a.invalido/\u{202E}fdp"),
+        relation("longo", &long),
+    ]
+    .concat();
+    let body = [
+        format!(
+            "<w:p><w:r><w:t>Veja </w:t></w:r>{}<w:r><w:t>.</w:t></w:r></w:p>",
+            link("site", "o edital")
+        ),
+        format!("<w:p>{}</w:p>", link("site", "WWW.exemplo.gov.br")),
+        format!("<w:p>{}</w:p>", link("mail", "ouvidoria@exemplo.gov.br")),
+        format!("<w:p>{}</w:p>", link("falso", "exemplo.gov.br")),
+        format!("<w:p>{}</w:p>", link("inverte", "nota")),
+        format!("<w:p>{}</w:p>", link("site", "")),
+        r#"<w:p><w:hyperlink w:anchor="clausula"><w:r><w:t>cláusula 2</w:t></w:r></w:hyperlink></w:p>"#.to_owned(),
+        format!("<w:p>{}</w:p>", link("longo", "longo")),
+    ]
+    .concat();
+    let preview = preview(&docx(&body, &rels, &[])?)?;
+    let shown = lines(&preview.blocks);
+    assert_eq!(
+        shown[..7],
+        [
+            "Veja o edital <https://www.exemplo.gov.br/>.",
+            "WWW.exemplo.gov.br",
+            "ouvidoria@exemplo.gov.br",
+            "exemplo.gov.br <http://exemplo.gov.br.ataque.invalido>",
+            "nota <https://a.invalido/fdp>",
+            "",
+            "cláusula 2",
+        ]
+    );
+    assert!(shown[7].ends_with("aaa…>") && shown[7].len() < 230, "{}", shown[7]);
+    Ok(())
+}
+
+#[test]
 fn alternate_content_takes_the_branch_that_can_be_read() -> TestResult {
     let text = |text: &str| format!("<w:t>{text}</w:t>");
     let run = |choice: &str, requires: &str, fallback: &str| {

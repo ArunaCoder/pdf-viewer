@@ -41,8 +41,10 @@ export interface PageSpec {
 
 export interface OutlineEntry {
   title: string;
-  /** A página a que o item leva, ou `url`, o endereço de fora. */
+  /** Sem página nem `url`, o endereço de fora, o item é só um título. */
   page?: number;
+  /** A altura do destino na página, na régua do PDF; sem ela, a página inteira. */
+  top?: number;
   url?: string;
   children?: OutlineEntry[];
 }
@@ -50,9 +52,19 @@ export interface OutlineEntry {
 export interface PdfSpec {
   pages: PageSpec[];
   outline?: OutlineEntry[];
+  /** O que o documento pede para mostrar ao abrir, por exemplo `UseOutlines`. */
+  pageMode?: string;
+  /** A disposição das páginas que ele pede, por exemplo `TwoPageLeft`. */
+  pageLayout?: string;
+  /** O que ele pede para fazer ao abrir: ir a uma página, ou a ação já escrita. */
+  openAction?: { page: number } | string;
   /** O dicionário `/PageLabels` já escrito, por exemplo `<< /Nums [0 << /S /r >>] >>`. */
   pageLabels?: string;
   title?: string;
+  /** Os metadados XMP, como eles vão no arquivo. */
+  xmp?: string;
+  /** Mais entradas do catálogo, já escritas, por exemplo `/Lang (pt-BR)`. */
+  catalog?: string;
   /** Os nomes dos arquivos anexados ao documento. */
   attachments?: string[];
   /** Traz uma camada que o próprio documento manda esconder. */
@@ -163,6 +175,22 @@ function documentEntries(table: ObjectTable, spec: PdfSpec): string[] {
     const layer = table.add("<< /Type /OCG /Name (Rascunho) >>");
     parts.push(`/OCProperties << /OCGs [${layer} 0 R] /D << /OFF [${layer} 0 R] >> >>`);
   }
+  if (spec.xmp) {
+    parts.push(`/Metadata ${table.add(stream(spec.xmp, "/Type /Metadata /Subtype /XML"))} 0 R`);
+  }
+  if (spec.catalog) parts.push(spec.catalog);
+  return parts;
+}
+
+/** O que `spec` põe no catálogo sobre como o documento se abre. */
+function openingEntries(spec: PdfSpec, pageIds: number[]): string[] {
+  const parts: string[] = [];
+  if (spec.pageMode) parts.push(`/PageMode /${spec.pageMode}`);
+  if (spec.pageLayout) parts.push(`/PageLayout /${spec.pageLayout}`);
+  if (typeof spec.openAction === "string") parts.push(`/OpenAction ${spec.openAction}`);
+  else if (spec.openAction) {
+    parts.push(`/OpenAction [${pageIds[spec.openAction.page - 1]} 0 R /XYZ null null 4]`);
+  }
   return parts;
 }
 
@@ -179,13 +207,12 @@ function outlineLevel(
 ): { first: number; last: number } {
   const ids = entries.map(() => table.reserve());
   entries.forEach((entry, index) => {
-    const parts = [
-      `/Title ${literal(entry.title)}`,
-      `/Parent ${parent} 0 R`,
-      entry.url === undefined
-        ? `/Dest [${pageIds[(entry.page ?? 1) - 1]} 0 R /Fit]`
-        : `/A << /S /URI /URI ${literal(entry.url)} >>`,
-    ];
+    const parts = [`/Title ${literal(entry.title)}`, `/Parent ${parent} 0 R`];
+    if (entry.page !== undefined) {
+      const kind = entry.top === undefined ? "/Fit" : `/XYZ 0 ${entry.top} null`;
+      parts.push(`/Dest [${pageIds[entry.page - 1]} 0 R ${kind}]`);
+    }
+    if (entry.url !== undefined) parts.push(`/A << /S /URI /URI ${literal(entry.url)} >>`);
     if (index > 0) parts.push(`/Prev ${ids[index - 1]} 0 R`);
     if (index < ids.length - 1) parts.push(`/Next ${ids[index + 1]} 0 R`);
     const own = ids[index] ?? 0;
@@ -265,7 +292,11 @@ export function buildPdf(spec: PdfSpec): Buffer {
   });
   const kids = pageIds.map((id, index) => `${spec.pages[index]?.missing ? 9999 : id} 0 R`);
   table.set(tree, `<< /Type /Pages /Count ${pageIds.length} /Kids [${kids.join(" ")}] >>`);
-  const parts = [`/Type /Catalog /Pages ${tree} 0 R`, ...documentEntries(table, spec)];
+  const parts = [
+    `/Type /Catalog /Pages ${tree} 0 R`,
+    ...documentEntries(table, spec),
+    ...openingEntries(spec, pageIds),
+  ];
   if (spec.outline && spec.outline.length > 0) {
     const outline = table.reserve();
     const { first, last } = outlineLevel(table, spec.outline, outline, pageIds);

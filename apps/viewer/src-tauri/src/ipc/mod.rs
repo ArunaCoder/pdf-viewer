@@ -64,7 +64,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         attachments::verify_attachment,
         attachments::open_attachment_as_document,
         attachments::save_attachment,
-        attachments::save_all_attachments,
+        attachments::save_attachments,
         attachments::open_attachment_externally,
         saving::save_document,
         saving::save_edited_copy,

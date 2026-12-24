@@ -314,6 +314,8 @@ function renderInline(inline: DocumentInline, context: Context): Node | string |
       return renderPlace("nº da página");
     case "page_count":
       return renderPlace("total de páginas");
+    case "link_target":
+      return el("span", { class: "doc-link-target", text: ` (${inline.address})` });
     case "omitted":
       return renderPlace(OMISSIONS[inline.kind]?.place ?? UNKNOWN_NUMBER);
   }
