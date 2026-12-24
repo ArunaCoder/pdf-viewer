@@ -72,7 +72,12 @@ const SAVING = "Salvando…";
 export class DocumentSaver {
   private pdf: EditablePdf | null = null;
   private running: Promise<SaveOutcome> | null = null;
-  private asking = false;
+  /** A gravação em curso é a de uma cópia que a pessoa pediu. */
+  private copying = false;
+  /** Já há uma gravação esperando a que está em curso: um pedido a mais vai nela. */
+  private queued = false;
+  /** O fechamento está perguntando ou gravando. */
+  private closing = false;
   /** Há alteração que não está em arquivo nenhum. */
   private unsaved = false;
   /** Há alteração que o arquivo original ainda não tem — uma cópia não a leva para lá. */
@@ -95,6 +100,11 @@ export class DocumentSaver {
 
   get saving(): boolean {
     return this.running !== null;
+  }
+
+  /** Cresce a cada alteração: dois valores iguais são o mesmo documento. */
+  get revision(): number {
+    return this.changes;
   }
 
   /** Se há o que salvar: alteração por salvar, ou uma que está só numa cópia. */
@@ -141,15 +151,33 @@ export class DocumentSaver {
     this.setUnsavedState(false);
   }
 
-  /** O Ctrl+S: grava no arquivo original o que falta nele; sem isso a fazer, salva cópia. */
+  /**
+   * O Ctrl+S: grava no arquivo original o que falta nele; sem isso a fazer, salva cópia.
+   *
+   * Pedido no meio de uma gravação, espera por ela e grava de novo o que ela não levou.
+   */
   save(): Promise<SaveOutcome> {
-    return this.running ?? this.run(() => this.saveOriginalOrCopy());
+    const current = this.running;
+    if (current === null) return this.run(() => this.saveOriginalOrCopy());
+    if (this.queued) return current;
+    this.queued = true;
+    const afterCopy = this.copying;
+    return this.run(async () => {
+      const outcome = await current;
+      this.queued = false;
+      // O que a pessoa respondeu na gravação em curso vale também para este pedido.
+      const missing = afterCopy ? this.canSave : outcome === "saved" && this.unsaved;
+      return missing ? this.saveOriginalOrCopy() : outcome;
+    });
   }
 
   /** O Ctrl+Shift+S: grava onde a pessoa escolher, depois da gravação em curso, se houver. */
   async saveCopy(): Promise<SaveOutcome> {
     while (this.running) await this.running;
-    return this.run(() => this.copy());
+    this.copying = true;
+    return this.run(() => this.copy()).finally(() => {
+      this.copying = false;
+    });
   }
 
   /**
@@ -157,17 +185,23 @@ export class DocumentSaver {
    * perda aceita pela pessoa.
    */
   async confirmClose(): Promise<boolean> {
-    await this.running;
+    while (this.running) await this.running;
     if (!this.unsaved) return true;
     // A pergunta já está na tela, vinda de outro gesto: é ela que decide.
-    if (this.asking) return false;
-    this.asking = true;
+    if (this.closing) return false;
+    this.closing = true;
     try {
-      const answer = await this.askToSave();
-      if (answer === "discard") return true;
-      return answer === "save" && (await this.save()) === "saved";
+      let answer = await this.askToSave();
+      while (answer === "save") {
+        if ((await this.save()) !== "saved") return false;
+        if (!this.unsaved) return true;
+        // Dá para digitar enquanto se grava, e isso também tem de ir. No original, vai sem
+        // perguntar de novo; a cópia pede um lugar, e abrir o seletor outra vez pede um motivo.
+        if (!this.goesToOriginal) answer = await this.askToSave();
+      }
+      return answer === "discard";
     } finally {
-      this.asking = false;
+      this.closing = false;
     }
   }
 
@@ -194,7 +228,8 @@ export class DocumentSaver {
 
   private run(work: () => Promise<SaveOutcome>): Promise<SaveOutcome> {
     const running = work().finally(() => {
-      this.running = null;
+      // A gravação que esperava por esta já tomou o lugar dela.
+      if (this.running === running) this.running = null;
       this.host.changed();
     });
     this.running = running;
@@ -240,8 +275,20 @@ export class DocumentSaver {
     }
     if (written === null) return "failed";
     this.wroteOriginal(written.edited);
-    toast("success", `Alterações salvas em ${this.info.name}.`);
+    this.announceSaved();
     return "saved";
+  }
+
+  /** O aviso de que está tudo salvo — e só então: o que ficou de fora é dito, ou já vai. */
+  private announceSaved(): void {
+    if (!this.unsaved) {
+      toast("success", `Alterações salvas em ${this.info.name}.`);
+    } else if (!this.queued && !this.closing) {
+      toast(
+        "warning",
+        `${this.info.name} foi salvo, menos o que você alterou durante a gravação. Salve de novo para incluir.`,
+      );
+    }
   }
 
   private wroteOriginal(edited: Edited): void {
@@ -375,14 +422,13 @@ export class WindowCloser<View extends ClosableView> {
     if (this.closing) return;
     this.closing = true;
     try {
-      const active = this.active();
-      const unsaved = this.views().filter(({ saver }) => saver.modified);
-      // O da tela primeiro: se ele já está com uma pergunta aberta, é ela que se responde, sem
-      // outra por cima.
-      unsaved.sort((one, other) => Number(other === active) - Number(one === active));
-      for (const view of unsaved) {
+      // O que a pessoa já decidiu perder, e em que estado do documento: o que ela alterar
+      // depois, enquanto outro é gravado, é outra pergunta.
+      const decided = new Map<View, number>();
+      for (let view = this.pending(decided); view; view = this.pending(decided)) {
         if (view !== this.active()) this.activate(view);
         if (!(await view.saver.confirmClose())) return;
+        decided.set(view, view.saver.revision);
       }
       await closeWindow();
     } catch (error) {
@@ -390,5 +436,16 @@ export class WindowCloser<View extends ClosableView> {
     } finally {
       this.closing = false;
     }
+  }
+
+  /**
+   * O próximo documento a perguntar. O da tela primeiro: se ele já está com uma pergunta
+   * aberta, é ela que se responde, sem outra por cima.
+   */
+  private pending(decided: ReadonlyMap<View, number>): View | undefined {
+    const unsaved = this.views().filter(
+      (view) => view.saver.modified && decided.get(view) !== view.saver.revision,
+    );
+    return unsaved.find((view) => view === this.active()) ?? unsaved[0];
   }
 }

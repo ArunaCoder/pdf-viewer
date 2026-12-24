@@ -73,6 +73,23 @@ function setup(path: string | null = "C:\\Documentos\\a.pdf", signed: SignedStat
   return { info, host, saver, pdf };
 }
 
+/** Um disco em que cada gravação do original espera o teste mandar terminar. */
+function slowDisk() {
+  const contents: string[] = [];
+  let finish = (): void => undefined;
+  rust.saveDocument.mockImplementation((_: number, bytes: Uint8Array) => {
+    contents.push(text(bytes));
+    return new Promise((resolve) => {
+      finish = () => resolve({ path: "C:\\Documentos\\a.pdf" });
+    });
+  });
+  return {
+    contents,
+    writing: (count: number) => vi.waitFor(() => expect(contents).toHaveLength(count)),
+    finish: () => finish(),
+  };
+}
+
 const text = (bytes: unknown): string => new TextDecoder().decode(bytes as Uint8Array);
 const saved: SavedFile = { path: "D:\\copia.pdf" };
 
@@ -230,6 +247,53 @@ describe("salvar", () => {
   });
 });
 
+describe("salvar durante uma gravação", () => {
+  it("o segundo pedido leva o que se digitou depois do primeiro, e só então está tudo salvo", async () => {
+    const { saver, pdf } = setup();
+    const disk = slowDisk();
+    pdf.fill("nome", "Ana");
+    const first = saver.save();
+    await disk.writing(1);
+    pdf.fill("nome", "Ana Lima");
+    const second = saver.save();
+    const third = saver.save();
+    disk.finish();
+    expect(await first).toBe("saved");
+    await disk.writing(2);
+    expect(toast, "ainda falta o que veio depois").not.toHaveBeenCalled();
+    disk.finish();
+    expect(await Promise.all([second, third])).toEqual(["saved", "saved"]);
+
+    expect(disk.contents).toEqual(["Ana", "Ana Lima"]);
+    expect(saver.modified).toBe(false);
+    expect(saver.saving).toBe(false);
+    expect(toast.mock.calls).toEqual([["success", "Alterações salvas em a.pdf."]]);
+  });
+
+  it("sem segundo pedido, o que ficou de fora é dito", async () => {
+    const { saver, pdf } = setup();
+    const disk = slowDisk();
+    pdf.fill("nome", "Ana");
+    const saving = saver.save();
+    await disk.writing(1);
+    pdf.fill("nome", "Ana Lima");
+    disk.finish();
+    expect(await saving).toBe("saved");
+    expect(disk.contents).toEqual(["Ana"]);
+    expect(saver.modified).toBe(true);
+    expect(toast.mock.calls).toEqual([["warning", expect.stringContaining("Salve de novo")]]);
+  });
+
+  it("pedido durante a cópia, grava no original mesmo sem alteração nova", async () => {
+    const { saver, pdf } = setup();
+    pdf.fill("nome", "Ana");
+    await Promise.all([saver.saveCopy(), saver.save()]);
+    expect(rust.saveEditedCopy).toHaveBeenCalledTimes(1);
+    expect(rust.saveDocument).toHaveBeenCalledTimes(1);
+    expect(saver.canSave).toBe(false);
+  });
+});
+
 describe("documento assinado", () => {
   it.each(["signed", "unknown"] as const)(
     "pergunta antes de gravar no original (%s)",
@@ -267,6 +331,37 @@ describe("fechar", () => {
     ask.mockResolvedValue("save");
     rust.saveEditedCopy.mockResolvedValue(null);
     expect(await saver.confirmClose()).toBe(false);
+    expect(saver.modified).toBe(true);
+  });
+
+  it("o que se digita enquanto o fechamento salva também vai para o arquivo", async () => {
+    const { saver, pdf } = setup();
+    const disk = slowDisk();
+    pdf.fill("nome", "Ana");
+    ask.mockResolvedValue("save");
+    const closing = saver.confirmClose();
+    await disk.writing(1);
+    pdf.fill("nome", "Ana Lima");
+    disk.finish();
+    await disk.writing(2);
+    disk.finish();
+    expect(await closing).toBe(true);
+    expect(disk.contents).toEqual(["Ana", "Ana Lima"]);
+    expect(saver.modified).toBe(false);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("a cópia pergunta de novo pelo que se digitou enquanto ela era gravada", async () => {
+    const { saver, pdf } = setup(null);
+    pdf.fill("nome", "Ana");
+    ask.mockResolvedValueOnce("save").mockResolvedValueOnce(null);
+    rust.saveEditedCopy.mockImplementation(async () => {
+      pdf.fill("nome", "Ana Lima");
+      return saved;
+    });
+    expect(await saver.confirmClose(), "cancelar a segunda pergunta mantém a aba").toBe(false);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(rust.saveEditedCopy).toHaveBeenCalledTimes(1);
     expect(saver.modified).toBe(true);
   });
 
@@ -310,6 +405,34 @@ describe("fechar a janela", () => {
     ask.mockResolvedValue("save");
     await closer.run();
     expect(rust.saveDocument).toHaveBeenCalledTimes(2);
+    expect(rust.closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("a alteração feita num documento já resolvido, enquanto outro grava, é outra pergunta", async () => {
+    const [one, two] = [setup(), setup()];
+    one.pdf.fill("nome", "Ana");
+    two.pdf.fill("nome", "Bruno");
+    const closer = new WindowCloser(
+      () => [one, two],
+      () => one,
+      () => undefined,
+    );
+    const answers: string[] = [];
+    ask.mockImplementation(async () => {
+      const answer = answers.length === 1 ? "save" : "discard";
+      answers.push(answer);
+      return answer;
+    });
+    rust.saveDocument.mockImplementation(async () => {
+      one.saver.touch();
+      return { path: "C:\\Documentos\\a.pdf" };
+    });
+    await closer.run();
+    expect(answers, "o primeiro, o segundo e o primeiro outra vez").toEqual([
+      "discard",
+      "save",
+      "discard",
+    ]);
     expect(rust.closeWindow).toHaveBeenCalledTimes(1);
   });
 });

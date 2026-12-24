@@ -330,6 +330,38 @@ test("salvar ao fechar grava e fecha; se a gravação não acontece, a aba fica"
   await expect(field(app, "nome")).toHaveValue("Bruno");
 });
 
+test("o que se digita enquanto o fechamento salva vai para o arquivo antes de a aba fechar", async ({
+  app,
+}) => {
+  await app.launch({ documents: [form("requerimento.pdf")], delays: { save_document: 1500 } });
+  await field(app, "nome").fill("Ana");
+  await app.page.keyboard.press("Control+w");
+  await unsaved(app.page).getByRole("button", { name: "Salvar", exact: true }).click();
+  await expect.poll(async () => (await app.calls("save_document")).length).toBe(1);
+  await field(app, "nome").fill("Ana da Silva");
+  await expect(app.tab("requerimento.pdf")).toHaveCount(0);
+  expect((await formValues(await sentBytes(app, "save_document"))).nome).toBe("Ana da Silva");
+  await expect(app.page.locator("dialog"), "sem perguntar outra vez").toHaveCount(0);
+});
+
+test("salvar de novo durante uma gravação leva o que se digitou nesse meio-tempo", async ({
+  app,
+}) => {
+  await app.launch({ documents: [form("requerimento.pdf")], delays: { save_document: 1500 } });
+  await field(app, "nome").fill("Ana");
+  await app.page.keyboard.press("Control+s");
+  await expect.poll(async () => (await app.calls("save_document")).length).toBe(1);
+  await field(app, "nome").fill("Ana da Silva");
+  await app.page.keyboard.press("Control+s");
+  await expect.poll(async () => (await app.calls("save_document")).length).toBe(2);
+  await expect(app.page.getByText(/salvas|foi salvo/), "a segunda ainda está indo").toHaveCount(0);
+  await expect(app.page.getByText("Alterações salvas em requerimento.pdf.")).toBeVisible();
+  await expect(
+    app.tab("requerimento.pdf").getByRole("img", { name: "Alterações não salvas" }),
+  ).toHaveCount(0);
+  expect((await formValues(await sentBytes(app, "save_document"))).nome).toBe("Ana da Silva");
+});
+
 test("uma pergunta que leva a outra: o Esc desiste da última, e o foco volta ao campo", async ({
   app,
 }) => {
