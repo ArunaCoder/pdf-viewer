@@ -269,17 +269,19 @@ impl AttachmentIndex {
             loaded => loaded?,
         };
         let was_scanned = loaded.was_scanned;
+        // Num arquivo danificado, o que falta tanto pode ter sido apagado como se ter perdido.
+        let is_damaged = was_scanned || loaded.has_losses;
         let copies = bytes.len().saturating_add(INDEX_SLACK_BYTES);
         let (mut first, is_suspect) = Self::from_document(loaded, copies);
-        first.is_incomplete |= budget.was_exceeded();
+        first.is_incomplete |= budget.was_exceeded() || (is_damaged && is_suspect);
         if was_scanned || !is_suspect || budget.is_exhausted() {
             return Ok(first);
         }
         let Ok(loaded) = load_scanning(bytes, password, Scope::Attachments, &budget) else {
             return Ok(first);
         };
-        let (mut second, _) = Self::from_document(loaded, copies);
-        second.is_incomplete |= budget.was_exceeded();
+        let (mut second, is_suspect) = Self::from_document(loaded, copies);
+        second.is_incomplete |= budget.was_exceeded() || (is_damaged && is_suspect);
         Ok(if second.found_more_than(&first) { second } else { first })
     }
 
@@ -303,6 +305,7 @@ impl AttachmentIndex {
     /// O índice do documento, e se ele tem referências que não levam aonde deviam. Copia dele
     /// no máximo `copies` bytes de texto.
     fn from_document(loaded: Loaded, copies: usize) -> (Self, bool) {
+        let has_losses = loaded.has_losses;
         let document = &loaded.document;
         let survey = survey(document);
         let reader = Reader::new(document, copies);
@@ -316,10 +319,10 @@ impl AttachmentIndex {
             index: Self {
                 entries: Vec::new(),
                 unreadable: Vec::new(),
-                is_incomplete: survey.incomplete,
+                is_incomplete: survey.incomplete || has_losses,
                 presentation: Presentation::default(),
             },
-            is_suspect: survey.suspect,
+            is_suspect: survey.suspect || has_losses,
         };
         for found in &survey.found {
             let listed = builder.index.entries.len() + builder.index.unreadable.len();

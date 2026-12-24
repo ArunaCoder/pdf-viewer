@@ -36,7 +36,7 @@ const COMMANDS: &[&str] = &[
     "verify_attachment",
     "open_attachment_as_document",
     "save_attachment",
-    "save_all_attachments",
+    "save_attachments",
     "open_attachment_externally",
     "save_document",
     "save_edited_copy",
@@ -49,7 +49,14 @@ const COMMANDS: &[&str] = &[
     "save_new_file",
     "open_new_file",
     "update_settings",
+    "open_default_apps",
     "about",
+    "recent_log",
+    "show_log_folder",
+    "check_update",
+    "tabs_after_update",
+    "download_update",
+    "install_update",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

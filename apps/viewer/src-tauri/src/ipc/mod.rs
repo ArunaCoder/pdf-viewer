@@ -13,6 +13,8 @@
 //!   confirmação do usuário no pedido ([`pdf_attachments::kind::open_verdict`]).
 //! - **Nenhum link fora de `http`, `https` e `mailto`**, e nenhum sem a pessoa ver antes para
 //!   onde ele leva, numa pergunta que é feita daqui ([`crate::links`]).
+//! - **Nenhum endereço de rede vem do webview**: a atualização, a única coisa que o app busca
+//!   na rede, vem do endereço da configuração e só se instala assinada ([`crate::updates`]).
 //!
 //! # Comando novo
 //!
@@ -30,6 +32,7 @@ pub mod dto;
 mod saving;
 mod signatures;
 mod tabs;
+mod updates;
 
 use tauri::{AppHandle, Manager as _, Runtime};
 
@@ -65,7 +68,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         attachments::verify_attachment,
         attachments::open_attachment_as_document,
         attachments::save_attachment,
-        attachments::save_all_attachments,
+        attachments::save_attachments,
         attachments::open_attachment_externally,
         saving::save_document,
         saving::save_edited_copy,
@@ -78,7 +81,14 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         assembly::save_new_file,
         assembly::open_new_file,
         app::update_settings,
+        app::open_default_apps,
         app::about,
+        app::recent_log,
+        app::show_log_folder,
+        updates::check_update,
+        updates::tabs_after_update,
+        updates::download_update,
+        updates::install_update,
     ]
 }
 

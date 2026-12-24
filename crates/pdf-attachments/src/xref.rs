@@ -74,6 +74,11 @@ fn is_small(value: &Object) -> bool {
     text_bytes(value) <= MAX_TRAILER_TEXT
 }
 
+/// Quantas linhas a tabela de `pdf` pode ter.
+fn capacity(pdf: &Pdf<'_>) -> usize {
+    (BASE_OBJECTS + pdf.bytes.len() / BYTES_PER_OBJECT).min(MAX_OBJECTS)
+}
+
 /// A tabela de referências, com o `trailer`.
 #[derive(Default)]
 pub struct Table {
@@ -94,8 +99,7 @@ impl Table {
     ///
     /// A tabela cheia encerra a leitura: o arquivo descreve mais objetos do que cabem nele.
     pub fn set(&mut self, pdf: &Pdf<'_>, number: u32, place: Place, replace: bool) -> Result<(), Lost> {
-        let capacity = (BASE_OBJECTS + pdf.bytes.len() / BYTES_PER_OBJECT).min(MAX_OBJECTS);
-        let is_full = self.places.len() >= capacity;
+        let is_full = self.places.len() >= capacity(pdf);
         match self.places.entry(number) {
             Entry::Occupied(mut entry) => {
                 if replace {
@@ -131,7 +135,7 @@ impl Table {
     }
 }
 
-/// A posição que o último `startxref` dá.
+/// A posição que o último `startxref` dá, se é a da última gravação.
 fn declared_start(bytes: &[u8]) -> Option<usize> {
     let end = bytes.iter().rposition(|&byte| !is_whitespace(byte))? + 1;
     let tail_start = end.saturating_sub(TAIL_BYTES);
@@ -141,7 +145,10 @@ fn declared_start(bytes: &[u8]) -> Option<usize> {
     if !parser.keyword(b"startxref") {
         return None;
     }
-    usize::try_from(parser.number().ok()?).ok()
+    let start = usize::try_from(parser.number().ok()?).ok()?;
+    // Objeto depois do ponteiro é de uma gravação que perdeu o fim, e a tabela é da anterior.
+    let after = tail.get(parser.position()..)?;
+    memmem::find(after, b"obj").is_none().then_some(start)
 }
 
 /// A leitura das seções da tabela, da gravação mais recente para a mais antiga: o que uma
@@ -151,6 +158,9 @@ struct Sections<'p, 'a> {
     /// De onde as posições se contam.
     origin: usize,
     table: Table,
+    /// Os objetos que a seção em leitura dá por livres. Num PDF híbrido é assim que ela esconde
+    /// dos leitores antigos o que está na forma comprimida, e por isso só se anotam depois dela.
+    freed: Vec<u32>,
 }
 
 impl<'p, 'a> Sections<'p, 'a> {
@@ -159,6 +169,7 @@ impl<'p, 'a> Sections<'p, 'a> {
             pdf,
             origin,
             table: Table::default(),
+            freed: Vec::new(),
         };
         let mut next = sections.section(start)?;
         let mut visited = HashSet::from([start]);
@@ -198,6 +209,9 @@ impl<'p, 'a> Sections<'p, 'a> {
             let at = self.origin.checked_add(hybrid).ok_or(Lost)?;
             self.compressed(at)?;
         }
+        for number in std::mem::take(&mut self.freed) {
+            self.set(number.into(), Place::Free)?;
+        }
         Ok(position(b"Prev"))
     }
 
@@ -217,10 +231,11 @@ impl<'p, 'a> Sections<'p, 'a> {
                     return Err(Lost);
                 }
                 let offset = usize::try_from(offset).ok().filter(|&offset| is_used && offset > 0);
-                let place = offset
-                    .and_then(|offset| offset.checked_add(self.origin))
-                    .map_or(Place::Free, Place::At);
-                self.set(first.saturating_add(index), place)?;
+                let number = first.saturating_add(index);
+                match offset.and_then(|offset| offset.checked_add(self.origin)) {
+                    Some(offset) => self.set(number, Place::At(offset))?,
+                    None => self.free(number)?,
+                }
             }
         }
         self.pdf.budget.spend(parser.work())?;
@@ -278,6 +293,15 @@ impl<'p, 'a> Sections<'p, 'a> {
         place.unwrap_or(Place::Free)
     }
 
+    fn free(&mut self, number: u64) -> Result<(), Lost> {
+        if self.freed.len() >= capacity(self.pdf) {
+            self.pdf.budget.refuse();
+            return Err(Lost);
+        }
+        self.freed.extend(u32::try_from(number));
+        Ok(())
+    }
+
     fn set(&mut self, number: u64, place: Place) -> Result<(), Lost> {
         // O número que não cabe não é de objeto nenhum que se possa citar.
         u32::try_from(number).map_or(Ok(()), |number| self.table.set(self.pdf, number, place, false))
@@ -298,13 +322,17 @@ pub struct Scan {
     pub containers: Vec<(u32, usize)>,
     /// O último objeto que se diz o catálogo.
     pub catalog: Option<ObjectId>,
+    /// Os tamanhos que os streams citam por referência, procurados quando um deles o faz.
+    lengths: Option<HashMap<u32, (usize, usize)>>,
 }
 
 /// Procura os objetos pelo cabeçalho deles (`7 0 obj`), sem olhar a tabela. O mesmo número
-/// mais adiante é uma gravação mais recente, e prevalece.
+/// mais adiante é uma gravação mais recente, e prevalece. O objeto que não se lê e o arquivo que
+/// acaba antes da hora são perdas ([`Pdf::note_loss`]).
 pub fn scan(pdf: &Pdf<'_>) -> Result<Scan, Lost> {
     let mut scan = Scan::default();
     let mut at = 0;
+    let mut last = 0;
     pdf.budget.spend(pdf.bytes.len())?;
     while !pdf.budget.is_exhausted() {
         let rest = pdf.bytes.get(at..).unwrap_or_default();
@@ -324,18 +352,76 @@ pub fn scan(pdf: &Pdf<'_>) -> Result<Scan, Lost> {
             break;
         };
         at = match header_start(pdf.bytes, found) {
-            Some(start) => scan.object(pdf, start)?.unwrap_or(found + 3),
+            Some(start) => {
+                last = start;
+                scan.object(pdf, start)?.unwrap_or(found + 3)
+            }
             None => found + 3,
         };
+    }
+    if !has_end(pdf.bytes.get(last..).unwrap_or_default()) {
+        pdf.note_loss();
     }
     Ok(scan)
 }
 
+/// Se depois do último objeto, em `rest`, vem o ponteiro para a tabela, que encerra toda
+/// gravação. Sem ele o arquivo foi cortado, e não se sabe o que vinha depois.
+fn has_end(rest: &[u8]) -> bool {
+    memmem::rfind(rest, b"startxref").is_some_and(|at| {
+        let mut parser = Parser::new(rest, at);
+        parser.keyword(b"startxref") && parser.number().is_ok()
+    })
+}
+
+/// Os objetos que são só um número, como o `/Length` que se cita por referência. O mesmo objeto
+/// pode ter mais de um, e o de um PDF guardado dentro deste também está aqui: ficam o primeiro e o
+/// último, e quem os usa confere.
+fn integers(pdf: &Pdf<'_>) -> Result<HashMap<u32, (usize, usize)>, Lost> {
+    let mut integers: HashMap<u32, (usize, usize)> = HashMap::new();
+    pdf.budget.spend(pdf.bytes.len())?;
+    for keyword in memmem::find_iter(pdf.bytes, b"obj") {
+        let Some(start) = header_start(pdf.bytes, keyword) else {
+            continue;
+        };
+        let found = pdf.parse(pdf.bytes, start, |parser| Ok((parser.header()?, parser.number()?)));
+        let Ok(((number, _), Ok(value))) = found.map(|(id, value)| (id, usize::try_from(value))) else {
+            continue;
+        };
+        if integers.len() >= capacity(pdf) {
+            break;
+        }
+        integers.entry(number).or_insert((value, value)).1 = value;
+    }
+    Ok(integers)
+}
+
 impl Scan {
+    /// Onde acaba o stream que cita o tamanho por referência, se um dos objetos citados leva a
+    /// um fim. A tabela ainda não existe, e parar no primeiro `endstream` entraria no PDF que o
+    /// stream guarda.
+    fn end_by_reference(&mut self, pdf: &Pdf<'_>, dict: &Dictionary, content: usize) -> Result<Option<usize>, Lost> {
+        let Ok((number, _)) = dict.get(b"Length").and_then(Object::as_reference) else {
+            return Ok(None);
+        };
+        let lengths = match &mut self.lengths {
+            Some(lengths) => lengths,
+            unknown => unknown.insert(integers(pdf)?),
+        };
+        let Some(&(first, last)) = lengths.get(&number) else {
+            return Ok(None);
+        };
+        Ok([last, first]
+            .into_iter()
+            .filter_map(|length| content.checked_add(length))
+            .find(|&end| pdf.is_end_of_stream(end)))
+    }
+
     /// Anota o objeto cujo cabeçalho está em `start`. Sendo um stream, devolve onde ele
     /// acaba: o conteúdo pode ser outro PDF, e os objetos de lá não são deste.
     fn object(&mut self, pdf: &Pdf<'_>, start: usize) -> Result<Option<usize>, Lost> {
         let Ok(found) = pdf.object_at(start) else {
+            pdf.note_loss();
             return Ok(None);
         };
         let (number, _) = found.id;
@@ -353,9 +439,18 @@ impl Scan {
             let older = std::mem::take(&mut self.table.trailer);
             self.table.trailer = Trailer::read(dict, older);
         }
-        // O stream que não acaba levaria consigo todos os objetos que vêm depois dele.
+        if let Some(end) = self.end_by_reference(pdf, dict, content)? {
+            return Ok(Some(end));
+        }
+        // O stream que não acaba levaria consigo todos os objetos que vêm depois dele, e o que
+        // só acaba no fim de outro, os que estão entre os dois.
         let end = pdf.content(found.id, dict, content).range.end;
-        Ok(Some(end).filter(|&end| end < pdf.bytes.len()))
+        let is_cut = end >= pdf.bytes.len();
+        let declared = pdf
+            .size(dict, b"Length")
+            .and_then(|length| content.checked_add(length))
+            .filter(|&declared| declared < end);
+        Ok(declared.or_else(|| (!is_cut).then_some(end)))
     }
 }
 
@@ -402,6 +497,11 @@ mod tests {
             declared_start(b"startxref 7 %%EOF startxref\r\n 42\r\n%%EOF\0\0"),
             Some(42)
         );
+        assert_eq!(
+            declared_start(b"startxref 42 %%EOF 7 0 obj <<>> endobj"),
+            None,
+            "a gravação que veio depois perdeu o fim"
+        );
         assert_eq!(declared_start(b"startxref"), None);
         assert_eq!(declared_start(b"%PDF-1.7"), None);
     }
@@ -428,6 +528,17 @@ mod tests {
         assert_eq!(table.place(1), Some(Place::At(100)));
         assert_eq!(table.place(2), Some(Place::Free), "apagado na última gravação");
         assert_eq!(table.trailer.root, Some((1, 0)));
+    }
+
+    #[test]
+    fn a_hybrid_section_hides_only_from_old_readers() {
+        let hidden =
+            "7 0 obj <</Type/XRef/W[1 1 1]/Index[2 1]/Size 9/Length 3>> stream\n\u{2}\u{5}\0\nendstream endobj\n";
+        let text = "xref\n2 2\n0000000000 65535 f \n0000000000 65535 f \ntrailer <</Root 1 0 R/XRefStm 9>>";
+        let bytes = format!("%PDF-1.7\n{hidden}{text}\nstartxref\n{}\n%%EOF", 9 + hidden.len()).into_bytes();
+        let table = table(&bytes).unwrap_or_default();
+        assert_eq!(table.place(2), Some(Place::In(5)));
+        assert_eq!(table.place(3), Some(Place::Free));
     }
 
     #[test]

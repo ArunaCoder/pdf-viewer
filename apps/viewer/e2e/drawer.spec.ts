@@ -156,7 +156,7 @@ test.describe("clipe na página", () => {
   test("num portfólio lido pela metade, o clipe ainda leva ao anexo dele", async ({ app }) => {
     await app.launch(withClips({ portfolio: true, initialId: 1, incomplete: true }));
     await app.page.getByRole("button", { name: "Ver o anexo outro.xml" }).click();
-    await expect(app.page.locator(".attachment-note")).toBeVisible();
+    await expect(app.page.locator(".drawer")).toContainText("A lista pode estar incompleta");
     await expect(app.page.locator(".attachment.revealed")).toHaveCount(1);
     await expect(app.page.getByRole("button", { name: "outro.xml", exact: true })).toBeFocused();
   });
@@ -209,10 +209,12 @@ test("Enter em cada botão do anexo faz o que o botão diz", async ({ app }) => 
   expect(await app.calls("save_attachment")).toHaveLength(1);
   await expect(app.page.getByRole("dialog")).toHaveCount(0);
 
-  await item.getByRole("button", { name: "Visualizar" }).press("Enter");
+  const more = item.getByRole("button", { name: "Mais opções: nota.xml" });
+  await more.press("Enter");
+  await app.page.getByRole("menuitem", { name: "Visualizar" }).press("Enter");
   await expect(app.page.getByRole("dialog", { name: "nota.xml" })).toBeVisible();
   await app.page.keyboard.press("Escape");
-  await expect(item.getByRole("button", { name: "Visualizar" })).toBeFocused();
+  await expect(more, "o foco volta a quem abriu o menu").toBeFocused();
 
   await item.locator(".attachment-name").press("Enter");
   await expect(app.page.getByRole("dialog", { name: "nota.xml" })).toBeVisible();

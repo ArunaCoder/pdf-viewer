@@ -39,7 +39,9 @@
 
   --topbar-h: 46px;
   --toolbar-h: 52px;
-  --sidebar-w: 232px;
+  /* A largura escolhida, e a que cabe: o documento fica sempre com a maior parte da janela. */
+  --sidebar-w: 248px;
+  --sidebar-fit: min(var(--sidebar-w), 40vw);
   --drawer-w: 360px;
 
   /* ── Movimento ──────────────────────────────────────────────────────────── */

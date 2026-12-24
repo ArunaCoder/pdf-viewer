@@ -5,6 +5,7 @@
 // cada página pesa alguns MB, e guardar todas esgotaria a memória.
 
 import { el } from "./dom";
+import { type ListShape, listTarget } from "./list-keys";
 import type { PDFDocumentProxy, PDFPageProxy } from "./pdfjs";
 
 const THUMB_WIDTH = 148;
@@ -46,7 +47,7 @@ export class ThumbnailList {
   /** `scroller` é o elemento que rola a lista. */
   constructor(
     private readonly pdf: PDFDocumentProxy,
-    scroller: HTMLElement,
+    private readonly scroller: HTMLElement,
     private readonly host: ThumbnailHost,
   ) {
     this.observer = new IntersectionObserver((entries) => this.onIntersection(entries), {
@@ -134,19 +135,25 @@ export class ThumbnailList {
 
   /** As setas andam pelas miniaturas; Enter e espaço, que são do botão, vão à página. */
   private onKey(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
     const from = this.thumbs.findIndex(({ item }) => item === event.target);
-    const last = this.thumbs.length - 1;
-    const targets: Record<string, number> = {
-      ArrowDown: from + 1,
-      ArrowUp: from - 1,
-      Home: 0,
-      End: last,
-    };
-    const target = targets[event.key];
-    if (from < 0 || target === undefined || event.ctrlKey || event.altKey) return;
+    const target = from < 0 ? null : listTarget(event.key, from, this.shape());
+    if (target === null) return;
     event.preventDefault();
     event.stopPropagation();
-    this.thumbs[Math.min(Math.max(target, 0), last)]?.item.focus();
+    this.thumbs[target]?.item.focus();
+  }
+
+  /** Quantas miniaturas há lado a lado e quantas cabem numa tela, com a barra como está. */
+  private shape(): ListShape {
+    const count = this.thumbs.length;
+    const [first] = this.thumbs;
+    if (!first) return { count, screen: 1 };
+    const { offsetTop, offsetHeight } = first.item;
+    const secondRow = this.thumbs.findIndex(({ item }) => item.offsetTop !== offsetTop);
+    const columns = secondRow < 0 ? count : secondRow;
+    const rows = Math.floor(this.scroller.clientHeight / Math.max(1, offsetHeight));
+    return { count, columns, screen: rows * columns };
   }
 
   // ── Desenho ───────────────────────────────────────────────────────────────

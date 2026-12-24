@@ -2,6 +2,7 @@
 // antes de seguir um link ou um item do sumário.
 
 import { NavigationHistory, type ReadingPosition } from "./navigation-history";
+import type { PagePoint } from "./page-point";
 import { type EventBus, type PDFLinkService, type PDFViewer, viewerLib } from "./pdfjs";
 
 interface ViewerLocation {
@@ -105,8 +106,8 @@ export class Navigation {
     text.focus({ preventScroll: true });
   }
 
-  /** Mostra `position` sem guardar o ponto de que se sai. */
-  show(position: Omit<ReadingPosition, "scale">): void {
+  /** Mostra `position` sem guardar o ponto de que se sai; sem `top`, o alto da página. */
+  show(position: PagePoint): void {
     this.viewer.scrollPageIntoView({
       // O arquivo pode ter encolhido desde então.
       pageNumber: Math.min(position.page, this.viewer.pagesCount),

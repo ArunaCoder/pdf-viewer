@@ -60,6 +60,8 @@ export interface LaunchOptions {
   front?: string;
   /** A última sessão não terminou bem: os documentos `waiting` ficam para oferecer. */
   interrupted?: boolean;
+  /** O app tem como se atualizar; a versão nova vem em `responses`. */
+  updates?: boolean;
   /** Respostas fixas por comando, que vencem as da bancada. */
   responses?: Record<string, unknown>;
   /** Comandos que falham, com o código do erro. */
@@ -227,7 +229,17 @@ function installFakeRust(setup: MockSetup): void {
       if (state === "away") throw { code: "file_not_found", message: "simulated failure" };
       return info && state === "changed" ? openAgain(info, null) : null;
     },
+    open_default_apps: () => null,
     about: () => ({ version: "0.1.0", webview: "147.0.1", system: "Windows 11" }),
+    recent_log: () => "[INFO] violeta-pdf 0.1.0\n[WARN] simulated",
+    show_log_folder: () => null,
+    check_update: () => null,
+    tabs_after_update: () => ({
+      returning: setup.session.documents.filter(({ path }) => path !== null).length,
+      lost: setup.session.documents.filter(({ path }) => path === null).map(({ name }) => name),
+    }),
+    download_update: () => null,
+    install_update: () => ({ state: "closed" }),
     recent_documents: () => recent.map(({ id, name, folder }) => ({ id, name, folder })),
     recent_state: ({ recentId }) => recent.find(({ id }) => id === recentId)?.state ?? "available",
     open_recent: ({ recentId }) => {
@@ -388,6 +400,7 @@ export class ViewerApp {
     settings = {},
     front,
     interrupted = false,
+    updates = false,
     responses = {},
     failures = {},
     delays = {},
@@ -421,6 +434,7 @@ export class ViewerApp {
         opening: [],
         tabs: { order: [], active: this.infos.find(({ name }) => name === front)?.id ?? null },
         interrupted: offered.length,
+        updates,
       },
       offered,
       files: this.infos,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeText } from "./attachments";
+import { decodeText } from "./attachment-preview";
 import { errorMessage, IpcFailure, toFailure } from "./ipc";
 import { comboOf } from "./shortcuts";
 import { cycleIndex, indexAfterClose, insertionIndex, moveItem, restoredOrder } from "./tab-order";

@@ -23,6 +23,7 @@ use crate::placement::Placement;
 use crate::recent::RecentFiles;
 use crate::session::SessionTabs;
 use crate::settings::SettingsFile;
+use crate::updates::Updates;
 
 /// O evento que entrega ao webview documentos abertos por fora dele.
 const DOCUMENTS_OPENED_EVENT: &str = "documents-opened";
@@ -80,6 +81,8 @@ pub struct AppState {
     forgotten: Arc<Mutex<HashSet<DocumentId>>>,
     closed_tabs: Arc<Mutex<ClosedTabs>>,
     inbox: Arc<Mutex<Inbox>>,
+    /// Quem monta o app diz se ele se atualiza; até lá, não.
+    pub updates: Arc<Updates>,
 }
 
 impl AppState {
@@ -99,6 +102,7 @@ impl AppState {
             closed_tabs: Arc::default(),
             inbox: Arc::default(),
             closing: Closing::default(),
+            updates: Arc::new(Updates::new(config_dir, false)),
         }
     }
 
@@ -240,6 +244,7 @@ impl AppState {
             settings,
             tabs,
             interrupted,
+            updates: self.updates.is_available(),
         })
     }
 

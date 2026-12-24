@@ -32,8 +32,7 @@ serde_json = "1.0.154"
 # `tauri` e do `lopdf`, então não acrescenta crate, só troca boilerplate por derive.
 thiserror = "2.0.21"
 log = "0.4.34"
-# Linha 2 do Tauri, a estável — a 3 está em alpha. As versões são as que o workspace irmão
-# (tudolindo) já compila nesta estação, com o mesmo arranjo de toolchain.
+# Linha 2 do Tauri, a estável — a 3 está em alpha.
 tauri = { version = "2.11.5", features = [] }
 tauri-build = { version = "2.6.3", features = [] }
 tauri-plugin-log = "2.9.1"
@@ -84,6 +83,13 @@ as_conversions = "deny"
 # A saída do app é o log (`tauri-plugin-log`); `println!` é resto de depuração. O `stderr`
 # fica livre para a linha de falha fatal, que chega ao console onde o logger não chega.
 print_stdout = "deny"
+
+[profile.release]
+# Sem `panic = "abort"`: o panic numa tarefa vira o erro do comando que a pediu, e não a queda
+# do app (`ipc::blocking`).
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
 
 [profile.dev]
 # Arquivo e linha no backtrace, sem o debuginfo completo que domina o tamanho de

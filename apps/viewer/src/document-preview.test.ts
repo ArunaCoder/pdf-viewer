@@ -142,6 +142,19 @@ describe("renderDocument", () => {
     expect(root.querySelector(".doc-box")?.textContent).toBe("na caixa");
   });
 
+  it("escreve o endereço do link ao lado do texto, sem fazer dele um link", () => {
+    const root = render({
+      blocks: [
+        paragraph([
+          text("clique aqui"),
+          { type: "link_target", address: "https://exemplo.invalido/<b>" },
+        ]),
+      ],
+    });
+    expect(root.querySelector("p")?.textContent).toBe("clique aqui (https://exemplo.invalido/<b>)");
+    expect(root.querySelector("a, b, button")).toBeNull();
+  });
+
   it("nomeia cabeçalho, rodapé e notas, na ordem da folha", () => {
     const blocks = [paragraph([text("x")])];
     const root = render({

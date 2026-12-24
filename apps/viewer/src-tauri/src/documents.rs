@@ -429,6 +429,18 @@ impl Documents {
         }))
     }
 
+    /// O nome do documento `id`, sem ler o que espera; `None` se ele não está aqui.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn name(&self, id: DocumentId) -> Result<Option<String>, IpcError> {
+        Ok(self.lock()?.get(&id).map(|registered| match &registered.entry {
+            Entry::Open(document) => document.name.clone(),
+            Entry::Waiting(path) => display_name(path),
+        }))
+    }
+
     /// O documento `id`; o que esperava é lido agora.
     ///
     /// # Errors

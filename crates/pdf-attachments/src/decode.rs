@@ -62,6 +62,8 @@ pub struct Decoded {
     pub bytes: Vec<u8>,
     /// Se falta uma parte, ou se o que saiu não confere com a soma do próprio filtro.
     pub damaged: bool,
+    /// Os bytes que os filtros produziram, os do meio do caminho também.
+    pub work: usize,
 }
 
 /// O que um filtro produziu.
@@ -148,22 +150,24 @@ impl EncodedFile {
 }
 
 /// O conteúdo de um stream que descreve o próprio PDF. `dict` tem os filtros dele, sem
-/// referências; o que saiu danificado vale pelo que se recuperou.
-pub fn decode_structure(dict: &Dictionary, content: Cow<'_, [u8]>, max_output: usize) -> Result<Vec<u8>, DecodeError> {
+/// referências.
+pub fn decode_structure(dict: &Dictionary, content: Cow<'_, [u8]>, max_output: usize) -> Result<Decoded, DecodeError> {
     let nothing = Document::new();
     let layers = layers(&Reader::new(&nothing, 0), dict).ok_or_else(too_many_filters)?;
     let decoded = decode_layers(&layers, content, max_output)?;
     if decoded.bytes.len() > max_output {
         return Err(DecodeError::TooLarge);
     }
-    Ok(decoded.bytes)
+    Ok(decoded)
 }
 
 fn decode_layers(layers: &[Layer], content: Cow<'_, [u8]>, max_output: usize) -> Result<Decoded, DecodeError> {
     let mut damaged = false;
+    let mut work = 0;
     let mut bytes = content;
     for layer in layers {
         let output = layer.decode(bytes, max_output)?;
+        work += output.bytes.len();
         damaged = match output.extent {
             // A soma vale também pelas camadas de fora: uma delas pode ter perdido a marca de
             // fim, e nenhum dado.
@@ -176,6 +180,7 @@ fn decode_layers(layers: &[Layer], content: Cow<'_, [u8]>, max_output: usize) ->
     Ok(Decoded {
         bytes: bytes.into_owned(),
         damaged,
+        work,
     })
 }
 

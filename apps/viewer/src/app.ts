@@ -18,6 +18,7 @@ import { icon } from "./icons";
 import {
   closeDocument,
   type DocumentInfo,
+  installUpdate,
   type LeftTab,
   type OpenFailure,
   type OpenOutcome,
@@ -61,6 +62,7 @@ import {
   showMenu,
   toast,
 } from "./ui";
+import { Updates } from "./updates";
 
 const APP_NAME = "Violeta PDF";
 
@@ -136,6 +138,8 @@ export class App {
     () => this.active,
     (view) => this.activate(view),
   );
+  /** `null` no app que não se atualiza. */
+  private updates: Updates | null = null;
   /** Quantas vezes o Rust já entregou cada documento, o que ele confere ao fechar um. */
   private readonly deliveries = new Map<number, number>();
   private windowTitle = "";
@@ -247,6 +251,12 @@ export class App {
     }
     this.activateOr(session.tabs.active, this.views.at(-1));
     if (session.interrupted > 0) this.offerTabs(session.interrupted);
+    if (session.updates) {
+      this.updates = new Updates({
+        install: () => this.closer.run(installUpdate),
+      });
+      void this.updates.checkQuietly();
+    }
   }
 
   /**
@@ -532,7 +542,7 @@ export class App {
   }
 
   private showSettings(): void {
-    showSettings(() => this.home.erased());
+    showSettings(() => this.home.erased(), this.updates);
   }
 
   private toggleTheme(): void {
@@ -694,7 +704,8 @@ export class App {
   private returnToDocument(event: MouseEvent): void {
     if (event.detail === 0) return;
     const target = event.target as Element;
-    if (target.closest(".thumb, .outline-item") && !target.closest(".outline-toggle")) {
+    const goes = target.closest(".thumb, .outline-item, .find-result");
+    if (goes && !target.closest(".outline-toggle")) {
       this.active?.focus();
     }
   }

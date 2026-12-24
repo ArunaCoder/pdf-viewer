@@ -86,6 +86,26 @@ test("conferir com o que o PDF declara não vira selo de seguro", async ({ app }
   await expect(verdict).toHaveClass("integrity neutral");
 });
 
+test("na janela baixa e estreita, o conteúdo da prévia tem mais lugar que os detalhes", async ({
+  app,
+}) => {
+  await app.page.setViewportSize({ width: 720, height: 480 });
+  const preview = await openPreview(
+    app,
+    attachment({ mimeType: "text/xml", declaredSize: 7, relationship: "Data" }),
+  );
+  await expect(preview.locator(".preview-text")).toBeVisible();
+  const [content, facts] = await preview.evaluate((dialog) =>
+    [".preview-stage", ".preview-details"].map(
+      (part) => dialog.querySelector(part)?.getBoundingClientRect().height ?? 0,
+    ),
+  );
+  expect(content).toBeGreaterThan(facts ?? Number.POSITIVE_INFINITY);
+  await expect(preview.getByText("Dados do documento")).toBeHidden();
+  await preview.getByText("Detalhes").click();
+  await expect(preview.getByText("Dados do documento")).toBeVisible();
+});
+
 test("a lista que não se leu nunca aparece como 'nenhum anexo'", async ({ app }) => {
   const panel = await openPanel(app, { incomplete: true });
   await expect(panel).toContainText("Não foi possível ler os anexos");
@@ -140,7 +160,7 @@ test("ao salvar todos, o que executa código só vai junto se a pessoa quiser", 
         attachment({ id: 2, name: "jogo.exe", kind: "other", open: { verdict: "blocked" } }),
       ],
     },
-    { responses: { save_all_attachments: batch } },
+    { responses: { save_attachments: batch } },
   );
   const question = app.page.getByRole("alertdialog");
   const saveAll = panel.getByRole("button", { name: "Salvar todos" });
@@ -148,7 +168,7 @@ test("ao salvar todos, o que executa código só vai junto se a pessoa quiser", 
   await expect(question).toContainText("jogo.exe");
   await app.page.keyboard.press("Escape");
   await expect(question).toBeHidden();
-  expect(await app.calls("save_all_attachments")).toEqual([]);
+  expect(await app.calls("save_attachments")).toEqual([]);
 
   await saveAll.click();
   await expect(question.getByRole("button", { name: "Salvar só o outro" })).toBeFocused();
@@ -159,10 +179,10 @@ test("ao salvar todos, o que executa código só vai junto se a pessoa quiser", 
   await saveAll.click();
   await question.getByRole("button", { name: "Salvar todos" }).click();
   await expect
-    .poll(async () => (await app.calls("save_all_attachments")).map(({ args }) => args))
+    .poll(async () => (await app.calls("save_attachments")).map(({ args }) => args))
     .toEqual([
-      { documentId: 1, includeBlocked: false },
-      { documentId: 1, includeBlocked: true },
+      { documentId: 1, attachmentIds: null, includeBlocked: false },
+      { documentId: 1, attachmentIds: null, includeBlocked: true },
     ]);
 });
 

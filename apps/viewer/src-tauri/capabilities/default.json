@@ -35,7 +35,7 @@
     "allow-verify-attachment",
     "allow-open-attachment-as-document",
     "allow-save-attachment",
-    "allow-save-all-attachments",
+    "allow-save-attachments",
     "allow-open-attachment-externally",
     "allow-save-document",
     "allow-save-edited-copy",
@@ -48,6 +48,13 @@
     "allow-save-new-file",
     "allow-open-new-file",
     "allow-update-settings",
-    "allow-about"
+    "allow-open-default-apps",
+    "allow-about",
+    "allow-recent-log",
+    "allow-show-log-folder",
+    "allow-check-update",
+    "allow-tabs-after-update",
+    "allow-download-update",
+    "allow-install-update"
   ]
 }

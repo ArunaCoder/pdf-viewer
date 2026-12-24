@@ -3,6 +3,7 @@
 // não a vira.
 
 import type { CommandId } from "./commands";
+import { followKeyScroll } from "./key-scroll";
 import { isTypingTarget } from "./typing-target";
 
 export type ScrollGesture = Extract<
@@ -94,10 +95,13 @@ export function scrollDocument(
     }
     return true;
   }
-  if (focused) return false;
-  view.focus();
   const { x, y, screen } = DIRECTIONS[gesture];
   const distance = screen ? container.clientHeight * SCREEN : LINE;
+  if (focused) {
+    followKeyScroll(container, { x: x * distance, y: y * distance });
+    return false;
+  }
+  view.focus();
   container.scrollBy({ left: x * distance, top: y * distance });
   return true;
 }

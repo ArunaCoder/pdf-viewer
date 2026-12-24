@@ -36,6 +36,8 @@ export interface ReadingView {
   scrollMode: ScrollModeName;
   spreadMode: SpreadModeName;
   sidebar: boolean;
+  /** Se o painel de anexos estava aberto. */
+  drawer: boolean;
 }
 
 export interface IpcErrorPayload {
@@ -67,6 +69,8 @@ export interface Session {
   tabs: SavedTabs;
   /** Quantas abas ficaram de uma sessão que não terminou bem, para oferecer. */
   interrupted: number;
+  /** Se este app tem como se atualizar. */
+  updates: boolean;
 }
 
 /** As abas que a pessoa aceitou reabrir. */
@@ -247,6 +251,8 @@ export type DocumentInline =
   | { type: "note"; index: number }
   | { type: "page_number" }
   | { type: "page_count" }
+  /** Aonde leva o link que acabou aqui, quando o texto dele não diz. */
+  | { type: "link_target"; address: string }
   | { type: "omitted"; kind: DocumentOmission };
 
 export interface DocumentCell {
@@ -448,6 +454,12 @@ export function errorMessage(code: IpcErrorCode): string {
       return "O arquivo novo não pode tomar o lugar de um PDF que está em uso aqui. Escolha outro nome ou outra pasta.";
     case "unknown_recent":
       return "Este item não está mais na lista de recentes.";
+    case "update_check_failed":
+      return "Não foi possível procurar a atualização. Confira a conexão com a internet e tente de novo.";
+    case "update_download_failed":
+      return "A atualização não chegou inteira ou não passou na conferência, e nada mudou no programa. Confira a conexão e tente de novo.";
+    case "update_install_failed":
+      return "A atualização não pôde ser instalada, e o programa continua como estava. Tente de novo mais tarde.";
     case "internal":
       return "Ocorreu um erro interno no visualizador. Tente de novo; se continuar, feche e abra o programa.";
     default:
@@ -469,7 +481,15 @@ export const startSession = (): Promise<Session> => call("start_session");
 export const updateSettings = (changes: SettingsChange): Promise<void> =>
   call("update_settings", { changes });
 
+/** Abre a tela do Windows em que se escolhe o leitor padrão de PDF. */
+export const openDefaultApps = (): Promise<void> => call("open_default_apps");
+
 export const about = (): Promise<AboutInfo> => call("about");
+
+/** O fim do log, já sem nomes nem caminhos de arquivo. */
+export const recentLog = (): Promise<string> => call("recent_log");
+
+export const showLogFolder = (): Promise<void> => call("show_log_folder");
 
 export const recentDocuments = (): Promise<RecentEntry[]> => call("recent_documents");
 
@@ -550,6 +570,33 @@ export type CloseOutcome =
 export const closeWindow = (interrupt: boolean): Promise<CloseOutcome> =>
   call("close_window", { interrupt });
 
+/** Uma versão mais nova do app, com o que mudou nela, uma linha por item. */
+export interface UpdateInfo {
+  version: string;
+  notes: string[];
+}
+
+/** Procura uma versão nova; `automatic` é a procura que ninguém pediu. */
+export const checkUpdate = (automatic: boolean): Promise<UpdateInfo | null> =>
+  call("check_update", { automatic });
+
+/** O que é das abas abertas quando o app fecha para se atualizar. */
+export interface TabsAfterUpdate {
+  /** Quantas voltam. */
+  returning: number;
+  /** Os nomes dos documentos que não voltam. */
+  lost: string[];
+}
+
+export const tabsAfterUpdate = (): Promise<TabsAfterUpdate> => call("tabs_after_update");
+
+/** Baixa e confere a versão encontrada. */
+export const downloadUpdate = (): Promise<void> => call("download_update");
+
+/** Fecha o app para instalar a versão baixada, nas condições de `closeWindow`. */
+export const installUpdate = (interrupt: boolean): Promise<CloseOutcome> =>
+  call("install_update", { interrupt });
+
 export const showInFolder = (documentId: number): Promise<void> =>
   call("show_in_folder", { documentId });
 
@@ -583,11 +630,16 @@ export const saveAttachment = (
   attachmentId: number,
 ): Promise<SavedAttachment | null> => call("save_attachment", { documentId, attachmentId });
 
-/** Salva todos numa pasta; sem `includeBlocked`, ficam de fora os que executam código. */
-export const saveAllAttachments = (
+/**
+ * Salva numa pasta os anexos de `attachmentIds`, ou todos, com `null`. Sem `includeBlocked`,
+ * ficam de fora os que executam código.
+ */
+export const saveAttachments = (
   documentId: number,
+  attachmentIds: number[] | null,
   includeBlocked: boolean,
-): Promise<SavedBatch | null> => call("save_all_attachments", { documentId, includeBlocked });
+): Promise<SavedBatch | null> =>
+  call("save_attachments", { documentId, attachmentIds, includeBlocked });
 
 /** Abre no programa padrão; o tipo que pede confirmação é recusado sem `confirmed`. */
 export const openAttachmentExternally = (

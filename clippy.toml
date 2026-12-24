@@ -1,6 +1,5 @@
 # ── Limiares de complexidade ────────────────────────────────────────────────
-# Os mesmos do workspace irmão (tudolindo). Estes valores são a fonte da verdade; nenhum
-# doc os transcreve, de propósito.
+# Estes valores são a fonte da verdade; nenhum doc os transcreve, de propósito.
 too-many-arguments-threshold = 5
 too-many-lines-threshold = 100
 cognitive-complexity-threshold = 10

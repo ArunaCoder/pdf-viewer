@@ -15,7 +15,11 @@ export type SpreadModeName = "none" | "odd" | "even";
 
 /** A forma do fio de `Settings`, travada lá por teste. */
 export interface Settings {
-  appearance: { theme: ThemeChoice };
+  appearance: {
+    theme: ThemeChoice;
+    /** Em pixels, dentro de `SIDEBAR_WIDTH`. */
+    sidebarWidth: number;
+  };
   /** Como um documento é mostrado ao abrir. */
   reading: {
     zoom: ZoomChoice;
@@ -37,6 +41,10 @@ export interface Settings {
   links: {
     /** Os sites que abrem sem perguntar. Daqui só se tira: quem põe é a pergunta do Rust. */
     trustedSites: string[];
+  };
+  updates: {
+    /** Se procura uma versão nova do app sem ninguém pedir. */
+    check: boolean;
   };
 }
 
@@ -90,5 +98,6 @@ export function merged(settings: Settings, change: SettingsChange): Settings {
     attachments: { ...settings.attachments, ...change.attachments },
     privacy: { ...settings.privacy, ...change.privacy },
     links: { ...settings.links, ...change.links },
+    updates: { ...settings.updates, ...change.updates },
   };
 }

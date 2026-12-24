@@ -8,7 +8,6 @@
   }
 
   .btn:active:not(:disabled),
-  .attachment:hover,
   .recent-item:hover {
     transform: none;
   }
@@ -28,7 +27,8 @@
   .menu-item:focus,
   .page-input:focus,
   .input:focus,
-  .search-box:has(.search-input:focus) {
+  .search-box:has(.search-input:focus),
+  .attachment-filter:has(input:focus) {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }
@@ -43,7 +43,9 @@
   .tab.active,
   .segment.active,
   .menu-item.checked,
-  .outline-item[aria-selected="true"],
+  .outline-item[aria-current],
+  .find-result[aria-selected="true"],
+  .sidebar-resizer:focus-visible,
   .thumb.current .thumb-label,
   .attachments-button.active {
     forced-color-adjust: none;
@@ -54,6 +56,16 @@
   .tab.active .tab-icon,
   .segment.active > svg {
     color: inherit;
+  }
+
+  .find-result[aria-selected="true"] .find-page {
+    color: inherit;
+  }
+
+  .find-excerpt > mark {
+    forced-color-adjust: none;
+    background: Mark;
+    color: MarkText;
   }
 
   .thumb.current .thumb-frame,
