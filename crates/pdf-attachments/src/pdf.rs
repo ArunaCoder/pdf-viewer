@@ -131,6 +131,7 @@ pub struct Pdf<'a> {
     containers: RefCell<Containers>,
     /// Quantos streams de objetos estão sendo lidos agora, um por causa do outro.
     nesting: Cell<usize>,
+    has_losses: Cell<bool>,
 }
 
 impl<'a> Pdf<'a> {
@@ -143,7 +144,18 @@ impl<'a> Pdf<'a> {
             cipher: None,
             containers: RefCell::default(),
             nesting: Cell::new(0),
+            has_losses: Cell::new(false),
         }
+    }
+
+    /// Anota que uma parte do arquivo está danificada, e podia dizer algo que se procura.
+    pub fn note_loss(&self) {
+        self.has_losses.set(true);
+    }
+
+    /// Se a leitura deu com alguma parte danificada.
+    pub const fn has_losses(&self) -> bool {
+        self.has_losses.get()
     }
 
     /// O objeto `id`, já decifrado.
@@ -178,6 +190,16 @@ impl<'a> Pdf<'a> {
     /// documento for.
     pub fn object_at(&self, offset: usize) -> Result<Indirect, Lost> {
         self.parse(self.bytes, offset, Parser::indirect)
+    }
+
+    /// Se a tabela diz onde o objeto `id` está, e ele não está lá ou não se lê: perdeu-se, e não
+    /// foi apagado.
+    pub fn is_damaged(&self, (number, generation): ObjectId) -> bool {
+        match self.table.place(number) {
+            None | Some(Place::Free) => false,
+            Some(Place::At(offset)) => self.object_at(offset).map_or(true, |found| found.id.0 != number),
+            Some(Place::In(_)) => generation == 0,
+        }
     }
 
     fn decipher(&self, found: &mut Indirect) -> Result<(), Lost> {
@@ -310,8 +332,12 @@ impl<'a> Pdf<'a> {
         }
         let rows = self.structure(&found)?;
         match found.object {
-            Object::Dictionary(dict) => Ok((dict, rows.bytes)),
-            _ => Err(Lost),
+            // Uma linha errada aponta para o objeto errado, sem nada que o denuncie.
+            Object::Dictionary(dict) if !rows.damaged => Ok((dict, rows.bytes)),
+            _ => {
+                self.note_loss();
+                Err(Lost)
+            }
         }
     }
 
@@ -331,6 +357,9 @@ impl<'a> Pdf<'a> {
         self.nesting.set(nesting + 1);
         let read = self.read_container(number);
         self.nesting.set(nesting);
+        if read.is_err() {
+            self.note_loss();
+        }
         let container = Rc::new(read?);
         self.containers.borrow_mut().store(number, Rc::clone(&container));
         Ok(container)
@@ -351,7 +380,7 @@ impl<'a> Pdf<'a> {
         if count > MAX_MEMBERS {
             self.budget.refuse();
         }
-        let Decoded { bytes, .. } = self.structure(&found)?;
+        let Decoded { bytes, damaged, .. } = self.structure(&found)?;
         let header = bytes.get(..first).ok_or(Lost)?;
         let mut members = self.parse(header, 0, |parser| {
             let member = |parser: &mut Parser<'_>| Some((parser.number().ok()?, parser.number().ok()?));
@@ -363,6 +392,9 @@ impl<'a> Pdf<'a> {
                 })
                 .collect::<Vec<_>>())
         })?;
+        if damaged || members.len() < count {
+            self.note_loss();
+        }
         members.sort_by_key(|&(number, _)| number);
         Ok(Container { bytes, members })
     }

@@ -135,7 +135,7 @@ impl Table {
     }
 }
 
-/// A posição que o último `startxref` dá.
+/// A posição que o último `startxref` dá, se é a da última gravação.
 fn declared_start(bytes: &[u8]) -> Option<usize> {
     let end = bytes.iter().rposition(|&byte| !is_whitespace(byte))? + 1;
     let tail_start = end.saturating_sub(TAIL_BYTES);
@@ -145,7 +145,10 @@ fn declared_start(bytes: &[u8]) -> Option<usize> {
     if !parser.keyword(b"startxref") {
         return None;
     }
-    usize::try_from(parser.number().ok()?).ok()
+    let start = usize::try_from(parser.number().ok()?).ok()?;
+    // Objeto depois do ponteiro é de uma gravação que perdeu o fim, e a tabela é da anterior.
+    let after = tail.get(parser.position()..)?;
+    memmem::find(after, b"obj").is_none().then_some(start)
 }
 
 /// A leitura das seções da tabela, da gravação mais recente para a mais antiga: o que uma
@@ -322,10 +325,12 @@ pub struct Scan {
 }
 
 /// Procura os objetos pelo cabeçalho deles (`7 0 obj`), sem olhar a tabela. O mesmo número
-/// mais adiante é uma gravação mais recente, e prevalece.
+/// mais adiante é uma gravação mais recente, e prevalece. O objeto que não se lê e o arquivo que
+/// acaba antes da hora são perdas ([`Pdf::note_loss`]).
 pub fn scan(pdf: &Pdf<'_>) -> Result<Scan, Lost> {
     let mut scan = Scan::default();
     let mut at = 0;
+    let mut last = 0;
     pdf.budget.spend(pdf.bytes.len())?;
     while !pdf.budget.is_exhausted() {
         let rest = pdf.bytes.get(at..).unwrap_or_default();
@@ -345,11 +350,26 @@ pub fn scan(pdf: &Pdf<'_>) -> Result<Scan, Lost> {
             break;
         };
         at = match header_start(pdf.bytes, found) {
-            Some(start) => scan.object(pdf, start)?.unwrap_or(found + 3),
+            Some(start) => {
+                last = start;
+                scan.object(pdf, start)?.unwrap_or(found + 3)
+            }
             None => found + 3,
         };
     }
+    if !has_end(pdf.bytes.get(last..).unwrap_or_default()) {
+        pdf.note_loss();
+    }
     Ok(scan)
+}
+
+/// Se depois do último objeto, em `rest`, vem o ponteiro para a tabela, que encerra toda
+/// gravação. Sem ele o arquivo foi cortado, e não se sabe o que vinha depois.
+fn has_end(rest: &[u8]) -> bool {
+    memmem::rfind(rest, b"startxref").is_some_and(|at| {
+        let mut parser = Parser::new(rest, at);
+        parser.keyword(b"startxref") && parser.number().is_ok()
+    })
 }
 
 impl Scan {
@@ -357,6 +377,7 @@ impl Scan {
     /// acaba: o conteúdo pode ser outro PDF, e os objetos de lá não são deste.
     fn object(&mut self, pdf: &Pdf<'_>, start: usize) -> Result<Option<usize>, Lost> {
         let Ok(found) = pdf.object_at(start) else {
+            pdf.note_loss();
             return Ok(None);
         };
         let (number, _) = found.id;
@@ -374,9 +395,15 @@ impl Scan {
             let older = std::mem::take(&mut self.table.trailer);
             self.table.trailer = Trailer::read(dict, older);
         }
-        // O stream que não acaba levaria consigo todos os objetos que vêm depois dele.
+        // O stream que não acaba levaria consigo todos os objetos que vêm depois dele, e o que
+        // só acaba no fim de outro, os que estão entre os dois.
         let end = pdf.content(found.id, dict, content).range.end;
-        Ok(Some(end).filter(|&end| end < pdf.bytes.len()))
+        let is_cut = end >= pdf.bytes.len();
+        let declared = pdf
+            .size(dict, b"Length")
+            .and_then(|length| content.checked_add(length))
+            .filter(|&declared| declared < end);
+        Ok(declared.or_else(|| (!is_cut).then_some(end)))
     }
 }
 
@@ -422,6 +449,11 @@ mod tests {
         assert_eq!(
             declared_start(b"startxref 7 %%EOF startxref\r\n 42\r\n%%EOF\0\0"),
             Some(42)
+        );
+        assert_eq!(
+            declared_start(b"startxref 42 %%EOF 7 0 obj <<>> endobj"),
+            None,
+            "a gravação que veio depois perdeu o fim"
         );
         assert_eq!(declared_start(b"startxref"), None);
         assert_eq!(declared_start(b"%PDF-1.7"), None);

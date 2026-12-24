@@ -320,6 +320,25 @@ fn a_signature_that_cannot_be_reached_is_not_an_unsigned_document() -> TestResul
     Ok(())
 }
 
+/// A gravação que assinou perdeu o campo, e a versão dele de antes, que a varredura acha, não
+/// está assinada.
+#[test]
+fn the_older_version_of_a_lost_field_does_not_answer_for_it() -> TestResult {
+    let mut pdf = Revisions::new();
+    let mut objects = base("4 0 R");
+    objects.push((4, "<< /FT /Sig /T (Assinatura1) >>".to_owned()));
+    pdf.append(&objects);
+    pdf.append(&[(4, field("Assinatura1", 5)), (5, signature("/Name (Ana Lima)"))]);
+    pdf.sign()?;
+    assert_eq!(read(&pdf.bytes, None)?.len(), 1);
+    let at = String::from_utf8(pdf.bytes.clone())?
+        .rfind("\n4 0 obj")
+        .ok_or("o campo")?;
+    pdf.bytes.splice(at..at + 8, *b"\n4 0 ???");
+    assert_matches!(read(&pdf.bytes, None), Err(OpenError::UnreadableSignatures));
+    Ok(())
+}
+
 #[test]
 fn a_signed_file_attached_to_a_document_does_not_sign_it() -> TestResult {
     let attached = String::from_utf8(signed_once()?.bytes)?;

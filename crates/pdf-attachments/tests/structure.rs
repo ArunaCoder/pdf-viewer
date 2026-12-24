@@ -15,6 +15,7 @@ use pdf_attachments::AttachmentIndex;
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// O que o catálogo dos testes cita: a especificação 10, com o conteúdo em 11.
+const ASSOCIATED: &str = "/AF[10 0 R]";
 const CLIP: &str = "/Annots[<</Type/Annot/Subtype/FileAttachment/FS 10 0 R>>]";
 
 /// Um PDF em gravações sucessivas.
@@ -107,6 +108,13 @@ fn deflated(dict: &str, content: &[u8]) -> Result<Vec<u8>, std::io::Error> {
     Ok([head.as_bytes(), &packed, b"\nendstream"].concat())
 }
 
+fn replaced(bytes: &[u8], from: &str, to: &str) -> Result<Vec<u8>, String> {
+    let at = memchr::memmem::find(bytes, from.as_bytes()).ok_or_else(|| format!("{from} não está no arquivo"))?;
+    let mut bytes = bytes.to_vec();
+    bytes.splice(at..at + from.len(), to.bytes());
+    Ok(bytes)
+}
+
 /// Os nomes listados e se a lista se diz incompleta.
 fn listing(bytes: &[u8]) -> Result<(Vec<String>, bool), Box<dyn Error>> {
     let index = AttachmentIndex::open(bytes, None)?;
@@ -186,6 +194,76 @@ fn a_hybrid_file_lists_what_the_old_table_hides() -> TestResult {
     pdf.object(20, deflated("/Type/ObjStm/N 1/First 4", page.as_bytes())?);
     pdf.close_with_hidden(3, "3 1\n0000000000 65535 f \n")?;
     assert_eq!(listing(&pdf.bytes)?, listed(&["a.txt"]));
+    Ok(())
+}
+
+/// O objeto está onde a tabela diz, e não se lê. Uma referência a ele não é como a que leva a
+/// um objeto apagado.
+#[test]
+fn an_object_that_was_damaged_is_not_an_object_that_was_deleted() -> TestResult {
+    let mut pdf = Written::document("", "/Annots[4 0 R 5 0 R]");
+    pdf.object(4, "<</Type/Annot/Subtype/FileAttachment/FS 10 0 R>>");
+    pdf.attachment(10, "a.txt");
+    let whole = pdf.closed()?;
+    assert_eq!(listing(&whole)?, listed(&["a.txt"]), "a anotação 5 foi apagada");
+    for (case, from, to) in [
+        ("sem o começo", "<</Type/Annot/", "?????/Annot/"),
+        ("sem o número", "4 0 obj", "4 0 ???"),
+    ] {
+        assert_eq!(listing(&replaced(&whole, from, to)?)?, incomplete(&[]), "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_damaged_object_stream_makes_the_list_incomplete() -> TestResult {
+    let clip = "4 0 <</Type/Annot/Subtype/FileAttachment/FS 10 0 R>>";
+    let whole = deflated("/Type/ObjStm/N 1/First 4", clip.as_bytes())?;
+    let mut damaged = whole.clone();
+    let middle = damaged.len() - 40;
+    damaged.splice(middle..middle + 8, [0; 8]);
+    for (container, expected) in [(whole, listed(&["a.txt"])), (damaged, incomplete(&[]))] {
+        let mut pdf = Written::document("", "/Annots[4 0 R]");
+        pdf.attachment(10, "a.txt");
+        pdf.object(20, container);
+        pdf.close_with_hidden(4, "")?;
+        assert_eq!(listing(&pdf.bytes)?, expected);
+    }
+    Ok(())
+}
+
+/// Do arquivo cortado sobra a tabela da gravação anterior, que não sabe do que veio depois.
+#[test]
+fn an_update_that_lost_its_end_is_still_read() -> TestResult {
+    let mut pdf = Written::document("", "");
+    pdf.close("", "")?;
+    pdf.object(1, format!("<</Type/Catalog/Pages 2 0 R{ASSOCIATED}>>"));
+    pdf.attachment(10, "a.txt");
+    assert_eq!(listing(&pdf.bytes)?, incomplete(&["a.txt"]));
+    Ok(())
+}
+
+#[test]
+fn a_file_cut_in_the_middle_says_the_list_is_incomplete() -> TestResult {
+    let mut pdf = Written::document("", CLIP);
+    pdf.attachment(10, "a.txt");
+    pdf.object(12, format!("<</Length 300>>stream\n{}\nendstream", "x".repeat(300)));
+    let whole = pdf.closed()?;
+    let cut = memchr::memmem::find(&whole, b"xxx").ok_or("o conteúdo")? + 100;
+    assert_eq!(listing(whole.get(..cut).unwrap_or_default())?, incomplete(&["a.txt"]));
+    Ok(())
+}
+
+/// Sem a tabela, os objetos se procuram pelo cabeçalho; o stream sem o fim dele não pode levar
+/// os que vêm depois.
+#[test]
+fn a_stream_without_its_end_does_not_hide_the_objects_after_it() -> TestResult {
+    let mut pdf = Written::document(ASSOCIATED, "");
+    pdf.object(4, "<</Length 3>>stream\nabc\nendstre");
+    pdf.attachment(10, "a.txt");
+    let bytes = replaced(&pdf.closed()?, "\nxref\n", "\n????\n")?;
+    let bytes = replaced(&bytes, "abc\nendstre\nendobj", "abc\n")?;
+    assert_eq!(listing(&bytes)?.0, ["a.txt"]);
     Ok(())
 }
 

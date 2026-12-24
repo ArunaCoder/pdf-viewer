@@ -82,7 +82,24 @@ impl<'a> Parser<'a> {
     pub fn indirect(&mut self) -> Parsed<Indirect> {
         self.skip_space();
         let id = self.header()?;
+        self.skip_space();
+        if self.rest().starts_with(b"endobj") {
+            // O objeto vazio é `null` para os outros leitores.
+            let (object, stream_start) = (Object::Null, None);
+            return Ok(Indirect {
+                id,
+                object,
+                stream_start,
+            });
+        }
+        let start = self.at;
         let object = self.object()?;
+        // A palavra desconhecida vale por `null` no lugar de um valor. No de um objeto inteiro,
+        // é o que sobrou dele, e "nada" não é o que ele dizia.
+        let text = self.bytes.get(start..self.at).unwrap_or_default();
+        if matches!(object, Object::Null) && text != b"null" {
+            return Err(Unparsable);
+        }
         let stream_start = if matches!(object, Object::Dictionary(_)) {
             self.stream_start()
         } else {
@@ -534,12 +551,20 @@ mod tests {
         assert!(start.is_some_and(|start| bytes.get(start..).is_some_and(|rest| rest.starts_with(b"abc"))));
         let plain = Parser::new(b"7 0 obj<<>>endobj", 0).indirect().ok();
         assert!(plain.is_some_and(|object| object.stream_start.is_none()));
-        assert!(
-            Parser::new(b"7 0 object", 0)
-                .indirect()
-                .is_ok_and(|object| object.object == Object::Null)
-        );
         assert!(Parser::new(b"7 obj 1", 0).indirect().is_err());
+    }
+
+    #[test]
+    fn an_object_that_is_only_a_word_is_not_null() {
+        let object = |text: &[u8]| Parser::new(text, 0).indirect().ok().map(|found| found.object);
+        assert_eq!(object(b"7 0 obj null endobj"), Some(Object::Null));
+        assert_eq!(object(b"7 0 obj\nendobj"), Some(Object::Null), "objeto vazio");
+        assert_eq!(
+            object(b"7 0 obj type/Filespec>> endobj"),
+            None,
+            "o resto de um dicionário"
+        );
+        assert_eq!(object(b"7 0 object"), None);
     }
 
     #[test]

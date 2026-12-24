@@ -23,7 +23,7 @@ use crate::budget::Budget;
 use crate::collect::resolve_array;
 use crate::date::PdfDate;
 use crate::error::OpenError;
-use crate::load::{Scope, load, load_scanning};
+use crate::load::{Loaded, Scope, load, load_scanning};
 use crate::syntax::is_whitespace;
 use crate::text::display_text;
 
@@ -106,11 +106,11 @@ pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Vec<Signature>, Open
     }
     let budget = Budget::for_file(bytes.len());
     let loaded = load(bytes, password, Scope::Signatures, &budget)?;
-    let first = Reading::of(&loaded.document, bytes);
+    let first = Reading::of(&loaded, bytes);
     let second = if first.has_gap && !loaded.was_scanned && !budget.was_exceeded() {
         load_scanning(bytes, password, Scope::Signatures, &budget)
             .ok()
-            .map(|loaded| Reading::of(&loaded.document, bytes))
+            .map(|loaded| Reading::of(&loaded, bytes))
     } else {
         None
     };
@@ -118,11 +118,13 @@ pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Vec<Signature>, Open
     if budget.was_exceeded() {
         return Err(OpenError::TooCostly);
     }
+    // A varredura também chega à versão antiga do objeto que se perdeu, e ela não assina nada.
+    let has_gap = first.has_gap;
     let best = match second {
         Some(second) if second.score() > first.score() => second,
         _ => first,
     };
-    if best.has_gap && best.signatures.is_empty() {
+    if has_gap && best.signatures.is_empty() {
         return Err(OpenError::UnreadableSignatures);
     }
     Ok(best.signatures)
@@ -136,7 +138,8 @@ struct Reading {
 }
 
 impl Reading {
-    fn of(document: &Document, bytes: &[u8]) -> Self {
+    fn of(loaded: &Loaded, bytes: &[u8]) -> Self {
+        let document = &loaded.document;
         let (dictionaries, has_gap) = signature_dictionaries(document);
         let mut found: Vec<(Option<usize>, &Dictionary)> = dictionaries
             .into_iter()
@@ -153,7 +156,7 @@ impl Reading {
                 .into_iter()
                 .map(|(end, dict)| describe(document, dict, coverage(end, last_end, content_end)))
                 .collect(),
-            has_gap,
+            has_gap: has_gap || loaded.has_losses,
         }
     }
 

@@ -75,6 +75,9 @@ pub struct Loaded {
     pub contents: HashMap<ObjectId, Content>,
     /// Se a leitura já foi pela varredura, e repeti-la não traria nada de novo.
     pub was_scanned: bool,
+    /// Se há no arquivo partes danificadas, que podiam levar a algo que se consulta: entre os
+    /// objetos citados e, na varredura, em qualquer lugar.
+    pub has_losses: bool,
 }
 
 /// Abre o PDF pela tabela de referências dele, como qualquer leitor; se ela não se lê ou não
@@ -194,7 +197,12 @@ fn graph(pdf: &Pdf<'_>, scope: Scope, was_scanned: bool) -> Loaded {
             continue;
         }
         // O que não se lê fica faltando, e quem segue a referência é que dá pela falta.
-        let Ok(found) = pdf.object(id) else { continue };
+        let Ok(found) = pdf.object(id) else {
+            if pdf.is_damaged(id) {
+                pdf.note_loss();
+            }
+            continue;
+        };
         let pruned = graph.pruned(found.object, found.stream_start.is_some());
         if graph.weight > MAX_GRAPH_BYTES {
             pdf.budget.refuse();
@@ -213,6 +221,7 @@ fn graph(pdf: &Pdf<'_>, scope: Scope, was_scanned: bool) -> Loaded {
         document,
         contents,
         was_scanned,
+        has_losses: pdf.has_losses(),
     }
 }
 
