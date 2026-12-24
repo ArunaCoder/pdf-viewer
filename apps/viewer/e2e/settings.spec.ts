@@ -157,7 +157,7 @@ test("a tela Sobre mostra as versões, copia-as e abre as licenças", async ({ a
   await expect(dialog).toContainText("147.0.1");
   await dialog.getByRole("button", { name: "Copiar versões" }).click();
   await expect(page.locator(".toast-success")).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+  expect(await app.clipboard()).toMatch(
     /^Violeta PDF: 0\.1\.0\nWebView2: 147\.0\.1\nSistema: Windows 11\npdf\.js: \d+\.\d+\.\d+$/,
   );
   await dialog.getByRole("button", { name: "Licenças" }).click();
