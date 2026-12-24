@@ -34,6 +34,7 @@ const READ_LABEL_CHARS: usize = 2000;
 const OPEN: &str = "Abrir";
 const OPEN_ANYWAY: &str = "Abrir mesmo assim";
 const ALWAYS_OPEN: &str = "Sempre abrir este site";
+const DO_NOT_OPEN: &str = "Não abrir";
 const CANCEL: &str = "Cancelar";
 
 /// Um link que o app pode abrir fora dele.
@@ -114,6 +115,31 @@ impl ExternalLink {
         }
     }
 
+    /// Os botões da pergunta. O primeiro é o do Enter, e no link disfarçado é o que não abre. O
+    /// **último** é sempre o de desistir: fechar a janela e o Esc chegam como se fossem ele.
+    fn buttons(&self, disguised: bool) -> MessageDialogButtons {
+        let three = |first: &str, second: &str| {
+            MessageDialogButtons::YesNoCancelCustom(first.to_owned(), second.to_owned(), CANCEL.to_owned())
+        };
+        match &self.target {
+            _ if disguised => three(DO_NOT_OPEN, OPEN_ANYWAY),
+            Target::Site(_) => three(OPEN, ALWAYS_OPEN),
+            Target::Mail(_) => MessageDialogButtons::OkCancelCustom(OPEN.to_owned(), CANCEL.to_owned()),
+        }
+    }
+
+    /// O que o botão `chosen` quer dizer; o que não se reconhece não abre nada.
+    fn answer(&self, chosen: &MessageDialogResult) -> Answer {
+        let MessageDialogResult::Custom(label) = chosen else {
+            return Answer::No;
+        };
+        match (&self.target, label.as_str()) {
+            (_, OPEN | OPEN_ANYWAY) => Answer::Once,
+            (Target::Site(site), ALWAYS_OPEN) => Answer::Always(site.clone()),
+            _ => Answer::No,
+        }
+    }
+
     /// O que se pergunta à pessoa.
     fn question(&self, disguise: Option<&str>) -> String {
         let mut text = String::new();
@@ -167,6 +193,7 @@ pub fn follow<R: Runtime>(app: &AppHandle<R>, state: &AppState, url: &str, label
         .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("opening a link: {error}")))
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Answer {
     No,
     Once,
@@ -174,38 +201,21 @@ enum Answer {
 }
 
 fn ask<R: Runtime>(app: &AppHandle<R>, link: &ExternalLink, disguise: Option<&str>) -> Answer {
-    let (kind, buttons) = match (&link.target, disguise) {
-        // O primeiro botão é o do Enter: no caso suspeito, o que não abre.
-        (_, Some(_)) => (
-            MessageDialogKind::Warning,
-            MessageDialogButtons::OkCancelCustom(CANCEL.to_owned(), OPEN_ANYWAY.to_owned()),
-        ),
-        (Target::Site(_), None) => (
-            MessageDialogKind::Info,
-            MessageDialogButtons::YesNoCancelCustom(OPEN.to_owned(), ALWAYS_OPEN.to_owned(), CANCEL.to_owned()),
-        ),
-        (Target::Mail(_), None) => (
-            MessageDialogKind::Info,
-            MessageDialogButtons::OkCancelCustom(OPEN.to_owned(), CANCEL.to_owned()),
-        ),
+    let kind = if disguise.is_some() {
+        MessageDialogKind::Warning
+    } else {
+        MessageDialogKind::Info
     };
     let mut dialog = app
         .dialog()
         .message(link.question(disguise))
         .title("Abrir o link?")
         .kind(kind)
-        .buttons(buttons);
+        .buttons(link.buttons(disguise.is_some()));
     if let Some(window) = window::main(app) {
         dialog = dialog.parent(&window);
     }
-    let MessageDialogResult::Custom(choice) = dialog.blocking_show_with_result() else {
-        return Answer::No;
-    };
-    match (&link.target, choice.as_str()) {
-        (_, OPEN | OPEN_ANYWAY) => Answer::Once,
-        (Target::Site(site), ALWAYS_OPEN) => Answer::Always(site.clone()),
-        _ => Answer::No,
-    }
+    link.answer(&dialog.blocking_show_with_result())
 }
 
 /// Deixa de perguntar para `site`. Não poder guardar isso não impede de abrir o link.
@@ -355,7 +365,9 @@ mod tests {
     use std::assert_matches;
     use std::error::Error;
 
-    use super::{ExternalLink, Target};
+    use tauri_plugin_dialog::{MessageDialogButtons, MessageDialogResult};
+
+    use super::{ALWAYS_OPEN, Answer, ExternalLink, OPEN_ANYWAY, Target};
     use crate::error::IpcErrorCode;
 
     type TestResult = Result<(), Box<dyn Error>>;
@@ -494,6 +506,33 @@ mod tests {
             let link = ExternalLink::parse(url)?;
             assert_eq!(link.disguise(label), None, "{label} → {url}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn giving_up_never_opens_and_the_disguise_opens_only_on_purpose() -> TestResult {
+        let chosen = |label: &str| MessageDialogResult::Custom(label.to_owned());
+        for url in ["https://exemplo.net", "mailto:ana@exemplo.net"] {
+            let link = ExternalLink::parse(url)?;
+            for disguised in [false, true] {
+                let (first, last) = match link.buttons(disguised) {
+                    MessageDialogButtons::YesNoCancelCustom(first, _, last)
+                    | MessageDialogButtons::OkCancelCustom(first, last) => (first, last),
+                    other => return Err(format!("{other:?}").into()),
+                };
+                // O plugin de diálogo devolve o rótulo do último botão para o Esc.
+                assert_eq!(link.answer(&chosen(&last)), Answer::No, "{url}, {disguised}");
+                assert_eq!(link.answer(&MessageDialogResult::Cancel), Answer::No);
+                let expected = if disguised { Answer::No } else { Answer::Once };
+                assert_eq!(link.answer(&chosen(&first)), expected, "o Enter, {url}, {disguised}");
+            }
+            assert_eq!(link.answer(&chosen(OPEN_ANYWAY)), Answer::Once);
+        }
+        let site = ExternalLink::parse("https://exemplo.net")?;
+        assert_eq!(
+            site.answer(&chosen(ALWAYS_OPEN)),
+            Answer::Always("exemplo.net".to_owned())
+        );
         Ok(())
     }
 
