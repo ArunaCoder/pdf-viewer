@@ -34,9 +34,11 @@
 }
 
 /* `clip`, e não `hidden`: o foco posto num painel que ainda desliza rolaria a coluna para mostrar
- * o que ela corta, e o conteúdo andaria para o lado até o fim do movimento. */
+ * o que ela corta, e o conteúdo andaria para o lado até o fim do movimento. Como quem corta assim
+ * não rola, a altura também precisa do mínimo zero, ou a coluna cresceria com a lista. */
 .sidebar-slot {
   min-width: 0;
+  min-height: 0;
   overflow: clip;
 }
 
