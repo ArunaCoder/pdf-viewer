@@ -121,12 +121,18 @@
   margin-top: var(--space-3);
 }
 
-.hero-actions .btn-primary {
+.hero-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.hero-buttons .btn-primary {
   padding: 0 var(--space-5);
   border-radius: var(--radius-pill);
 }
 
-.first-use .hero-actions .btn-primary {
+.first-use .hero-buttons .btn-primary {
   height: 48px;
   padding: 0 var(--space-6);
   font-size: var(--text-lg);

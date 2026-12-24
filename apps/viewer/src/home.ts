@@ -21,6 +21,8 @@ import { button, commandEntry, type MenuEntry, showMenu, toast } from "./ui";
 export interface HomeHost {
   /** Escolher um arquivo. */
   pick(): void;
+  /** Juntar arquivos num só. */
+  joinFiles(): void;
   /** Mostrar o documento que acabou de abrir. */
   show(info: DocumentInfo): void;
   /** Reabrir a última aba fechada. */
@@ -195,12 +197,20 @@ export class Home {
         el("p", { class: "hero-tagline", text: "Leia o PDF — e tudo o que vem dentro dele." }),
       ]),
       el("div", { class: "hero-actions" }, [
-        button({
-          label: "Abrir PDF",
-          icon: "folder-open",
-          variant: "primary",
-          onClick: () => this.host.pick(),
-        }),
+        el("div", { class: "hero-buttons" }, [
+          button({
+            label: "Abrir PDF",
+            icon: "folder-open",
+            variant: "primary",
+            onClick: () => this.host.pick(),
+          }),
+          button({
+            label: "Juntar PDFs…",
+            icon: "merge",
+            command: "joinFiles",
+            onClick: () => this.host.joinFiles(),
+          }),
+        ]),
         el("span", { class: "hero-hint" }, [
           "ou arraste arquivos para a janela · ",
           el("kbd", { text: "Ctrl" }),

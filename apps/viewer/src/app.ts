@@ -86,6 +86,7 @@ export class App {
   private readonly stage = el("main", { class: "stage" });
   private readonly home = new Home({
     pick: () => void this.pick(),
+    joinFiles: () => this.actions.joinFiles(),
     show: (info) => this.add(info, true),
     reopenTab: () => this.reopenTab(),
     erased: () => this.dismissOffer?.(),

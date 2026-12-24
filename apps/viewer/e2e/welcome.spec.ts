@@ -45,6 +45,15 @@ test("na menor janela, a primeira tela do app cabe inteira", async ({ app }) => 
   await expect(openButton(app)).toBeInViewport({ ratio: 1 });
 });
 
+test("sem documento aberto, juntar PDFs está na tela inicial", async ({ app }) => {
+  await app.page.setViewportSize({ width: 720, height: 480 });
+  await app.launch({ recent });
+  const join = app.page.getByRole("button", { name: "Juntar PDFs" });
+  await expect(join).toBeInViewport({ ratio: 1 });
+  await join.click();
+  await expect(app.page.getByRole("dialog", { name: "Juntar PDFs" })).toBeVisible();
+});
+
 test("a pasta comprida encolhe, e o motivo de não abrir aparece inteiro", async ({ app }) => {
   await app.page.setViewportSize({ width: 720, height: 480 });
   const folder = `C:\\${"Processos administrativos ".repeat(8)}`;

@@ -9,6 +9,9 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Formulários: preencher e salvar no próprio arquivo ou numa cópia, com pergunta antes de fechar sem salvar.
 - Impressão com escolha de páginas, folha e ajuste, com o que foi preenchido no papel.
 - Extrair páginas para um PDF novo e juntar vários PDFs num só, sem mudar os originais.
+- Muitas abas: a faixa rola, uma lista mostra todas, e elas mudam de lugar com o mouse ou o teclado. `Ctrl+Shift+T` reabre a que foi fechada, na mesma página.
+- Os recentes ficam a um clique também com um documento aberto, e a lista diz qual arquivo sumiu ou está fora de alcance.
+- Quando outro programa grava de novo o arquivo aberto, a aba mostra a versão nova na mesma página. Com alteração por salvar, ela só avisa.
 - O app lembra onde a leitura de cada documento parou, as abas e o lugar da janela. Com "Lembrar os documentos abertos" desligado, ele não guarda quais foram abertos, nem quando fecha para se atualizar: as abas não voltam, e a pergunta avisa antes.
 - Assinaturas digitais: aviso de documento assinado e lista do que cada assinatura abrange.
 - Prévia de documentos `.docx` e `.odt` anexados, com a numeração das cláusulas e o aviso do que não aparece.
@@ -22,6 +25,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 
 ### Mudou
 
+- Com muitas abas, só os cinco documentos mais recentes ficam carregados. Os outros soltam a memória e, escolhidos, voltam à mesma página; o que tem alteração nunca é solto.
 - O programa se chama Violeta PDF também na lista de aplicativos do Windows, e o instalador fala português.
 - Quem tinha escolhido a versão anterior como leitor padrão precisa escolher de novo, uma vez.
 

@@ -113,6 +113,55 @@ test("a aba com uma busca aberta fica como está", async ({ app }) => {
   expect(await reads(app, 1)).toBe(1);
 });
 
+test("a aba com anexos marcados fica como está", async ({ app }) => {
+  const name = "nota.xml";
+  await app.launch({
+    documents: [
+      {
+        name: "a.pdf",
+        bytes: textPdf("A", 2),
+        listing: listing({
+          attachments: [name, "nota 2.xml", "nota 3.xml"].map((each, index) =>
+            attachment({ id: index + 1, name: each }),
+          ),
+        }),
+      },
+      ...others,
+    ],
+    front: "a.pdf",
+  });
+  await app.page.keyboard.press("Control+Shift+A");
+  const mark = app.workspace.getByRole("checkbox", { name: `Selecionar ${name}` });
+  await mark.click();
+  await visitOthers(app);
+  await app.tab("a.pdf").click();
+  await expect(mark).toBeChecked();
+  expect(await reads(app, 1)).toBe(1);
+});
+
+test("quem trocou o sumário que o documento pede pelas miniaturas volta às miniaturas", async ({
+  app,
+}) => {
+  const bytes = textPdf("A", 3, {
+    pageMode: "UseOutlines",
+    outline: [{ title: "Capítulo", page: 2 }],
+  });
+  await app.launch({ documents: [{ name: "a.pdf", bytes }, ...others], front: "a.pdf" });
+  const section = (name: string) => app.workspace.getByRole("tab", { name });
+  await expect(section("Sumário")).toHaveAttribute("aria-selected", "true");
+  await section("Páginas").click();
+  await visitOthers(app);
+  await app.tab("a.pdf").click();
+  await app.waitForPage();
+  expect(await reads(app, 1)).toBe(2);
+  await expect(section("Páginas")).toHaveAttribute("aria-selected", "true");
+  await settle(app);
+  await expect(section("Páginas"), "o pedido do documento não volta a valer").toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
+
 test("de muitos documentos abertos de uma vez, só alguns se carregam sem ser vistos", async ({
   app,
 }) => {
