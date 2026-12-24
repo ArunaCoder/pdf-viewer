@@ -16,7 +16,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Os recentes ficam a um clique também com um documento aberto, e a lista diz qual arquivo sumiu ou está fora de alcance.
 - Quando outro programa grava de novo o arquivo aberto, a aba mostra a versão nova na mesma página. Com alteração por salvar, ela só avisa.
 - O app lembra onde a leitura de cada documento parou, as abas e o lugar da janela. Com "Lembrar os documentos abertos" desligado, ele não guarda quais foram abertos, nem quando fecha para se atualizar: as abas não voltam, e a pergunta avisa antes.
-- Assinaturas digitais: aviso de documento assinado e conferência de cada assinatura, que diz se o conteúdo é o que foi assinado, de quem é o certificado e se algo entrou no arquivo depois. Ela não usa a rede, e não diz se um certificado foi cancelado.
+- Assinaturas digitais: aviso de documento assinado e conferência de cada assinatura, que diz se o conteúdo é o que foi assinado, de quem é o certificado e se algo entrou no arquivo depois. As do gov.br e da ICP-Brasil são reconhecidas mesmo quando o Windows não conhece quem emitiu o certificado, desde que se chegue à raiz com o que vem no arquivo e no app. Ela não usa a rede, e não diz se um certificado foi cancelado.
 - Prévia de documentos `.docx` e `.odt` anexados, com a numeração das cláusulas e o aviso do que não aparece.
 - Muitos anexos de uma vez: filtrar, ordenar, marcar vários e salvar só os marcados. O que pode executar código já aparece marcado na lista.
 - O portfólio PDF abre direto nos arquivos, com as pastas, e o documento abre como ele pede na primeira vez.
