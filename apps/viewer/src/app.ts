@@ -20,7 +20,6 @@ import {
   type DocumentInfo,
   installUpdate,
   type LeftTab,
-  type OpenFailure,
   type OpenOutcome,
   onCloseRequested,
   onDocumentsOpened,
@@ -37,6 +36,7 @@ import {
 import { showJoin } from "./join-dialog";
 import { installLinkHint } from "./link-hint";
 import { LoadedTabs } from "./loaded-tabs";
+import { reportFailures } from "./open-failures";
 import { OpeningNotice } from "./opening-notice";
 import { viewerLib } from "./pdfjs";
 import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
@@ -245,7 +245,7 @@ export class App {
   private restore(session: Session): void {
     receiveSettings(session.settings);
     this.opening.update(session.opening);
-    session.failed.forEach(reportFailure);
+    reportFailures(session.failed);
     for (const info of session.documents) this.countDelivery(info);
     for (const info of restoredOrder(session.documents, session.tabs)) {
       this.insert(info, this.views.length);
@@ -298,7 +298,7 @@ export class App {
   }
 
   private receive(outcome: OpenOutcome): void {
-    outcome.failed.forEach(reportFailure);
+    reportFailures(outcome.failed);
     for (const info of outcome.opened) this.add(info, !outcome.background);
   }
 
@@ -515,7 +515,7 @@ export class App {
       try {
         const tab = await reopenClosedTab();
         if (tab.state === "opened") this.add(tab.document, true, tab.place);
-        else if (tab.state === "failed") reportFailure(tab);
+        else if (tab.state === "failed") reportFailures([tab]);
         else toast("info", "Não há aba fechada para reabrir.");
       } catch (error) {
         toast("error", toFailure(error).message);
@@ -745,10 +745,6 @@ export class App {
     const view = this.views[index];
     if (view && view !== this.active) this.activate(view);
   }
-}
-
-function reportFailure(failure: OpenFailure): void {
-  toast("error", `${failure.name}: ${toFailure(failure.error).message}`);
 }
 
 function scroll(view: DocumentView, gesture: ScrollGesture): boolean {

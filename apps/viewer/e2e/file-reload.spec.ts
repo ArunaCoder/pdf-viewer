@@ -127,8 +127,9 @@ test.describe("com alteração por salvar", () => {
     await fill(app);
     await expect(name(app)).toHaveValue("Caio");
     await expect(name(app), "o aviso não tira ninguém do campo").toBeFocused();
-    await notice(app).getByRole("button", { name: "Continuar com esta versão" }).click();
+    await notice(app).getByRole("button", { name: "Continuar com esta versão" }).press("Enter");
     await expect(notice(app)).toHaveCount(0);
+    await expect(app.workspace.locator(".viewer-container")).toBeFocused();
     await comeBack(app);
     await app.page.waitForTimeout(1_500);
     await expect(notice(app), "a mesma mudança não é avisada duas vezes").toHaveCount(0);

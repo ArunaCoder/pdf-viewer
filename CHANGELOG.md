@@ -33,6 +33,8 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Com muitas abas, só os cinco documentos mais recentes ficam carregados. Os outros soltam a memória e, escolhidos, voltam à mesma página; o que tem alteração nunca é solto.
 - O programa se chama Violeta PDF também na lista de aplicativos do Windows, e o instalador fala português.
 - Quem tinha escolhido a versão anterior como leitor padrão precisa escolher de novo, uma vez.
+- A leitura noturna deixa as fotografias como são, e escurece também os campos do formulário.
+- Na busca, um contorno marca a ocorrência atual, e a palavra se lê por baixo do destaque.
 
 ### Consertado
 
@@ -40,6 +42,8 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Gravar nunca deixa um arquivo pela metade, nem passa por cima do que outro programa salvou no meio-tempo.
 - O anexo editado em outro programa não é apagado.
 - Várias abas com o mesmo formulário não se misturam mais.
+- Quando vários arquivos não abrem, um aviso só conta todos, com o motivo de cada um. Os avisos ocupam menos da página, ficam o tempo de ler e se alcançam com F6.
+- Links e itens do sumário que mandam imprimir, ir à última página ou abrir um anexo funcionam, e os que não dá para seguir dizem isso. O botão do meio do mouse abre os links de fora.
 
 ### Segurança
 
