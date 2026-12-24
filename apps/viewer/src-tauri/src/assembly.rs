@@ -8,6 +8,8 @@
 //!   páginas por cima do original perderia as outras;
 //! - ele leva a **marca de baixado** se algum dos que lhe deram página a tinha, ou veio de um
 //!   anexo.
+//!
+//! O arquivo de texto que sai de um documento é gravado com as mesmas ([`crate::text_export`]).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -165,33 +167,42 @@ impl NewFile {
     ///
     /// # Errors
     ///
-    /// As de [`check_content`]; [`IpcErrorCode::OverwritesSource`] se `path` é um dos arquivos
-    /// de origem ou de um documento aberto; e a falha do disco.
+    /// As de [`check_content`] e as de [`write_from`].
     pub fn write(&self, documents: &Documents, path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
         check_content(bytes)?;
-        let is_source = self
-            .sources
-            .iter()
-            .any(|source| matches!(source, Source::File(original) if is_same_file(original, path)));
-        if is_source || documents.has_file(path)? {
-            return Err(IpcError::new(
-                IpcErrorCode::OverwritesSource,
-                "the destination is one of the files in use",
-            ));
-        }
-        replace_with(path, bytes, |temporary| -> io::Result<()> {
-            for source in &self.sources {
-                match source {
-                    Source::File(original) => carry_internet_mark(original, temporary),
-                    Source::Attachment { .. } => {
-                        mark_from_internet(temporary);
-                    }
+        write_from(&self.sources, documents, path, bytes)
+    }
+}
+
+/// Grava em `path`, o lugar que a pessoa escolheu, o que saiu de `sources`, com as duas
+/// garantias do `//!` do módulo.
+///
+/// # Errors
+///
+/// [`IpcErrorCode::OverwritesSource`] se `path` é um dos arquivos de origem ou de um documento
+/// aberto; e a falha do disco.
+pub fn write_from(sources: &[Source], documents: &Documents, path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
+    let is_source = sources
+        .iter()
+        .any(|source| matches!(source, Source::File(original) if is_same_file(original, path)));
+    if is_source || documents.has_file(path)? {
+        return Err(IpcError::new(
+            IpcErrorCode::OverwritesSource,
+            "the destination is one of the files in use",
+        ));
+    }
+    replace_with(path, bytes, |temporary| -> io::Result<()> {
+        for source in sources {
+            match source {
+                Source::File(original) => carry_internet_mark(original, temporary),
+                Source::Attachment { .. } => {
+                    mark_from_internet(temporary);
                 }
             }
-            Ok(())
-        })
-        .map_err(|error| IpcError::io("saving the new file", &error))
-    }
+        }
+        Ok(())
+    })
+    .map_err(|error| IpcError::io("saving the new file", &error))
 }
 
 /// Confere que `bytes` é um PDF do tamanho que o app sabe abrir.

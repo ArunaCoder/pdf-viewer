@@ -46,6 +46,7 @@ mod session;
 mod settings;
 mod state;
 mod stored_json;
+mod text_export;
 mod updates;
 mod window;
 
