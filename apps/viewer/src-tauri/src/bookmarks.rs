@@ -319,7 +319,7 @@ mod tests {
             br#"{"version":1,"documents":[{"path":"C:\\a.pdf","bookmarks":[{"page":0,"name":"x"}]}]}"#,
         )?;
         assert_eq!(
-            BookmarkFile::new(path.clone()).of(Path::new("C:\\a.pdf")),
+            BookmarkFile::new(path).of(Path::new("C:\\a.pdf")),
             BookmarkList::default()
         );
         assert!(dir.path().join("bookmarks.json.corrupt").is_file());
