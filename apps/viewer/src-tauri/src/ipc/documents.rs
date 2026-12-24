@@ -164,7 +164,7 @@ pub async fn save_document_copy<R: Runtime>(
         let Some(path) = pick_copy_path(&app, &document) else {
             return Ok(None);
         };
-        copy_unchanged(&documents, &document, &path)?;
+        copy_unchanged(&documents, document_id, &path)?;
         Ok(Some(SavedFile {
             path: path.display().to_string(),
         }))
