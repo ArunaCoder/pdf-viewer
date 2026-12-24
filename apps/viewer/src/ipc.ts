@@ -73,33 +73,85 @@ export type Integrity =
 /** A prévia de leitura de um `.docx` ou `.odt`: blocos com tipo, montados pelo Rust. */
 export interface DocumentPreview {
   format: "docx" | "odt";
+  headers: DocumentPageRegion[];
   blocks: DocumentBlock[];
+  footers: DocumentPageRegion[];
+  /** Na ordem das chamadas, que as citam pela posição. */
+  footnotes: DocumentFootnote[];
   /** O MIME saiu da assinatura dos bytes, no Rust; `data` é base64. */
   images: Array<{ mimeType: string; data: string }>;
   notes: DocumentNotes;
+}
+
+/** Um cabeçalho ou rodapé, com as páginas em que aparece. */
+export interface DocumentPageRegion {
+  scope: "all" | "first" | "even";
+  blocks: DocumentBlock[];
+}
+
+/** Sem `label`, o número da nota não é conhecido. */
+export interface DocumentFootnote {
+  kind: "footnote" | "endnote";
+  label: string | null;
+  blocks: DocumentBlock[];
 }
 
 export type DocumentBlock =
   | {
       type: "paragraph";
       role: DocumentRole;
-      marker: string | null;
+      marker: DocumentMarker | null;
       align: "start" | "center" | "end" | "justify";
       inlines: DocumentInline[];
     }
-  | { type: "table"; rows: Array<{ cells: DocumentCell[] }> };
+  | { type: "table"; rows: Array<{ cells: DocumentCell[] }> }
+  | { type: "text_box"; blocks: DocumentBlock[] };
+
+/** `unknown` é o número que o Rust não conseguiu calcular com certeza. */
+export type DocumentMarker =
+  | { kind: "label"; text: string; gap: "tab" | "space" | "none" }
+  | { kind: "unknown" };
 
 export type DocumentRole =
   | { kind: "body" }
   | { kind: "heading"; level: number }
   | { kind: "list_item"; level: number };
 
-export type DocumentMark = "bold" | "italic" | "underline" | "strike";
+export type DocumentMark =
+  | "bold"
+  | "italic"
+  | "underline"
+  | "strike"
+  | "superscript"
+  | "subscript"
+  | "caps"
+  | "inserted"
+  | "deleted";
+
+/** O que a prévia pode deixar de fora. */
+export type DocumentOmission =
+  | "number"
+  | "image"
+  | "drawing"
+  | "object"
+  | "equation"
+  | "symbol"
+  | "field"
+  | "import"
+  | "note_text"
+  | "page_region"
+  | "comment"
+  | "hidden_text"
+  | "styles";
 
 export type DocumentInline =
   | { type: "text"; text: string; marks: DocumentMark[] }
   | { type: "break" }
-  | { type: "image"; index: number };
+  | { type: "image"; index: number }
+  | { type: "note"; index: number }
+  | { type: "page_number" }
+  | { type: "page_count" }
+  | { type: "omitted"; kind: DocumentOmission };
 
 export interface DocumentCell {
   colSpan: number;
@@ -109,8 +161,8 @@ export interface DocumentCell {
 
 export interface DocumentNotes {
   hasMacros: boolean;
-  skippedImages: number;
-  skippedObjects: number;
+  trackedChanges: boolean;
+  omitted: Array<{ kind: DocumentOmission; count: number }>;
   truncated: boolean;
 }
 

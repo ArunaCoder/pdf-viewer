@@ -151,14 +151,72 @@
 
 .doc-marker {
   display: inline-block;
-  min-width: 1.6em;
-  padding-inline-end: 0.4em;
+  /* Com o espaço que vem depois dele, soma o recuo do item. */
+  min-width: 1.35em;
   text-indent: 0;
   color: var(--paper-muted);
 }
 
+.doc-marker.gap-space,
+.doc-marker.gap-none {
+  min-width: 0;
+}
+
 .doc-heading .doc-marker {
   color: inherit;
+}
+
+/* O que falta no texto: fica no lugar, sem se confundir com o que o autor escreveu. */
+.doc-place,
+.doc-marker.unknown {
+  padding-inline: 0.3em;
+  border: 1px dashed var(--paper-rule);
+  border-radius: var(--radius-xs);
+  background: var(--paper-shade);
+  color: var(--paper-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  text-indent: 0;
+}
+
+.doc-marker.unknown {
+  min-width: 0;
+}
+
+.doc-box {
+  margin: 0 0 0.8em;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--paper-rule);
+  border-radius: var(--radius-xs);
+}
+
+.doc-box > :last-child {
+  margin-bottom: 0;
+}
+
+/* Cabeçalho, rodapé e notas: partes da folha que não são o corpo do texto. */
+.doc-region {
+  font-size: var(--text-sm);
+}
+
+.doc-head {
+  margin-block-end: var(--space-5);
+  padding-block-end: var(--space-2);
+  border-block-end: 1px solid var(--paper-rule);
+}
+
+.doc-notes,
+.doc-foot {
+  margin-block-start: var(--space-5);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--paper-rule);
+}
+
+.doc-region-name {
+  margin: 0 0 var(--space-1);
+  color: var(--paper-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
 }
 
 .align-center {
@@ -181,16 +239,83 @@
   font-style: italic;
 }
 
-.m-underline {
+.m-underline,
+.m-inserted {
   text-decoration: underline;
 }
 
-.m-strike {
+.m-strike,
+.m-deleted {
   text-decoration: line-through;
 }
 
-.m-underline.m-strike {
+.m-strike:is(.m-underline, .m-inserted),
+.m-deleted.m-underline {
   text-decoration: underline line-through;
+}
+
+.m-inserted {
+  color: var(--violet-700);
+}
+
+.m-deleted {
+  color: var(--paper-muted);
+}
+
+.m-superscript,
+.m-subscript {
+  font-size: 0.75em;
+  line-height: 1;
+  vertical-align: super;
+}
+
+.m-subscript {
+  vertical-align: sub;
+}
+
+.m-caps {
+  text-transform: uppercase;
+}
+
+.doc-note-call,
+.doc-note-back {
+  padding: 0 0.2em;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--violet-700);
+  font: inherit;
+  text-indent: 0;
+  cursor: pointer;
+}
+
+.doc-note-call {
+  font-size: 0.75em;
+  line-height: 1;
+  vertical-align: super;
+}
+
+.doc-note-call:hover,
+.doc-note-back:hover {
+  background: var(--paper-shade);
+  text-decoration: underline;
+}
+
+.doc-note {
+  display: grid;
+  grid-template-columns: minmax(1.6em, auto) 1fr;
+  gap: var(--space-2);
+  align-items: start;
+  border-radius: var(--radius-xs);
+}
+
+.doc-note:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.doc-note .doc-p:last-child {
+  margin-bottom: 0;
 }
 
 .doc-image {
