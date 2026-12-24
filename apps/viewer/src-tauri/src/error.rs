@@ -12,12 +12,15 @@
 //! falha enquanto o arquivo do repositório divergir — e, com `REGENERATE=1`, o reescreve.
 //! Variante nova entra no enum e o `tsc` acusa no webview o `switch` que não a trata.
 
+use std::error::Error;
 use std::io;
 use std::path::Path;
 
 use office_preview::PreviewError;
 use pdf_attachments::{ExtractError, OpenError};
 use serde::Serialize;
+
+use crate::fs_ops::OriginalSetAside;
 
 /// O código estável de uma falha, que o webview traduz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -81,6 +84,8 @@ pub enum IpcErrorCode {
     FileChanged,
     /// O arquivo é somente leitura.
     ReadOnlyFile,
+    /// A troca do arquivo parou no meio, e o original ficou ao lado, com outro nome.
+    OriginalSetAside,
     /// O conteúdo a gravar não é um acréscimo ao documento que foi aberto.
     EditMismatch,
     /// O item da lista de recentes não existe mais.
@@ -133,6 +138,12 @@ impl IpcError {
 }
 
 fn io_code(error: &io::Error) -> IpcErrorCode {
+    if error
+        .get_ref()
+        .is_some_and(<dyn Error + Send + Sync>::is::<OriginalSetAside>)
+    {
+        return IpcErrorCode::OriginalSetAside;
+    }
     let from_windows = if cfg!(windows) {
         error.raw_os_error().and_then(windows_code)
     } else {
@@ -191,7 +202,9 @@ impl From<OpenError> for IpcError {
             OpenError::PasswordRequired => IpcErrorCode::PasswordRequired,
             OpenError::WrongPassword => IpcErrorCode::WrongPassword,
             OpenError::UnsupportedEncryption => IpcErrorCode::UnsupportedEncryption,
-            OpenError::Malformed(_) | OpenError::MissingCatalog => IpcErrorCode::MalformedPdf,
+            OpenError::Malformed(_) | OpenError::MissingCatalog | OpenError::UnreadableSignatures => {
+                IpcErrorCode::MalformedPdf
+            }
         };
         Self::new(code, error.to_string())
     }

@@ -23,6 +23,7 @@ import {
 } from "./ipc";
 import { linkEventBus, Navigation } from "./navigation";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
+import { isInternalLink } from "./page-link";
 import {
   ASSET_OPTIONS,
   createL10n,
@@ -417,17 +418,17 @@ export class DocumentView {
       },
     );
 
-    // Link para fora do documento: o pdf.js o desenha como `<a href>`, e seguir o href
-    // trocaria a janela do app por uma página da web. Ele é entregue ao Rust, que só abre
-    // http, https e mailto, no navegador do sistema.
+    // Seguir um `<a href>` trocaria a janela do app, e com ela iria o que não foi salvo:
+    // nenhum link é seguido aqui. O de dentro do documento é do pdf.js, que o cumpre no
+    // clique; o de fora vai ao Rust, que só abre http, https e mailto, no navegador do
+    // sistema.
     this.container.addEventListener(
       "click",
       (event) => {
         const anchor = (event.target as Element | null)?.closest?.("a[href]");
         if (!(anchor instanceof HTMLAnchorElement)) return;
-        const url = safeUrl(anchor.href);
-        if (url === null || url.origin === window.location.origin) return;
         event.preventDefault();
+        if (isInternalLink(anchor)) return;
         event.stopPropagation();
         void this.openLink(anchor.href);
       },
@@ -611,12 +612,4 @@ const UNREADABLE = { code: "malformed_pdf", message: "the document failed to loa
 
 function isIpcFailure(error: unknown): boolean {
   return error instanceof Error && "code" in error;
-}
-
-function safeUrl(href: string): URL | null {
-  try {
-    return new URL(href);
-  } catch {
-    return null;
-  }
 }

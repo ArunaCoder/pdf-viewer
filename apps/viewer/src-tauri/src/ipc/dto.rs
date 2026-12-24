@@ -140,6 +140,7 @@ pub enum RiskDto {
     WebPage,
     Archive,
     Office,
+    WindowsFeature,
 }
 
 impl From<Risk> for RiskDto {
@@ -148,6 +149,7 @@ impl From<Risk> for RiskDto {
             Risk::WebPage => Self::WebPage,
             Risk::Archive => Self::Archive,
             Risk::Office => Self::Office,
+            Risk::WindowsFeature => Self::WindowsFeature,
         }
     }
 }
@@ -707,10 +709,28 @@ pub enum RecentStateDto {
     Unreachable,
 }
 
-/// Um arquivo gravado.
+/// Um documento gravado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedFile {
     pub path: String,
+    /// Se é o arquivo de onde o documento veio. O texto do caminho não o diria: o mesmo
+    /// arquivo se escolhe por outra unidade, por outra caixa ou por um atalho.
+    pub original: bool,
+}
+
+/// O que veio do pedido de fechar a janela.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CloseOutcome {
+    Closed,
+    /// Uma gravação terminou enquanto se esperava: dá para pedir de novo.
+    Retry,
+    /// Uma gravação terminou mal, e a janela fica para a pessoa ler o aviso dela.
+    Failed,
+    /// Isto ainda está sendo gravado.
+    Writing {
+        names: Vec<String>,
+    },
 }
 
 /// Um anexo gravado, com o que o usuário precisa saber dele.
@@ -748,9 +768,10 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        AttachmentDto, AttachmentListing, DocumentInfo, DocumentPreviewDto, FootnoteKindDto, IntegrityDto, KindDto,
-        MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto,
-        RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch, Session, UnreadableDto, UnreadableReasonDto,
+        AttachmentDto, AttachmentListing, CloseOutcome, DocumentInfo, DocumentPreviewDto, FootnoteKindDto,
+        IntegrityDto, KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto,
+        PageScopeDto, RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch, SavedFile, Session,
+        UnreadableDto, UnreadableReasonDto,
     };
     use crate::error::{IpcError, IpcErrorCode};
 
@@ -811,6 +832,10 @@ mod tests {
             json(r#"{"verdict":"confirm","risk":"web_page"}"#)?
         );
         assert_eq!(
+            serde_json::to_value(RiskDto::WindowsFeature)?,
+            json(r#""windows_feature""#)?
+        );
+        assert_eq!(
             serde_json::to_value(OpenVerdictDto::Blocked)?,
             json(r#"{"verdict":"blocked"}"#)?
         );
@@ -834,6 +859,35 @@ mod tests {
                     "openPanel":true,"initialId":2}"#
             )?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn saved_file_wire_form() -> TestResult {
+        let saved = SavedFile {
+            path: "C:\\a.pdf".to_owned(),
+            original: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&saved)?,
+            json(r#"{"path":"C:\\a.pdf","original":true}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn close_outcome_wire_form() -> TestResult {
+        let writing = CloseOutcome::Writing {
+            names: vec!["contrato.pdf".to_owned()],
+        };
+        for (outcome, expected) in [
+            (CloseOutcome::Closed, r#"{"state":"closed"}"#),
+            (CloseOutcome::Retry, r#"{"state":"retry"}"#),
+            (CloseOutcome::Failed, r#"{"state":"failed"}"#),
+            (writing, r#"{"state":"writing","names":["contrato.pdf"]}"#),
+        ] {
+            assert_eq!(serde_json::to_value(&outcome)?, json(expected)?);
+        }
         Ok(())
     }
 

@@ -44,7 +44,8 @@ tauri-plugin-single-instance = "2.4.4"
 # webview: o iterador sai do que o compilador vê, e variante nova entra nele sozinha. Só
 # `[dev-dependencies]`: nenhum binário embarcado a linka.
 strum = { version = "0.28.0", features = ["derive"] }
-# Diretório temporário que se apaga sozinho, só em teste.
+# Nos testes, o diretório temporário que se apaga sozinho; no app, a troca de nome que não
+# sobrescreve (o motivo está no manifesto dele).
 tempfile = "3.27.0"
 
 # ── Gates de qualidade ──────────────────────────────────────────────────────

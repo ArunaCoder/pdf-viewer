@@ -8,16 +8,42 @@ const LANGUAGE_ESCAPE: char = '\u{1B}';
 /// O maior código de idioma entre os dois escapes: idioma e país, com ou sem hífen.
 const MAX_LANGUAGE_CHARS: usize = 5;
 
+/// O quanto se lê de um texto do PDF: o caminho mais longo que o Windows aceita, em UTF-16.
+/// O autor do arquivo põe ali o tamanho que quiser, e o que vem depois disso ninguém lê.
+const MAX_TEXT_BYTES: usize = 64 * 1024;
+
 /// O texto de um objeto string do PDF, decodificado e limpo para exibição, ou `None` se o
 /// objeto não for string ou o texto ficar vazio.
+pub fn display_text(document: &Document, object: &Object) -> Option<String> {
+    display(document.dereference(object).ok()?.1.as_str().ok()?)
+}
+
+/// Os `bytes` de uma string do PDF, decodificados e limpos para exibição. O texto cortado
+/// acaba em reticências.
 ///
 /// A limpeza é a de [`clean`]: o texto é do autor do PDF, e uma quebra de linha ou um
 /// `U+202E` (que inverte a direção do texto e faz `fdp.exe` parecer `exe.pdf`) no nome
 /// enganaria quem o lê.
-pub fn display_text(document: &Document, object: &Object) -> Option<String> {
-    let object = document.dereference(object).ok()?.1;
-    let cleaned = clean(&without_language_marks(&decode(object)?));
-    (!cleaned.is_empty()).then_some(cleaned)
+pub fn display(bytes: &[u8]) -> Option<String> {
+    let read = cut(bytes);
+    let mut cleaned = clean(&without_language_marks(&decode(read)));
+    if cleaned.is_empty() {
+        return None;
+    }
+    if read.len() < bytes.len() {
+        cleaned.push('…');
+    }
+    Some(cleaned)
+}
+
+/// O começo de `bytes` que se lê, sem partir ao meio um caractere em UTF-8.
+pub fn cut(bytes: &[u8]) -> &[u8] {
+    let is_inside_character = |&end: &usize| bytes.get(end).is_some_and(|byte| byte & 0xC0 == 0x80);
+    let end = (MAX_TEXT_BYTES - 3..=MAX_TEXT_BYTES)
+        .rev()
+        .find(|end| !is_inside_character(end))
+        .unwrap_or(MAX_TEXT_BYTES);
+    bytes.get(..end).unwrap_or(bytes)
 }
 
 /// Decodifica a "text string" do PDF (PDF 32000-1 §7.9.2.2): UTF-16BE ou UTF-8 com BOM, ou
@@ -28,17 +54,17 @@ pub fn display_text(document: &Document, object: &Object) -> Option<String> {
 /// acento quase nunca são texto em `PDFDocEncoding`. O que nenhuma das formas aceita cai
 /// para a leitura com substituição: um nome meio legível ainda identifica o arquivo melhor
 /// que nome nenhum.
-fn decode(object: &Object) -> Option<String> {
-    let bytes = object.as_str().ok()?;
-    Some(match bytes {
+fn decode(bytes: &[u8]) -> String {
+    match bytes {
         [0xFE, 0xFF, rest @ ..] => decode_utf16(rest, u16::from_be_bytes),
         [0xFF, 0xFE, rest @ ..] => decode_utf16(rest, u16::from_le_bytes),
         [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
         _ => match std::str::from_utf8(bytes) {
             Ok(text) if !text.is_ascii() => text.to_owned(),
-            _ => lopdf::decode_text_string(object).unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned()),
+            _ => lopdf::decode_text_string(&Object::string_literal(bytes))
+                .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned()),
         },
-    })
+    }
 }
 
 /// UTF-16 na ordem de bytes de `unit`, com `U+FFFD` no lugar de substituto sem par; o byte
@@ -120,7 +146,7 @@ const fn is_invisible(c: char) -> bool {
 mod tests {
     use lopdf::{Document, Object, StringFormat};
 
-    use super::display_text;
+    use super::{MAX_TEXT_BYTES, display_text};
 
     fn display(bytes: &[u8]) -> Option<String> {
         display_text(&Document::new(), &Object::String(bytes.to_vec(), StringFormat::Literal))
@@ -185,6 +211,19 @@ mod tests {
         assert_eq!(display(b"  \t "), None);
         assert_eq!(display("\u{200B}\u{3164}".as_bytes()), None);
         assert_eq!(display_text(&Document::new(), &Object::Integer(3)), None);
+    }
+
+    #[test]
+    fn a_text_longer_than_anyone_reads_is_cut_in_any_encoding() {
+        let long = "ação ".repeat(MAX_TEXT_BYTES);
+        for bytes in [long.as_bytes().to_vec(), utf16([0xFE, 0xFF], &long, u16::to_be_bytes)] {
+            let text = display(&bytes).unwrap_or_default();
+            assert!(text.len() <= MAX_TEXT_BYTES + '…'.len_utf8(), "{} bytes", text.len());
+            assert!(text.starts_with("ação ação ") && text.ends_with('…'));
+            assert!(!text.contains('Ã'), "o corte não muda a codificação do que ficou");
+        }
+        let fits = "a".repeat(MAX_TEXT_BYTES);
+        assert_eq!(display(fits.as_bytes()), Some(fits));
     }
 
     #[test]
