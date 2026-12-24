@@ -1,0 +1,30 @@
+[package]
+name = "signature-check"
+description = "Conferência das assinaturas digitais de um PDF: o conteúdo, o certificado e a confiança do Windows"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Onde cada assinatura está e o que ela abrange: quem lê o PDF é ele.
+pdf-attachments = { path = "../pdf-attachments" }
+# O resumo do que foi assinado. É a versão que o `lopdf` já compila.
+sha2 = "0.11.1"
+thiserror = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# A conta da assinatura (CNG) e a cadeia de certificados, pelas APIs do próprio Windows e sem
+# `unsafe` daqui. Em Rust puro não há como: a crate `rsa` tem um aviso de segurança sem conserto
+# (RUSTSEC-2023-0071), e as outras compilam C. O Tauri já traz esta versão na árvore.
+windows = { version = "0.62.2", features = [
+  "Foundation",
+  "Security_Cryptography",
+  "Security_Cryptography_Certificates",
+  "Security_Cryptography_Core",
+  "Storage_Streams",
+] }
+# A lista de certificados que a API acima recebe; é onde a `windows` guarda esse tipo.
+windows-collections = "0.3.2"
+
+[lints]
+workspace = true

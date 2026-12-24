@@ -33,6 +33,7 @@
 *.ico binary
 *.bmp binary
 *.pdf binary
+*.cer binary
 *.eot binary
 *.ttf binary
 *.woff binary
