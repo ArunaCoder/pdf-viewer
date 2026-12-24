@@ -1,0 +1,36 @@
+/* ── Janela estreita ─────────────────────────────────────────────────────── */
+
+@media (max-width: 1100px) {
+  :root {
+    --drawer-w: 320px;
+  }
+
+  .workspace.sidebar-open.drawer-open {
+    grid-template-columns: 0 1fr var(--drawer-w);
+  }
+
+  .attachments-button span:not(.badge) {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .search-box {
+    width: 170px;
+  }
+
+  .brand-name {
+    display: none;
+  }
+
+  .modal-body.preview {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr auto;
+  }
+
+  .preview-details {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    max-height: 220px;
+  }
+}
