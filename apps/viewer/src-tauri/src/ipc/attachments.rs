@@ -359,14 +359,14 @@ fn authorize_open(name: &SafeFileName, confirmed: bool) -> Result<(), IpcError> 
 }
 
 /// O índice já lido do documento, ou o que dá para ler sem senha.
-fn read_index(document: &OpenDocument) -> Result<Arc<AttachmentIndex>, IpcError> {
+pub(super) fn read_index(document: &OpenDocument) -> Result<Arc<AttachmentIndex>, IpcError> {
     match document.attachments_if_read() {
         Some(index) => Ok(index),
         None => Ok(document.attachments(None)?),
     }
 }
 
-fn find(index: &AttachmentIndex, attachment_id: u32) -> Result<&Attachment, IpcError> {
+pub(super) fn find(index: &AttachmentIndex, attachment_id: u32) -> Result<&Attachment, IpcError> {
     index.get(AttachmentId::new(attachment_id)).ok_or_else(|| {
         IpcError::new(
             IpcErrorCode::UnknownAttachment,
@@ -376,7 +376,11 @@ fn find(index: &AttachmentIndex, attachment_id: u32) -> Result<&Attachment, IpcE
 }
 
 /// O anexo e os bytes dele, extraídos com o teto `max_bytes`.
-fn extract(document: &OpenDocument, attachment_id: u32, max_bytes: u64) -> Result<(Attachment, Extracted), IpcError> {
+pub(super) fn extract(
+    document: &OpenDocument,
+    attachment_id: u32,
+    max_bytes: u64,
+) -> Result<(Attachment, Extracted), IpcError> {
     let index = read_index(document)?;
     let attachment = find(&index, attachment_id)?.clone();
     let extracted = document.extract(&index, attachment.id, ExtractLimits { max_bytes })?;
@@ -395,28 +399,20 @@ fn warn_on_integrity(attachment: &Attachment, integrity: Integrity) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod test_pdf {
+    //! Os PDFs com anexos que os testes dos comandos leem.
+
     use std::error::Error;
-    use std::fs;
-    use std::path::Path;
 
     use lopdf::{Document, Object, Stream, StringFormat, dictionary};
-    use pdf_attachments::file_name::safe_file_name;
-    use pdf_attachments::{AttachmentId, AttachmentIndex};
-
-    use super::{authorize_open, choose, cut_text, extract, save_into};
-    use crate::documents::Documents;
-    use crate::error::IpcErrorCode;
-
-    type TestResult = Result<(), Box<dyn Error>>;
 
     /// Um PDF com anexos de nomes dados, todos na árvore de nomes.
-    fn pdf_with(files: &[(&str, &[u8])]) -> Result<Vec<u8>, Box<dyn Error>> {
+    pub fn pdf_with(files: &[(&str, &[u8])]) -> Result<Vec<u8>, Box<dyn Error>> {
         let stream = |content: &[u8]| Stream::new(dictionary! { "Type" => "EmbeddedFile" }, content.to_vec());
         pdf_with_streams(files.iter().map(|&(name, content)| (name, stream(content))).collect())
     }
 
-    fn pdf_with_streams(files: Vec<(&str, Stream)>) -> Result<Vec<u8>, Box<dyn Error>> {
+    pub fn pdf_with_streams(files: Vec<(&str, Stream)>) -> Result<Vec<u8>, Box<dyn Error>> {
         let mut doc = Document::with_version("1.7");
         let pages = doc.add_object(dictionary! { "Type" => "Pages", "Kids" => Vec::<Object>::new(), "Count" => 0 });
         let mut names = Vec::new();
@@ -438,6 +434,24 @@ mod tests {
         doc.save_to(&mut bytes)?;
         Ok(bytes)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+    use std::fs;
+    use std::path::Path;
+
+    use lopdf::{Stream, dictionary};
+    use pdf_attachments::file_name::safe_file_name;
+    use pdf_attachments::{AttachmentId, AttachmentIndex};
+
+    use super::test_pdf::{pdf_with, pdf_with_streams};
+    use super::{authorize_open, choose, cut_text, extract, save_into};
+    use crate::documents::Documents;
+    use crate::error::IpcErrorCode;
+
+    type TestResult = Result<(), Box<dyn Error>>;
 
     /// Os nomes na pasta, em ordem. Sem NTFS, a marca de download vira um arquivo ao lado em
     /// vez de fluxo alternativo, e não conta.

@@ -34,6 +34,8 @@
     "allow-save-attachment",
     "allow-save-attachments",
     "allow-open-attachment-externally",
+    "allow-searchable-bytes",
+    "allow-searchable-document",
     "allow-save-document",
     "allow-save-edited-copy",
     "allow-set-unsaved",

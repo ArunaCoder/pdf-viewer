@@ -38,6 +38,7 @@ mod placement;
 mod reading;
 mod recent;
 mod saving;
+mod search_budget;
 mod session;
 mod settings;
 mod state;

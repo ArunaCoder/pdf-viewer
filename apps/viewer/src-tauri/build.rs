@@ -35,6 +35,8 @@ const COMMANDS: &[&str] = &[
     "save_attachment",
     "save_attachments",
     "open_attachment_externally",
+    "searchable_bytes",
+    "searchable_document",
     "save_document",
     "save_edited_copy",
     "set_unsaved",

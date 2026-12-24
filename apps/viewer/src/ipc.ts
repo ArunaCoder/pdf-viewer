@@ -405,6 +405,8 @@ export function errorMessage(code: IpcErrorCode): string {
       return "A estrutura do PDF está danificada; os anexos não puderam ser lidos.";
     case "attachment_too_large":
       return "O anexo é grande demais para esta operação.";
+    case "search_budget_spent":
+      return "A busca já leu tudo o que uma só pode ler.";
     case "attachment_undecodable":
       return "O conteúdo do anexo está corrompido ou usa uma compressão não suportada.";
     case "unsupported_document":
@@ -583,6 +585,23 @@ export const attachmentDocumentPreview = (
   documentId: number,
   attachmentId: number,
 ): Promise<DocumentPreview> => call("attachment_document_preview", { documentId, attachmentId });
+
+/**
+ * Os bytes de um anexo PDF ou de texto, inteiros, para a busca de número `search`: o Rust soma
+ * o que cada uma extrai, e um número novo é uma busca nova.
+ */
+export const searchableBytes = (
+  documentId: number,
+  attachmentId: number,
+  search: number,
+): Promise<ArrayBuffer> => call("searchable_bytes", { documentId, attachmentId, search });
+
+/** O texto de um anexo `.docx` ou `.odt`, nos blocos da prévia e sem as imagens. */
+export const searchableDocument = (
+  documentId: number,
+  attachmentId: number,
+  search: number,
+): Promise<DocumentPreview> => call("searchable_document", { documentId, attachmentId, search });
 
 export const verifyAttachment = (documentId: number, attachmentId: number): Promise<Integrity> =>
   call("verify_attachment", { documentId, attachmentId });

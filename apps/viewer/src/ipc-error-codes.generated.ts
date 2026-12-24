@@ -20,6 +20,7 @@ export type IpcErrorCode =
   | "unsupported_encryption"
   | "malformed_pdf"
   | "attachment_too_large"
+  | "search_budget_spent"
   | "attachment_undecodable"
   | "unsupported_document"
   | "protected_document"
