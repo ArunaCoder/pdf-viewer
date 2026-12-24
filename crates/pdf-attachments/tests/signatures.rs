@@ -320,6 +320,103 @@ fn a_signature_that_cannot_be_reached_is_not_an_unsigned_document() -> TestResul
     Ok(())
 }
 
+/// A gravação que assinou perdeu o campo, e a versão dele de antes, que a varredura acha, não
+/// está assinada.
+#[test]
+fn the_older_version_of_a_lost_field_does_not_answer_for_it() -> TestResult {
+    let mut pdf = Revisions::new();
+    let mut objects = base("4 0 R");
+    objects.push((4, "<< /FT /Sig /T (Assinatura1) >>".to_owned()));
+    pdf.append(&objects);
+    pdf.append(&[(4, field("Assinatura1", 5)), (5, signature("/Name (Ana Lima)"))]);
+    pdf.sign()?;
+    assert_eq!(read(&pdf.bytes, None)?.len(), 1);
+    let at = String::from_utf8(pdf.bytes.clone())?
+        .rfind("\n4 0 obj")
+        .ok_or("o campo")?;
+    pdf.bytes.splice(at..at + 8, *b"\n4 0 ???");
+    assert_matches!(read(&pdf.bytes, None), Err(OpenError::UnreadableSignatures));
+    Ok(())
+}
+
+/// O campo que o formulário não lista, ou lista de um jeito incomum, continua a ser um campo: os
+/// outros leitores o acham pela anotação da página.
+#[test]
+fn a_field_is_found_however_it_is_declared() -> TestResult {
+    let page = |entries: &str| format!("<< /Type /Page /Parent 2 0 R {entries} >>");
+    let widget = "/Type /Annot /Subtype /Widget /Rect [9 9 99 40]";
+    let cases = [
+        (
+            "fora da lista",
+            "",
+            page("/Annots [4 0 R]"),
+            vec![(4, format!("<< {widget} /FT /Sig /T (a) /V 5 0 R >>"))],
+        ),
+        (
+            "fora da lista, com o valor no pai",
+            "",
+            page("/Annots [4 0 R]"),
+            vec![
+                (4, format!("<< {widget} /Parent 6 0 R >>")),
+                (6, "<< /FT /Sig /T (a) /V 5 0 R /Kids [4 0 R] >>".to_owned()),
+            ],
+        ),
+        (
+            "com o tipo só no filho",
+            "4 0 R",
+            page(""),
+            vec![
+                (4, "<< /T (a) /V 5 0 R /Kids [6 0 R] >>".to_owned()),
+                (6, format!("<< {widget} /FT /Sig /Parent 4 0 R >>")),
+            ],
+        ),
+        (
+            "com o tipo por referência",
+            "4 0 R",
+            page(""),
+            vec![
+                (4, "<< /FT 6 0 R /T (a) /V 5 0 R >>".to_owned()),
+                (6, "/Sig".to_owned()),
+            ],
+        ),
+    ];
+    for (case, fields, page, declared) in cases {
+        let mut pdf = Revisions::new();
+        let mut objects = base(fields);
+        objects.retain(|(number, _)| *number != 3);
+        objects.push((3, page));
+        objects.extend(declared);
+        objects.push((5, signature("/Name (Ana Lima)")));
+        pdf.append(&objects);
+        pdf.sign()?;
+        let signers: Vec<_> = read(&pdf.bytes, None)?.into_iter().map(|s| s.signer).collect();
+        assert_eq!(signers, [Some("Ana Lima".to_owned())], "{case}");
+    }
+    Ok(())
+}
+
+/// O formulário lido por inteiro diz quem assinou, mesmo que as páginas não caibam no que se
+/// dispõe a ler.
+#[test]
+fn a_document_too_large_to_check_still_shows_its_signatures() -> TestResult {
+    let mut pdf = Revisions::new();
+    let widgets = "<</Subtype/Widget/FT/Tx/T(a)/Parent 9 0 R>>".repeat(200);
+    let kids: Vec<_> = (100..3_100).map(|page| format!("{page} 0 R")).collect();
+    let kids = kids.join(" ");
+    let mut objects = base("4 0 R");
+    objects.retain(|(number, _)| *number != 2);
+    objects.push((2, format!("<< /Type /Pages /Kids [{kids}] /Count 3000 >>")));
+    objects.push((4, field("Assinatura1", 5)));
+    objects.push((5, signature("/Name (Ana Lima)")));
+    objects.extend((100..3_100).map(|page| (page, format!("<< /Type /Page /Annots [{widgets}] >>"))));
+    pdf.append(&objects);
+    pdf.sign()?;
+    assert_eq!(read(&pdf.bytes, None)?.len(), 1);
+    let unsigned = String::from_utf8(pdf.bytes)?.replacen("/V 5 0 R", "/X 5 0 R", 1);
+    assert_matches!(read(unsigned.as_bytes(), None), Err(OpenError::TooCostly));
+    Ok(())
+}
+
 #[test]
 fn a_signed_file_attached_to_a_document_does_not_sign_it() -> TestResult {
     let attached = String::from_utf8(signed_once()?.bytes)?;
