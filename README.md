@@ -5,7 +5,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 ## O que ele faz
 
 - **Leitura completa**: rolagem contínua, horizontal, em grade ou página a página; páginas lado a lado; zoom (Ctrl+roda, presets, ajustar à largura/página); rotação; seleção e cópia de texto; links internos.
-- **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) expansível, campo de página, `Home`/`End`, `n`/`p`.
+- **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) expansível, campo de página, voltar e avançar.
 - **Busca** no texto com destaque de todas as ocorrências, contador, maiúsculas e palavras inteiras.
 - **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova.
 - **PDF protegido** por senha (a mesma senha libera a leitura dos anexos).
@@ -17,11 +17,25 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - **abrir no app padrão**: recusado para o que executa código, inclusive Office com macro e imagem de disco; páginas da web, compactados e Office antigo abrem só depois de uma confirmação;
   - **conferência** contra o tamanho e o MD5 que o PDF declara, com aviso quando o anexo está danificado ou incompleto;
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
+- **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
+- **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
 - Propriedades do documento, leitura noturna, tema claro/escuro, tela cheia.
 
 ## Atalhos
 
-`Ctrl+O` abrir · `Ctrl+W` fechar aba · `Ctrl+Tab` próxima aba · `Ctrl+F` / `F3` buscar · `Ctrl +`/`Ctrl −`/`Ctrl+0` zoom · `Ctrl+R` / `Ctrl+Shift+R` girar · `Ctrl+Shift+A` anexos · `F4` painel lateral · `Ctrl+S` salvar cópia · `Ctrl+D` propriedades · `F11` tela cheia.
+| Para | Teclas |
+|---|---|
+| Arquivo | `Ctrl+O` abrir · `Ctrl+S` ou `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `Ctrl+D` propriedades |
+| Abas | `Ctrl+Tab` ou `Ctrl+PageDown` próxima · `Ctrl+Shift+Tab` ou `Ctrl+PageUp` anterior · `Ctrl+W` ou `Ctrl+F4` fechar |
+| Páginas | `Ctrl+G` ir para a página · `N` ou `J` próxima · `P` ou `K` anterior · `Home` primeira · `End` última · `Alt+←` voltar · `Alt+→` avançar |
+| Leitura | `PageDown` ou `Espaço` desce uma tela · `PageUp` ou `Shift+Espaço` sobe · `↓` `↑` `→` `←` rolam |
+| Texto | `Ctrl+A` selecionar tudo |
+| Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior |
+| Zoom | `Ctrl +` aumentar · `Ctrl −` diminuir · `Ctrl+0` página inteira · `Ctrl+1` tamanho real · `Ctrl+2` ajustar à largura |
+| Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
+| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia |
+
+Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menus, dicas e teclado a leem, e um teste confere esta lista contra ela.
 
 ## Estrutura
 

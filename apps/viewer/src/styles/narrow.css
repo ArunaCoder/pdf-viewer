@@ -1,24 +1,23 @@
 /* ── Janela estreita ─────────────────────────────────────────────────────── */
+/* O que a barra de ferramentas esconde quando falta espaço é medido por ela mesma
+ * (`toolbar.ts`); aqui ficam os painéis, a prévia e a marca. */
 
 @media (max-width: 1100px) {
   :root {
     --drawer-w: 320px;
   }
 
+  /* A gaveta toma o lugar da barra lateral, que sai também do Tab. */
   .workspace.sidebar-open.drawer-open {
     grid-template-columns: 0 1fr var(--drawer-w);
   }
 
-  .attachments-button span:not(.badge) {
-    display: none;
+  .workspace.sidebar-open.drawer-open > .sidebar-slot {
+    visibility: hidden;
   }
 }
 
 @media (max-width: 860px) {
-  .search-box {
-    width: 170px;
-  }
-
   .brand-name {
     display: none;
   }

@@ -41,7 +41,7 @@ import {
   type Unreadable,
   verifyAttachment,
 } from "./ipc";
-import { button, modal, toast } from "./ui";
+import { button, modal, toast, withProgress } from "./ui";
 
 /** O teto do texto exibido na prévia; o resto do arquivo fica para salvar. */
 const MAX_PREVIEW_CHARS = 400_000;
@@ -60,6 +60,25 @@ export interface AttachmentHost {
   openDocument(info: DocumentInfo): void;
 }
 
+/** Um clipe desenhado na página: o nome que o pdf.js leu e a página em que ele está. */
+export interface Clip {
+  name: string;
+  page: number;
+}
+
+/**
+ * O anexo da lista que corresponde ao clipe. O nome pode ter sido limpo pelo Rust, e então
+ * vale o único anexo daquela página.
+ */
+export function attachmentOfClip(attachments: Attachment[], clip: Clip): Attachment | null {
+  const onPage = attachments.filter(
+    ({ origin }) => origin.kind === "page" && origin.number === clip.page,
+  );
+  const sameName = (attachment: Attachment): boolean => attachment.name === clip.name;
+  const only = onPage.length === 1 ? onPage[0] : undefined;
+  return onPage.find(sameName) ?? only ?? attachments.find(sameName) ?? null;
+}
+
 /** O que o painel mostra: carregando, a lista, ou a falha da leitura. */
 type PanelState =
   | { kind: "loading" }
@@ -72,6 +91,9 @@ export class AttachmentsPanel {
   private readonly count = el("span", { class: "drawer-count" });
   private readonly saveAll: HTMLButtonElement;
   private state: PanelState = { kind: "loading" };
+  /** O clipe da página que a pessoa acionou, até a próxima lista ou o próximo clipe. */
+  private clip: Clip | null = null;
+  private readonly opening = new Set<number>();
 
   constructor(
     private readonly host: AttachmentHost,
@@ -82,7 +104,7 @@ export class AttachmentsPanel {
       icon: "download",
       variant: "soft",
       size: "sm",
-      onClick: () => void this.saveEverything(),
+      onClick: () => this.saveEverything(),
     });
     this.root = el("aside", { class: "drawer", attrs: { "aria-label": "Anexos" } }, [
       el("header", { class: "drawer-header" }, [
@@ -113,11 +135,28 @@ export class AttachmentsPanel {
   setListing(listing: AttachmentListing): void {
     this.state = { kind: "ready", listing };
     this.render();
+    // O clipe pode ter sido clicado antes de a lista chegar.
+    if (this.clip) this.reveal(this.clip);
   }
 
   setFailure(failure: IpcFailure): void {
     this.state = { kind: "failed", failure };
     this.render();
+  }
+
+  /** Destaca o anexo do clipe da página e leva o foco a ele. */
+  reveal(clip: Clip): void {
+    this.clip = clip;
+    if (this.state.kind !== "ready") return;
+    this.clip = null;
+    const id = attachmentOfClip(this.state.listing.attachments, clip)?.id;
+    for (const node of this.body.querySelectorAll<HTMLElement>(".attachment")) {
+      const chosen = node.dataset.attachment === String(id);
+      node.classList.toggle("revealed", chosen);
+      if (!chosen) continue;
+      node.scrollIntoView({ block: "nearest" });
+      node.querySelector<HTMLElement>(".attachment-name")?.focus({ preventScroll: true });
+    }
   }
 
   private render(): void {
@@ -184,33 +223,41 @@ export class AttachmentsPanel {
   }
 
   private item(attachment: Attachment): HTMLElement {
+    // O nome do arquivo vai junto do gesto: fora da linha dele — no leitor de tela, na lista
+    // de botões — "Salvar como…" não diria de qual anexo.
+    const action = (title: string, iconName: IconName, run: () => unknown): HTMLButtonElement =>
+      button({
+        icon: iconName,
+        title,
+        size: "sm",
+        attrs: { "aria-label": `${title}: ${attachment.name}` },
+        onClick: run,
+      });
     const primary =
       attachment.kind === "pdf"
-        ? button({
-            icon: "arrow-up-right",
-            title: "Abrir em nova aba",
-            size: "sm",
-            onClick: () => void this.openAsTab(attachment),
-          })
-        : button({
-            icon: "eye",
-            title: "Visualizar",
-            size: "sm",
-            onClick: () => this.preview(attachment),
-          });
+        ? action("Abrir em nova aba", "arrow-up-right", () => this.openAsTab(attachment))
+        : action("Visualizar", "eye", () => this.preview(attachment));
+    const name = el(
+      "button",
+      {
+        class: "attachment-name",
+        // As duas metades do nome seriam lidas como duas palavras.
+        attrs: { type: "button", "aria-label": attachment.name },
+        on: { click: () => void this.activate(attachment) },
+      },
+      nameParts(attachment.name),
+    );
     return el(
       "li",
       {
         class: `attachment kind-${attachment.kind}`,
-        attrs: { tabindex: "0" },
+        dataset: { attachment: String(attachment.id) },
         title: attachment.name,
         on: {
-          dblclick: () => void this.activate(attachment),
-          keydown: (event) => {
-            // O Enter num botão da linha é do botão.
-            if (event.key === "Enter" && event.target === event.currentTarget) {
-              void this.activate(attachment);
-            }
+          dblclick: (event) => {
+            // O duplo clique num botão da linha já fez o que o botão diz.
+            if ((event.target as Element).closest("button")) return;
+            void this.activate(attachment);
           },
         },
       },
@@ -220,7 +267,7 @@ export class AttachmentsPanel {
           el("span", { class: "attachment-ext", text: typeLabel(attachment) }),
         ]),
         el("div", { class: "attachment-text" }, [
-          el("span", { class: "attachment-name" }, nameParts(attachment.name)),
+          name,
           el("span", { class: "attachment-meta", text: attachmentMeta(attachment) }),
           attachment.description
             ? el("span", { class: "attachment-desc", text: attachment.description })
@@ -228,36 +275,34 @@ export class AttachmentsPanel {
         ]),
         el("div", { class: "attachment-actions" }, [
           primary,
-          button({
-            icon: "download",
-            title: "Salvar como…",
-            size: "sm",
-            onClick: () => void this.save(attachment),
-          }),
-          button({
-            icon: "info",
-            title: "Detalhes",
-            size: "sm",
-            onClick: () => this.preview(attachment),
-          }),
+          action("Salvar como…", "download", () => this.save(attachment)),
+          action("Detalhes", "info", () => this.preview(attachment)),
         ]),
       ],
     );
   }
 
-  /** O gesto principal (duplo clique, Enter): PDF abre em aba, o resto abre a prévia. */
+  /** O gesto principal (o nome do anexo, o duplo clique): PDF abre em aba, o resto, a prévia. */
   private async activate(attachment: Attachment): Promise<void> {
     if (attachment.kind === "pdf") await this.openAsTab(attachment);
     else this.preview(attachment);
   }
 
   async openAsTab(attachment: Attachment): Promise<void> {
+    // O segundo clique de um duplo clique não abre a segunda aba.
+    if (this.opening.has(attachment.id)) return;
+    this.opening.add(attachment.id);
     try {
-      const info = await openAttachmentAsDocument(this.host.documentId, attachment.id);
+      const info = await withProgress(
+        `Abrindo ${attachment.name}…`,
+        openAttachmentAsDocument(this.host.documentId, attachment.id),
+      );
       this.host.openDocument(info);
       warnIfSuspect(attachment, await verifyAttachment(this.host.documentId, attachment.id));
     } catch (error) {
       toast("error", toFailure(error).message);
+    } finally {
+      this.opening.delete(attachment.id);
     }
   }
 
@@ -393,7 +438,7 @@ class AttachmentPreview {
     const external = button({
       label: "Abrir no app padrão",
       icon: "external",
-      onClick: () => void this.panel.openExternally(attachment),
+      onClick: () => this.panel.openExternally(attachment),
     });
     if (isBlocked) {
       external.disabled = true;
@@ -404,7 +449,7 @@ class AttachmentPreview {
       button({
         label: "Salvar como…",
         icon: "download",
-        onClick: () => void this.panel.save(attachment),
+        onClick: () => this.panel.save(attachment),
       }),
       attachment.kind === "pdf"
         ? button({

@@ -1,21 +1,40 @@
 // Os diálogos do documento: a senha do PDF protegido e as propriedades.
 
 import { el } from "./dom";
-import { formatBytes, formatDate } from "./format";
+import { formatBytes, formatPdfDate } from "./format";
 import { type PDFDocumentProxy, pdfjsLib } from "./pdfjs";
-import { button, modal } from "./ui";
+import { button, modal, toast } from "./ui";
 
 /**
- * Pede a senha do PDF; `null` se o usuário desistir. `retry` diz que a anterior estava
- * errada, e o diálogo o mostra.
+ * Pede a senha do PDF; `null` se o usuário desistir ou se `signal` avisar que o documento já
+ * não existe. `retry` diz que a senha anterior estava errada.
  */
-export function askPassword(name: string, retry: boolean): Promise<string | null> {
+export async function askPassword(
+  name: string,
+  retry: boolean,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (signal?.aborted) return null;
   const { body, footer, close, closed } = modal({
     title: "PDF protegido",
     subtitle: name,
     icon: "lock",
     size: "sm",
+    // Fechar aqui é desistir do documento: só por um gesto que diga isso.
+    dismissible: false,
+    instant: retry,
   });
+  const error = el("p", {
+    class: "field-error",
+    text: retry ? "Senha incorreta. Tente de novo." : "",
+    attrs: { id: "password-error" },
+  });
+  const capsLock = el("p", {
+    class: "field-hint",
+    text: "A tecla Caps Lock está ligada.",
+    attrs: { role: "status" },
+  });
+  capsLock.hidden = true;
   const input = el("input", {
     class: "input",
     attrs: {
@@ -24,11 +43,24 @@ export function askPassword(name: string, retry: boolean): Promise<string | null
       autocomplete: "off",
       spellcheck: "false",
       "aria-label": "Senha do documento",
+      "aria-describedby": "password-error",
+      "aria-invalid": String(retry),
     },
+    on: { input: () => showError("") },
   });
+  for (const type of ["keydown", "keyup"] as const) {
+    input.addEventListener(type, (event) => {
+      capsLock.hidden = !event.getModifierState("CapsLock");
+    });
+  }
+  const showError = (message: string): void => {
+    error.textContent = message;
+    input.setAttribute("aria-invalid", String(message !== ""));
+  };
   let answer: string | null = null;
   const submit = (): void => {
     if (input.value.length === 0) {
+      showError("Digite a senha do documento.");
       input.focus();
       return;
     }
@@ -49,24 +81,44 @@ export function askPassword(name: string, retry: boolean): Promise<string | null
     [
       el("p", {
         class: "modal-text",
-        text: "Este documento é cifrado. Digite a senha para abri-lo — ela também libera a leitura dos anexos.",
+        text: "Este PDF é protegido por senha. Ela abre o documento e também os anexos dele.",
       }),
-      input,
-      retry
-        ? el("p", {
-            class: "field-error",
-            text: "Senha incorreta. Tente de novo.",
-          })
-        : null,
+      el("div", { class: "password-field" }, [input, revealButton(input)]),
+      error,
+      capsLock,
     ],
   );
   body.append(form);
   footer.append(
-    button({ label: "Cancelar", onClick: close }),
+    button({ label: "Cancelar e fechar", onClick: close }),
     button({ label: "Desbloquear", variant: "primary", onClick: submit }),
   );
+  signal?.addEventListener("abort", close);
   input.focus();
-  return closed.then(() => answer);
+  await closed;
+  signal?.removeEventListener("abort", close);
+  if (answer === null && !signal?.aborted) {
+    toast("info", `${name} foi fechado: a senha não foi informada.`);
+  }
+  return answer;
+}
+
+/** O botão que mostra e esconde o que se digita em `input`. */
+function revealButton(input: HTMLInputElement): HTMLButtonElement {
+  const toggle = button({
+    icon: "eye",
+    title: "Mostrar senha",
+    attrs: { "aria-pressed": "false" },
+    onClick: () => {
+      const shown = input.type === "text";
+      input.type = shown ? "password" : "text";
+      toggle.setAttribute("aria-pressed", String(!shown));
+      toggle.classList.toggle("active", !shown);
+      toggle.title = shown ? "Mostrar senha" : "Esconder senha";
+      input.focus();
+    },
+  });
+  return toggle;
 }
 
 interface InfoDictionary {
@@ -90,7 +142,9 @@ function text(value: unknown): string | null {
 }
 
 function pdfDate(value: unknown): string | null {
-  return typeof value === "string" ? formatDate(pdfjsLib.PDFDateString.toDateObject(value)) : null;
+  return typeof value === "string"
+    ? formatPdfDate(value, pdfjsLib.PDFDateString.toDateObject(value))
+    : null;
 }
 
 function yesNo(value: unknown): string {
@@ -110,17 +164,37 @@ export async function showProperties(
     icon: "info",
     size: "md",
   });
-  const loading = el("p", { class: "modal-text", text: "Lendo metadados…" });
-  body.append(loading);
+  body.append(el("p", { class: "modal-text", text: "Lendo as propriedades…" }));
   footer.append(button({ label: "Fechar", variant: "primary", onClick: close }));
 
+  const file: Row[] = [
+    ["Tamanho do arquivo", formatBytes(size)],
+    ["Local", path ?? "Aberto a partir de um anexo"],
+  ];
+  try {
+    body.replaceChildren(propertyList([...(await documentRows(pdf)), ...file]));
+  } catch {
+    // O PDF com defeito não diz nada de si; o que se sabe do arquivo continua valendo.
+    body.replaceChildren(
+      el("p", {
+        class: "modal-text",
+        text: "Não foi possível ler as propriedades deste PDF: a estrutura dele está danificada.",
+        attrs: { role: "alert" },
+      }),
+      propertyList(file),
+    );
+  }
+}
+
+type Row = [label: string, value: string | null];
+
+async function documentRows(pdf: PDFDocumentProxy): Promise<Row[]> {
   const [{ info }, firstPage] = await Promise.all([pdf.getMetadata(), pdf.getPage(1)]);
   const dictionary = info as InfoDictionary;
   const viewport = firstPage.getViewport({ scale: 1 });
   // 72 pontos por polegada, 25,4 mm por polegada.
   const millimetres = (points: number): string => String(Math.round((points / 72) * 25.4));
-
-  const rows: Array<[string, string | null]> = [
+  return [
     ["Título", text(dictionary.Title)],
     ["Autor", text(dictionary.Author)],
     ["Assunto", text(dictionary.Subject)],
@@ -135,20 +209,16 @@ export async function showProperties(
     ["Formulário", yesNo(dictionary.IsAcroFormPresent)],
     ["Assinaturas digitais", yesNo(dictionary.IsSignaturesPresent)],
     ["Otimizado para web", yesNo(dictionary.IsLinearized)],
-    ["Tamanho do arquivo", formatBytes(size)],
-    ["Local", path ?? "Aberto a partir de um anexo"],
   ];
-  loading.replaceWith(
-    el(
-      "dl",
-      { class: "properties" },
-      rows.flatMap(([label, value]) => [
-        el("dt", { text: label }),
-        el("dd", {
-          text: value ?? "—",
-          class: value === null ? "muted" : "",
-        }),
-      ]),
-    ),
+}
+
+function propertyList(rows: Row[]): HTMLElement {
+  return el(
+    "dl",
+    { class: "properties" },
+    rows.flatMap(([label, value]) => [
+      el("dt", { text: label }),
+      el("dd", { text: value ?? "—", class: value === null ? "muted" : "" }),
+    ]),
   );
 }

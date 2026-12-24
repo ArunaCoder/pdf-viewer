@@ -39,6 +39,26 @@ export function formatDate(date: Date | null): string | null {
   return date === null || Number.isNaN(date.getTime()) ? null : dateTime.format(date);
 }
 
+/**
+ * A data de um campo do PDF (`D:20260302143000`), em data e hora locais. `parsed` é a leitura
+ * do pdf.js, que toma por UTC a data sem fuso; ela é a do relógio de quem gerou o PDF, e é
+ * exibida como está — a mesma regra das datas dos anexos.
+ */
+export function formatPdfDate(raw: string, parsed: Date | null): string | null {
+  if (parsed === null) return null;
+  if (/[Z+-]/.test(raw.slice(2))) return formatDate(parsed);
+  return formatDate(
+    new Date(
+      parsed.getUTCFullYear(),
+      parsed.getUTCMonth(),
+      parsed.getUTCDate(),
+      parsed.getUTCHours(),
+      parsed.getUTCMinutes(),
+      parsed.getUTCSeconds(),
+    ),
+  );
+}
+
 /** `1 anexo`, `3 anexos`. */
 export function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;

@@ -20,7 +20,6 @@ function ask<T>(title: string, content: HTMLElement[], choices: Choice<T>[]): Pr
     size: "sm",
   });
   dialog.setAttribute("role", "alertdialog");
-  dialog.setAttribute("aria-label", title);
   body.id = "attachment-question";
   dialog.setAttribute("aria-describedby", body.id);
   let given: T | null = null;

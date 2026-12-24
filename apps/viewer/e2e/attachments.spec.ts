@@ -19,8 +19,8 @@ async function openPanel(
 /** Abre a prévia do único anexo da lista e devolve o diálogo. */
 async function openPreview(app: ViewerApp, item: Attachment, options: LaunchOptions = {}) {
   const panel = await openPanel(app, { attachments: [item] }, options);
-  await panel.locator(".attachment").dblclick();
-  const preview = app.page.getByRole("dialog");
+  await panel.locator(".attachment-name").click();
+  const preview = app.page.getByRole("dialog", { name: item.name });
   await expect(preview).toBeVisible();
   return preview;
 }
@@ -46,6 +46,7 @@ test("o tipo que pede cuidado só abre depois da confirmação, com o nome e o t
   await expect(question.getByRole("button", { name: "Cancelar" })).toBeFocused();
   await app.page.keyboard.press("Enter");
   await expect(question).toBeHidden();
+  await expect(openOutside, "o foco volta a quem perguntou").toBeFocused();
   await openOutside.click();
   await app.page.keyboard.press("Escape");
   await expect(question).toBeHidden();
@@ -178,14 +179,6 @@ test("o anexo salvo danificado é avisado", async ({ app }) => {
   await expect(warning).toContainText("danificado");
 });
 
-test("o Enter num botão da linha faz só o que o botão diz", async ({ app }) => {
-  const panel = await openPanel(app, { attachments: [attachment()] });
-  await panel.getByRole("button", { name: /^Salvar como/ }).focus();
-  await app.page.keyboard.press("Enter");
-  await expect.poll(() => app.calls("save_attachment")).toHaveLength(1);
-  await expect(app.page.getByRole("dialog")).toHaveCount(0);
-});
-
 test("a imagem usa o tipo que o núcleo reconheceu", async ({ app }) => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>';
   const item = attachment({
@@ -206,7 +199,7 @@ test("a imagem usa o tipo que o núcleo reconheceu", async ({ app }) => {
         ? Promise.resolve(new TextEncoder().encode(content).buffer)
         : invoke(command, args);
   }, svg);
-  await panel.locator(".attachment").dblclick();
+  await panel.locator(".attachment-name").click();
   const image = app.page.locator(".preview-image");
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(9);

@@ -227,8 +227,8 @@
   padding: var(--space-7) 72px;
   border: 2px dashed var(--violet-400);
   border-radius: var(--radius-xl);
-  background: var(--gradient-brand-soft), var(--surface-glass);
-  color: #fff;
+  background: var(--gradient-brand-soft), var(--surface-1);
+  color: var(--text-1);
   font-size: var(--text-xl);
   box-shadow: 0 0 80px -10px rgb(168 85 247 / 0.7);
 }

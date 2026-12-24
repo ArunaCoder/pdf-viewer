@@ -5,6 +5,7 @@ import {
   countLabel,
   formatBytes,
   formatIsoDate,
+  formatPdfDate,
   formatZoom,
   originLabel,
   splitFileName,
@@ -107,5 +108,22 @@ describe("formatZoom", () => {
   it("arredonda para porcentagem inteira", () => {
     expect(formatZoom(1)).toBe("100%");
     expect(formatZoom(1.2549)).toBe("125%");
+  });
+});
+
+describe("formatPdfDate", () => {
+  it("sem fuso no arquivo, a hora é a que ele diz, em qualquer computador", () => {
+    const parsed = new Date(Date.UTC(2026, 2, 2, 14, 30));
+    expect(formatPdfDate("D:20260302143000", parsed)).toContain("14:30");
+  });
+
+  it("com fuso, vale o instante, na hora deste computador", () => {
+    const parsed = new Date(Date.UTC(2026, 2, 2, 17, 30));
+    const local = parsed.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    expect(formatPdfDate("D:20260302143000-03'00'", parsed)).toContain(local);
+  });
+
+  it("data que o pdf.js não entendeu não vira data", () => {
+    expect(formatPdfDate("ontem", null)).toBeNull();
   });
 });

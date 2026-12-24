@@ -1,0 +1,169 @@
+import { expect, test } from "./app";
+import { buildPdf, textPdf } from "./pdf";
+
+const documents = [
+  { name: "contrato.pdf", bytes: textPdf("Contrato", 3) },
+  { name: "parecer.pdf", bytes: textPdf("Parecer", 3) },
+];
+
+const LOCKED = {
+  documents: [{ name: "sigiloso.pdf", bytes: textPdf("Sigiloso", 2, { password: "segredo" }) }],
+  waitForPage: false,
+};
+
+test("com um diálogo aberto, os atalhos do app não agem por trás", async ({ app }) => {
+  await app.launch({ documents });
+  const { page } = app;
+  await page.keyboard.press("Control+D");
+  const dialog = page.getByRole("dialog", { name: "Propriedades" });
+  await expect(dialog).toBeVisible();
+  for (const key of ["Control+D", "Control+W", "Control+Tab", "End", "n", "Control+Shift+A"]) {
+    await page.keyboard.press(key);
+  }
+  await expect(page.getByRole("dialog"), "um diálogo só, e não um por atalho").toHaveCount(1);
+  await expect(page.locator(".tab")).toHaveCount(2);
+  await expect(app.tab("parecer.pdf")).toHaveClass(/active/);
+  await expect(page.locator(".page-input")).toHaveValue("1");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(app.workspace.locator(".viewer-container")).toBeFocused();
+});
+
+test("o diálogo prende o foco e o devolve a quem o abriu", async ({ app }) => {
+  await app.launch({ documents });
+  const { page } = app;
+  const more = page.getByRole("button", { name: "Mais opções" });
+  await more.press("Enter");
+  await page.keyboard.press("p");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Propriedades" })).toBeVisible();
+  for (let step = 0; step < 6; step += 1) {
+    await page.keyboard.press("Tab");
+    const outside = await page.evaluate(() => {
+      const { activeElement } = document;
+      return activeElement !== document.body && activeElement?.closest("dialog") === null;
+    });
+    expect(outside, `depois do ${step + 1}º Tab`).toBe(false);
+  }
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+});
+
+test("soltar fora da caixa uma seleção começada dentro não fecha o diálogo", async ({ app }) => {
+  await app.launch({ documents });
+  const { page } = app;
+  await page.keyboard.press("Control+D");
+  const dialog = page.getByRole("dialog", { name: "Propriedades" });
+  const title = await dialog.locator("dd").first().boundingBox();
+  await page.mouse.move((title?.x ?? 0) + 10, (title?.y ?? 0) + 5);
+  await page.mouse.down();
+  await page.mouse.move(20, 400);
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(20, 400);
+  await expect(dialog, "o clique inteiro no fundo fecha").toHaveCount(0);
+});
+
+test("um PDF com a primeira página perdida diz que não abriu, também nas propriedades", async ({
+  app,
+}) => {
+  await app.launch({
+    documents: [
+      {
+        name: "quebrado.pdf",
+        bytes: buildPdf({ pages: [{ missing: true }, { lines: ["Dois"] }] }),
+      },
+    ],
+    waitForPage: false,
+  });
+  const { page } = app;
+  await expect(app.workspace.getByRole("alert")).toContainText("Não foi possível abrir");
+  await expect(page.getByRole("button", { name: "Aumentar zoom" })).toBeDisabled();
+  await page.keyboard.press("Control+D");
+  const dialog = page.getByRole("dialog", { name: "Propriedades" });
+  await expect(dialog).toContainText("Não foi possível ler as propriedades");
+  await expect(dialog, "o que se sabe do arquivo continua valendo").toContainText(
+    "C:\\Documentos\\quebrado.pdf",
+  );
+});
+
+test("um arquivo que não é PDF não deixa a gaveta esperando para sempre", async ({ app }) => {
+  await app.launch({
+    documents: [{ name: "lixo.pdf", bytes: Buffer.from("isto não é um PDF") }],
+    waitForPage: false,
+  });
+  await expect(app.workspace.getByRole("alert")).toContainText("não é um PDF válido");
+  await app.page.keyboard.press("Control+Shift+A");
+  await expect(app.page.locator(".drawer")).toContainText("Não foi possível ler os anexos");
+});
+
+test.describe("senha", () => {
+  test("clicar fora não descarta o documento", async ({ app }) => {
+    await app.launch(LOCKED);
+    const dialog = app.page.getByRole("dialog", { name: "PDF protegido" });
+    await dialog.getByLabel("Senha do documento").fill("seg");
+    await app.page.mouse.click(20, 400);
+    await expect(dialog.getByLabel("Senha do documento")).toHaveValue("seg");
+    await expect(app.page.locator(".tab")).toHaveCount(1);
+  });
+
+  test("a senha errada é dita no campo, e a certa abre", async ({ app }) => {
+    await app.launch(LOCKED);
+    const field = app.page.getByLabel("Senha do documento");
+    await expect(field).toBeFocused();
+    await field.fill("errada");
+    await field.press("Enter");
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAccessibleDescription("Senha incorreta. Tente de novo.");
+    await expect(field).toBeFocused();
+    await field.fill("segredo");
+    await expect(field).toHaveAttribute("aria-invalid", "false");
+    await field.press("Enter");
+    await app.waitForPage();
+    await expect(app.workspace.locator(".viewer-container")).toBeFocused();
+  });
+
+  test("sem digitar nada, o campo pede a senha", async ({ app }) => {
+    await app.launch(LOCKED);
+    await app.page.getByRole("button", { name: "Desbloquear" }).click();
+    await expect(app.page.getByLabel("Senha do documento")).toHaveAccessibleDescription(
+      "Digite a senha do documento.",
+    );
+  });
+
+  test("o botão mostra e esconde a senha", async ({ app }) => {
+    await app.launch(LOCKED);
+    const field = app.page.getByLabel("Senha do documento");
+    await field.fill("segredo");
+    const reveal = app.page.getByRole("button", { name: "Mostrar senha" });
+    await reveal.click();
+    await expect(field).toHaveAttribute("type", "text");
+    await expect(reveal).toHaveAttribute("aria-pressed", "true");
+    await expect(field).toBeFocused();
+    await reveal.click();
+    await expect(field).toHaveAttribute("type", "password");
+  });
+
+  test("cancelar fecha a aba e diz por quê", async ({ app }) => {
+    await app.launch(LOCKED);
+    await app.page.getByRole("button", { name: "Cancelar e fechar" }).click();
+    await expect(app.page.locator(".tab")).toHaveCount(0);
+    await expect(app.page.locator(".toast")).toContainText(
+      "sigiloso.pdf foi fechado: a senha não foi informada.",
+    );
+  });
+
+  test("Esc fecha só o diálogo de cima", async ({ app }) => {
+    await app.launch({
+      documents: [
+        ...LOCKED.documents,
+        { name: "outro.pdf", bytes: textPdf("Outro", 1, { password: "segredo" }) },
+      ],
+      waitForPage: false,
+    });
+    await expect(app.page.getByRole("dialog")).toHaveCount(2);
+    await app.page.keyboard.press("Escape");
+    await expect(app.page.getByRole("dialog")).toHaveCount(1);
+    await expect(app.page.locator(".tab")).toHaveCount(1);
+  });
+});

@@ -5,6 +5,8 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf, shortcutText } from "./commands";
+import { copyText, installContextMenu } from "./context-menu";
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
 import { icon } from "./icons";
@@ -23,11 +25,22 @@ import {
   takePendingDocuments,
   toFailure,
 } from "./ipc";
+import { viewerLib } from "./pdfjs";
+import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
+import { focusNextArea } from "./regions";
 import { comboOf } from "./shortcuts";
 import { cycleIndex, indexAfterClose, insertionIndex } from "./tab-order";
 import { applyTheme, currentTheme } from "./theme";
-import { Toolbar } from "./toolbar";
-import { button, toast } from "./ui";
+import { Toolbar, type ToolbarActions } from "./toolbar";
+import {
+  button,
+  hasLayer,
+  type MenuEntry,
+  mountToasts,
+  setFocusHome,
+  toast,
+  withProgress,
+} from "./ui";
 
 const APP_NAME = "Violeta PDF";
 
@@ -50,16 +63,18 @@ export class App {
       ]),
     ],
   );
+  private readonly actions: ToolbarActions = {
+    open: () => void this.pick(),
+    saveCopy: () => void this.saveCopy(),
+    showInFolder: () => void this.showInFolder(),
+    print: () => void this.active?.print(),
+    toggleFullscreen: () => void toggleFullscreen(),
+  };
   private readonly toolbar: Toolbar;
   private readonly themeButton: HTMLButtonElement;
 
   constructor(private readonly mount: HTMLElement) {
-    this.toolbar = new Toolbar({
-      open: () => void this.pick(),
-      saveCopy: () => void this.saveCopy(),
-      showInFolder: () => void this.showInFolder(),
-      toggleFullscreen: () => void toggleFullscreen(),
-    });
+    this.toolbar = new Toolbar(this.actions);
     this.themeButton = button({
       icon: "sun",
       title: "Alternar tema",
@@ -79,7 +94,8 @@ export class App {
           this.tabs,
           button({
             icon: "plus",
-            title: "Abrir PDF (Ctrl+O)",
+            command: "open",
+            title: "Abrir PDF em nova aba",
             class: "tab-new",
             onClick: () => void this.pick(),
           }),
@@ -87,7 +103,7 @@ export class App {
           this.themeButton,
           button({
             icon: "maximize",
-            title: "Tela cheia (F11)",
+            command: "fullscreen",
             onClick: () => void toggleFullscreen(),
           }),
         ]),
@@ -97,7 +113,18 @@ export class App {
       this.dropOverlay,
     );
     this.stage.append(this.welcome);
+    mountToasts();
+    setFocusHome(() => this.active?.focus());
     window.addEventListener("keydown", (event) => this.onKey(event));
+    // Como a pessoa anda pela janela: o estilo mostra o contorno do documento só a quem usa
+    // o teclado para isso.
+    window.addEventListener("pointerdown", () => markNavigation("pointer"), true);
+    this.stage.addEventListener("click", (event) => this.returnToDocument(event));
+    installContextMenu({
+      activeView: () => this.active,
+      tabEntries: (id) => this.tabEntries(id),
+      search: (text) => this.toolbar.search(text),
+    });
     await this.listenForDrops();
     await onDocumentsOpened((outcome) => this.receive(outcome));
     this.receive(await takePendingDocuments());
@@ -157,6 +184,52 @@ export class App {
     }
   }
 
+  /** Fecha `closing` um a um; a aba `keep` fica à vista se a ativa estiver entre elas. */
+  private async closeAll(closing: DocumentView[], keep: DocumentView): Promise<void> {
+    if (this.active && closing.includes(this.active)) this.activate(keep);
+    for (const view of closing) await this.close(view);
+  }
+
+  private tabEntries(id: number): MenuEntry[] {
+    const index = this.views.findIndex((view) => view.info.id === id);
+    const view = this.views[index];
+    if (!view) return [];
+    const { path } = view.info;
+    const others = this.views.filter((other) => other !== view);
+    const right = this.views.slice(index + 1);
+    return [
+      {
+        label: "Fechar",
+        icon: "x",
+        ...(view === this.active ? { shortcut: shortcutText("closeTab") } : {}),
+        run: () => void this.close(view),
+      },
+      {
+        label: "Fechar as outras",
+        disabled: others.length === 0,
+        run: () => void this.closeAll(others, view),
+      },
+      {
+        label: "Fechar as da direita",
+        disabled: right.length === 0,
+        run: () => void this.closeAll(right, view),
+      },
+      { separator: true },
+      {
+        label: "Mostrar na pasta",
+        icon: "folder-open",
+        disabled: path === null,
+        run: () => void this.showInFolder(view),
+      },
+      {
+        label: "Copiar caminho",
+        icon: "copy",
+        disabled: path === null,
+        run: () => void copyText(path ?? "", "Caminho copiado."),
+      },
+    ];
+  }
+
   private changed(view: DocumentView): void {
     if (view === this.active) this.toolbar.render();
     this.renderTabs();
@@ -166,7 +239,7 @@ export class App {
 
   private async pick(): Promise<void> {
     try {
-      this.receive(await pickDocuments());
+      this.receive(await withProgress("Abrindo…", pickDocuments()));
     } catch (error) {
       toast("error", toFailure(error).message);
     }
@@ -174,7 +247,7 @@ export class App {
 
   private async openRecentAt(index: number): Promise<void> {
     try {
-      this.add(await openRecent(index), true);
+      this.add(await withProgress("Abrindo…", openRecent(index)), true);
       await this.refreshRecent();
     } catch (error) {
       toast("error", toFailure(error).message);
@@ -185,17 +258,17 @@ export class App {
   private async saveCopy(): Promise<void> {
     if (!this.active) return;
     try {
-      const saved = await saveDocumentCopy(this.active.info.id);
+      const saved = await withProgress("Salvando…", saveDocumentCopy(this.active.info.id));
       if (saved) toast("success", `Cópia salva em ${saved.path}`);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
   }
 
-  private async showInFolder(): Promise<void> {
-    if (!this.active) return;
+  private async showInFolder(view = this.active): Promise<void> {
+    if (!view) return;
     try {
-      await showInFolder(this.active.info.id);
+      await showInFolder(view.info.id);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
@@ -209,7 +282,9 @@ export class App {
   private renderThemeButton(): void {
     const dark = currentTheme() === "dark";
     this.themeButton.replaceChildren(icon(dark ? "sun" : "moon"));
-    this.themeButton.title = dark ? "Tema claro" : "Tema escuro";
+    const name = dark ? "Tema claro" : "Tema escuro";
+    this.themeButton.title = name;
+    this.themeButton.setAttribute("aria-label", name);
   }
 
   // ── Renderização ──────────────────────────────────────────────────────────
@@ -237,6 +312,7 @@ export class App {
         {
           class: `tab${active ? " active" : ""}`,
           title: view.info.path ?? `${view.info.name} (anexo)`,
+          dataset: { doc: String(view.info.id) },
           attrs: { role: "tab", "aria-selected": String(active), tabindex: active ? "0" : "-1" },
           on: {
             click: () => this.activate(view),
@@ -368,62 +444,98 @@ export class App {
     });
   }
 
-  /** Os atalhos que valem com ou sem documento aberto. */
-  private readonly globalKeys: Record<string, (event: KeyboardEvent) => void> = {
-    "ctrl+o": () => void this.pick(),
-    "ctrl+tab": () => this.cycle(1),
-    "ctrl+shift+tab": () => this.cycle(-1),
-    f11: () => void toggleFullscreen(),
-    // Recarregar trocaria a sessão inteira por uma vazia, e imprimir imprimiria a
-    // interface do app, não o documento.
-    f5: () => undefined,
-    "ctrl+p": () => undefined,
-    "ctrl+shift+r": () => this.active?.rotate(-90),
-    "ctrl+r": () => this.active?.rotate(90),
+  /** O que cada comando que dispensa documento faz. */
+  private readonly appCommands: Record<CommandsOf<"app">, () => void> = {
+    open: () => this.actions.open(),
+    nextTab: () => this.cycle(1),
+    previousTab: () => this.cycle(-1),
+    nextArea: () => focusNextArea(this.mount, 1),
+    previousArea: () => focusNextArea(this.mount, -1),
+    fullscreen: () => this.actions.toggleFullscreen(),
   };
 
-  /** Os atalhos do documento ativo. */
-  private readonly documentKeys: Record<
-    string,
-    (view: DocumentView, event: KeyboardEvent) => void
+  /** O que cada comando faz no documento ativo. */
+  private readonly documentCommands: Record<CommandsOf<"document">, (view: DocumentView) => void> =
+    {
+      saveCopy: () => this.actions.saveCopy(),
+      print: () => this.actions.print(),
+      properties: (view) => void view.properties(),
+      closeTab: (view) => void this.close(view),
+      goToPage: () => this.toolbar.focusPage(),
+      back: (view) => view.goBack(),
+      forward: (view) => view.goForward(),
+      find: () => this.toolbar.focusSearch(),
+      findNext: () => this.toolbar.findNext(false),
+      findPrevious: () => this.toolbar.findNext(true),
+      zoomIn: (view) => view.zoomIn(),
+      zoomOut: (view) => view.zoomOut(),
+      fitPage: (view) => view.setScale("page-fit"),
+      actualSize: (view) => view.setScale("page-actual"),
+      fitWidth: (view) => view.setScale("page-width"),
+      rotateRight: (view) => view.rotate(90),
+      rotateLeft: (view) => view.rotate(-90),
+      sidebar: (view) => view.setSidebar(!view.state.sidebarOpen),
+      attachments: (view) => view.setDrawer(!view.state.drawerOpen),
+    };
+
+  /**
+   * O que cada comando de leitura faz. Devolve `false` quando deixa a tecla para o navegador,
+   * que rola melhor quando o foco já está no documento.
+   */
+  private readonly readingCommands: Record<
+    CommandsOf<"reading">,
+    (view: DocumentView) => boolean | undefined
   > = {
-    "ctrl+w": (view) => void this.close(view),
-    "ctrl+f": () => this.toolbar.focusSearch(),
-    f3: () => this.toolbar.findNext(false),
-    "shift+f3": () => this.toolbar.findNext(true),
-    "ctrl+=": (view) => view.zoomIn(),
-    "ctrl++": (view) => view.zoomIn(),
-    "ctrl+shift++": (view) => view.zoomIn(),
-    "ctrl+-": (view) => view.zoomOut(),
-    "ctrl+0": (view) => view.setScale("page-width"),
-    "ctrl+s": () => void this.saveCopy(),
-    "ctrl+d": (view) => void view.properties(),
-    "ctrl+shift+a": (view) => view.setDrawer(!view.state.drawerOpen),
-    f4: (view) => view.setSidebar(!view.state.sidebarOpen),
-  };
-
-  /** Os atalhos de navegação, que não valem enquanto se digita num campo. */
-  private readonly navigationKeys: Record<string, (view: DocumentView) => void> = {
-    home: (view) => view.goToPage(1),
-    end: (view) => view.goToPage(view.state.pages),
-    n: (view) => view.nextPage(),
-    j: (view) => view.nextPage(),
-    p: (view) => view.previousPage(),
-    k: (view) => view.previousPage(),
+    nextPage: (view) => void view.nextPage(),
+    previousPage: (view) => void view.previousPage(),
+    firstPage: (view) => void view.goToPage(1),
+    lastPage: (view) => void view.goToPage(view.state.pages),
+    pageDown: (view) => scroll(view, "pageDown"),
+    pageUp: (view) => scroll(view, "pageUp"),
+    scrollDown: (view) => scroll(view, "scrollDown"),
+    scrollUp: (view) => scroll(view, "scrollUp"),
+    scrollRight: (view) => scroll(view, "scrollRight"),
+    scrollLeft: (view) => scroll(view, "scrollLeft"),
+    selectAll: (view) => void view.selectAll(),
   };
 
   private onKey(event: KeyboardEvent): void {
     const combo = comboOf(event);
-    const view = this.active;
-    const global = this.globalKeys[combo];
-    const forDocument = view ? this.documentKeys[combo] : undefined;
-    const forNavigation = view && !isTyping(event.target) ? this.navigationKeys[combo] : undefined;
-    if (!global && !forDocument && !forNavigation) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (global) global(event);
-    else if (view && forDocument) forDocument(view, event);
-    else if (view && forNavigation) forNavigation(view);
+    if (event.key === "Tab" || event.key === "F6") markNavigation("keyboard");
+    const id = commandOf(combo);
+    if (id === undefined) {
+      if (BLOCKED_KEYS.has(combo)) event.preventDefault();
+    } else if (isCommandOf(id, "reading")) {
+      // Quem já tratou a tecla — uma lista, um menu, uma caixa do pdf.js — fica com ela.
+      const taken = event.defaultPrevented || hasLayer() || focusOwnsKey(event.target, combo);
+      if (!taken && this.read(id)) event.preventDefault();
+    } else {
+      // Mesmo quando não há o que fazer, a tecla não chega ao navegador: ele imprimiria,
+      // buscaria ou ampliaria a interface do app no lugar do documento.
+      event.preventDefault();
+      if (!hasLayer()) this.run(id);
+    }
+  }
+
+  private run(id: CommandsOf<"app" | "document">): void {
+    if (isCommandOf(id, "app")) this.appCommands[id]();
+    else if (this.active) this.documentCommands[id](this.active);
+  }
+
+  /** Executa o comando de leitura; `false` quando a tecla fica para o navegador. */
+  private read(id: CommandsOf<"reading">): boolean {
+    // Sem documento lido, o Ctrl+A do navegador selecionaria os textos da interface.
+    if (!this.active?.state.loaded) return id === "selectAll";
+    return this.readingCommands[id](this.active) !== false;
+  }
+
+  /** O clique que leva a um ponto do documento deixa o teclado nele, para seguir lendo. */
+  private returnToDocument(event: MouseEvent): void {
+    if (event.detail === 0) return;
+    const target = event.target as Element;
+    if (target.closest(".thumb, .outline-item") && !target.closest(".outline-toggle")) {
+      this.active?.focus();
+    }
   }
 
   private cycle(delta: number): void {
@@ -433,12 +545,13 @@ export class App {
   }
 }
 
-function isTyping(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLElement && target.isContentEditable)
-  );
+function scroll(view: DocumentView, gesture: ScrollGesture): boolean {
+  const { HORIZONTAL, PAGE } = viewerLib.ScrollMode;
+  return scrollDocument(view, gesture, { horizontal: HORIZONTAL, page: PAGE });
+}
+
+function markNavigation(by: "keyboard" | "pointer"): void {
+  document.documentElement.dataset.navigation = by;
 }
 
 async function toggleFullscreen(): Promise<void> {
