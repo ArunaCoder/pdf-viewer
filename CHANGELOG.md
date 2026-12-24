@@ -1,0 +1,38 @@
+# Novidades
+
+O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga. O formato é o do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e a numeração, a do [SemVer](https://semver.org/lang/pt-BR/). As notas de cada versão saem daqui: são elas que o app mostra ao oferecer uma atualização.
+
+## [Não lançado]
+
+### Novo
+
+- Formulários: preencher e salvar no próprio arquivo ou numa cópia, com pergunta antes de fechar sem salvar.
+- Impressão com escolha de páginas, folha e ajuste, com o que foi preenchido no papel.
+- O app lembra onde a leitura de cada documento parou, as abas e o lugar da janela.
+- Assinaturas digitais: aviso de documento assinado e lista do que cada assinatura abrange.
+- Prévia de documentos `.docx` e `.odt` anexados, com a numeração das cláusulas e o aviso do que não aparece.
+- Links mostram para onde levam antes de abrir.
+- Configurações, lista de atalhos e tela Sobre, com o diagnóstico para copiar quando algo dá errado.
+- Voltar e avançar depois de um salto no documento, e os números de página do próprio documento.
+- O instalador registra o Violeta entre os leitores de PDF do Windows sem tomar o lugar do que já é o padrão. Quem quiser torná-lo o padrão tem um botão nas Configurações.
+
+### Mudou
+
+- O programa se chama Violeta PDF também na lista de aplicativos do Windows, e o instalador fala português.
+- Quem tinha escolhido a versão anterior como leitor padrão precisa escolher de novo, uma vez.
+
+### Consertado
+
+- Um PDF com uma página danificada mostra as outras.
+- Gravar nunca deixa um arquivo pela metade, nem passa por cima do que outro programa salvou no meio-tempo.
+- O anexo editado em outro programa não é apagado.
+- Várias abas com o mesmo formulário não se misturam mais.
+
+### Segurança
+
+- Anexos que executam código, imagens de disco e documentos do Office com macro não são entregues ao Windows; os de risco pedem confirmação.
+- A página que desenha o PDF só alcança o que usa, e não sai do app.
+
+## [0.1.0] - 2026-11-06
+
+A primeira versão: leitura de PDF em abas, busca, miniaturas e sumário, e os anexos do documento, para ver, salvar ou abrir.

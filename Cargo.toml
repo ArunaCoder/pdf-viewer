@@ -84,6 +84,13 @@ as_conversions = "deny"
 # fica livre para a linha de falha fatal, que chega ao console onde o logger não chega.
 print_stdout = "deny"
 
+[profile.release]
+# Sem `panic = "abort"`: o panic numa tarefa vira o erro do comando que a pediu, e não a queda
+# do app (`ipc::blocking`).
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [profile.dev]
 # Arquivo e linha no backtrace, sem o debuginfo completo que domina o tamanho de
 # `target/`. Para inspecionar variável num depurador: `--config profile.dev.debug=2`.
