@@ -287,11 +287,6 @@
   color: var(--text-2);
 }
 
-.integrity.good {
-  background: rgb(52 211 153 / 0.12);
-  color: var(--success);
-}
-
 .integrity.bad {
   background: rgb(251 113 133 / 0.12);
   color: var(--danger);

@@ -1,0 +1,93 @@
+// As perguntas que se fazem antes de entregar um anexo ao sistema. A resposta padrão — a do
+// botão em destaque, a do foco inicial e a do Esc — é sempre a que não arrisca nada.
+
+import { nameList, riskNote } from "./attachment-notes";
+import { el } from "./dom";
+import { countLabel, typeLabel } from "./format";
+import type { Attachment, OpenRisk } from "./ipc";
+import { button, modal } from "./ui";
+
+interface Choice<T> {
+  label: string;
+  answer: T;
+}
+
+/** Pergunta com as opções dadas; a última é a segura. Fechar o diálogo responde `null`. */
+function ask<T>(title: string, content: HTMLElement[], choices: Choice<T>[]): Promise<T | null> {
+  const { dialog, body, footer, close, closed } = modal({
+    title,
+    icon: "shield-alert",
+    size: "sm",
+  });
+  dialog.setAttribute("role", "alertdialog");
+  dialog.setAttribute("aria-label", title);
+  body.id = "attachment-question";
+  dialog.setAttribute("aria-describedby", body.id);
+  let given: T | null = null;
+  const buttons = choices.map(({ label, answer }, index) =>
+    button({
+      label,
+      variant: index === choices.length - 1 ? "primary" : "ghost",
+      onClick: () => {
+        given = answer;
+        close();
+      },
+    }),
+  );
+  body.append(...content);
+  footer.append(...buttons);
+  buttons.at(-1)?.focus();
+  return closed.then(() => given);
+}
+
+/** Se o usuário quer mesmo abrir, no programa padrão, um anexo de tipo que pede cuidado. */
+export async function confirmOpen(attachment: Attachment, risk: OpenRisk): Promise<boolean> {
+  const { type, reason } = riskNote(risk);
+  const answer = await ask(
+    "Abrir este anexo?",
+    [
+      el("dl", { class: "properties question-names" }, [
+        el("dt", { text: "Nome" }),
+        el("dd", { text: attachment.fileName }),
+        el("dt", { text: "Tipo" }),
+        el("dd", { text: `${type} (${typeLabel(attachment)})` }),
+      ]),
+      el("p", { class: "modal-text", text: reason }),
+      el("p", { class: "modal-text", text: "Abra só se você confia em quem enviou este PDF." }),
+    ],
+    [
+      { label: "Abrir mesmo assim", answer: true },
+      { label: "Cancelar", answer: false },
+    ],
+  );
+  return answer === true;
+}
+
+/**
+ * O que fazer, ao salvar todos, com os anexos que executam código: salvar também, deixá-los
+ * de fora ou, com `null`, desistir. `others` é quantos anexos há além deles.
+ */
+export function askAboutBlocked(
+  blocked: Attachment[],
+  others: number,
+): Promise<"include" | "skip" | null> {
+  const include = { label: "Salvar todos", answer: "include" as const };
+  const skip = {
+    label: others === 1 ? "Salvar só o outro" : "Salvar só os outros",
+    answer: "skip" as const,
+  };
+  return ask<"include" | "skip" | null>(
+    "Anexos que executam código",
+    [
+      el("p", {
+        class: "modal-text question-names",
+        text: `${countLabel(blocked.length, "anexo pode", "anexos podem")} executar código no computador: ${nameList(blocked.map((attachment) => attachment.fileName))}.`,
+      }),
+      el("p", {
+        class: "modal-text",
+        text: "Salvar não executa nada. Antes de abrir um arquivo desses, verifique-o com o antivírus.",
+      }),
+    ],
+    others > 0 ? [include, skip] : [include, { label: "Cancelar", answer: null }],
+  );
+}

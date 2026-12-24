@@ -190,10 +190,20 @@
 }
 
 .attachment-name {
+  display: flex;
+  min-width: 0;
+  /* O espaço na emenda das duas partes também se vê. */
+  white-space: pre;
+  font-weight: 700;
+}
+
+.name-head {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 700;
+}
+
+.name-tail {
+  flex: none;
 }
 
 .attachment-meta {
@@ -216,6 +226,40 @@
   display: flex;
   gap: 2px;
   margin-left: -6px;
+}
+
+/* O que falta na lista, ou por que um anexo não abre. */
+.attachment-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--text-1);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.attachment-note svg {
+  flex: none;
+  color: var(--warning);
+}
+
+.drawer-body > .attachment-note {
+  margin-bottom: var(--space-3);
+}
+
+/* O nome inteiro, sem corte: é ele que a pergunta pede para conferir. */
+.question-names {
+  overflow-wrap: anywhere;
+}
+
+dl.question-names {
+  grid-template-columns: auto 1fr;
+  margin-bottom: var(--space-4);
 }
 
 .unreadable {

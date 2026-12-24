@@ -4,7 +4,13 @@
 
 import { test as base, expect, type Page } from "@playwright/test";
 
-import type { AttachmentListing, DocumentInfo, OpenOutcome, RecentEntry } from "../src/ipc";
+import type {
+  Attachment,
+  AttachmentListing,
+  DocumentInfo,
+  OpenOutcome,
+  RecentEntry,
+} from "../src/ipc";
 
 export { expect };
 
@@ -32,6 +38,7 @@ export interface IpcCall {
 interface MockSetup {
   outcome: OpenOutcome;
   listings: Record<number, AttachmentListing>;
+  emptyListing: AttachmentListing;
   recent: RecentEntry[];
   responses: Record<string, unknown>;
   failures: Record<string, string>;
@@ -70,12 +77,16 @@ function installFakeRust(setup: MockSetup): void {
       const response = await fetch(`/__document/${String(documentId)}`);
       return response.arrayBuffer();
     },
-    list_attachments: ({ documentId }) =>
-      setup.listings[Number(documentId)] ?? { attachments: [], unreadable: [] },
+    list_attachments: ({ documentId }) => setup.listings[Number(documentId)] ?? setup.emptyListing,
     attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
     verify_attachment: () => ({ status: "not_declared" }),
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
-    save_attachment: () => ({ path: "C:\\Documentos\\anexo.xml" }),
+    save_attachment: () => ({
+      path: "C:\\Documentos\\anexo.xml",
+      marked: true,
+      integrity: { status: "not_declared" },
+    }),
+    open_attachment_externally: () => ({ status: "not_declared" }),
     "plugin:event|listen": ({ event, handler }) => {
       const name = String(event);
       listeners.set(name, [...(listeners.get(name) ?? []), Number(handler)]);
@@ -114,6 +125,41 @@ function installFakeRust(setup: MockSetup): void {
   });
 }
 
+/** Um anexo da lista que o Rust simulado devolve; cada cenário diz só o que lhe importa. */
+export function attachment(fields: Partial<Attachment> = {}): Attachment {
+  return {
+    id: 1,
+    name: "nota.xml",
+    fileName: fields.name ?? "nota.xml",
+    description: null,
+    mimeType: "text/xml",
+    declaredSize: 2048,
+    created: null,
+    modified: null,
+    hasChecksum: false,
+    relationship: null,
+    origin: { kind: "document" },
+    folder: [],
+    kind: "text",
+    imageType: null,
+    open: { verdict: "free" },
+    ...fields,
+  };
+}
+
+/** A lista de anexos de um PDF comum, lida inteira. */
+export function listing(fields: Partial<AttachmentListing> = {}): AttachmentListing {
+  return {
+    attachments: [],
+    unreadable: [],
+    incomplete: false,
+    portfolio: false,
+    openPanel: false,
+    initialId: null,
+    ...fields,
+  };
+}
+
 /** O app aberto, com os atalhos que os cenários repetem. */
 export class ViewerApp {
   /** Erros do webview durante o teste; todo cenário termina conferindo que não houve. */
@@ -137,7 +183,7 @@ export class ViewerApp {
       parentId: null,
     }));
     const listings = Object.fromEntries(
-      documents.flatMap(({ listing }, index) => (listing ? [[index + 1, listing]] : [])),
+      documents.flatMap(({ listing: found }, index) => (found ? [[index + 1, found]] : [])),
     );
     await this.page.route("**/__document/*", async (route) => {
       const id = Number(new URL(route.request().url()).pathname.split("/").pop());
@@ -149,6 +195,7 @@ export class ViewerApp {
     await this.page.addInitScript(installFakeRust, {
       outcome: { opened, failed: [] },
       listings,
+      emptyListing: listing(),
       recent,
       responses,
       failures,
