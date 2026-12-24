@@ -7,7 +7,7 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_opener::OpenerExt as _;
 
-use super::dto::{DocumentInfo, RecentDto, RecentStateDto, Reopened, SavedFile, Session};
+use super::dto::{DocumentInfo, RangedDocument, RecentDto, RecentStateDto, Reopened, SavedFile, Session};
 use super::{blocking, file_dialog, state_of};
 use crate::closed_tabs::LeftTab;
 use crate::documents::{DocumentId, OpenDocument, Source, display_name};
@@ -103,14 +103,36 @@ fn file_state(path: &Path) -> RecentStateDto {
     }
 }
 
-/// Os bytes do PDF, em binário — sem a ida e volta por JSON, que triplicaria o tamanho.
+/// Os bytes do PDF, em binário — sem a ida e volta por JSON, que triplicaria o tamanho — ou, do
+/// que é grande demais para atravessar inteiro, um [`RangedDocument`].
 #[tauri::command]
 pub async fn document_bytes<R: Runtime>(document_id: DocumentId, app: AppHandle<R>) -> Result<Response, IpcError> {
     blocking(move || {
         let state = state_of(&app);
         let document = state.documents.get(document_id)?;
         state.session()?.loading(document_id);
+        if document.is_read_in_ranges() {
+            let ranged = serde_json::to_string(&RangedDocument::from(document.as_ref()))
+                .map_err(|error| IpcError::internal(format!("describing a document: {error}")))?;
+            return Ok(Response::new(ranged));
+        }
         Ok(Response::new(document.bytes.to_vec()))
+    })
+    .await
+}
+
+/// Os bytes do PDF de `begin` até antes de `end`. Eles saem da memória, e não do disco: a
+/// leitura continua inteira quando o arquivo muda ou a unidade dele sai do ar.
+#[tauri::command]
+pub async fn document_range<R: Runtime>(
+    document_id: DocumentId,
+    begin: u64,
+    end: u64,
+    app: AppHandle<R>,
+) -> Result<Response, IpcError> {
+    blocking(move || {
+        let document = state_of(&app).documents.get(document_id)?;
+        Ok(Response::new(document.range(begin, end)?.to_vec()))
     })
     .await
 }

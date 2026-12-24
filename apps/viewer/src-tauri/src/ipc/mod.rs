@@ -52,6 +52,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         documents::remove_recent,
         documents::clear_recent,
         documents::document_bytes,
+        documents::document_range,
         documents::document_shown,
         documents::remember_view,
         documents::set_tabs,
@@ -102,7 +103,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
 ///
 /// Todo comando passa por aqui: comando síncrono do Tauri roda na thread da janela. O que
 /// não se evita é a cópia que o `wry` faz ali, no Windows, da resposta que o comando devolve:
-/// a de um PDF de centenas de megabytes ainda se sente.
+/// é também por isso que o PDF de centenas de megabytes vai por faixas.
 async fn blocking<T, F>(work: F) -> Result<T, IpcError>
 where
     T: Send + 'static,
