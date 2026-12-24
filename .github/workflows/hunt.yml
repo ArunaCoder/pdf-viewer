@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         shell: bash
@@ -39,7 +39,6 @@ jobs:
       - working-directory: apps/viewer
         run: |
           cp ../../.github/hunt/type.spec.ts e2e/zz-type.spec.ts
-          npx playwright test zz-type bookmarks comments-panel --trace off > hunt.txt 2>&1 || true
+          npx playwright test zz-type --trace off > hunt.txt 2>&1 || true
           grep -E '^ +[0-9]+ (passed|failed)' hunt.txt || true
-          grep -E '^ +[0-9]+[)] ' hunt.txt | sort -u || true
-          grep -A110 -E '^ +[0-9]+[)] ' hunt.txt | cut -c1-400 | head -420 || true
+          grep MEDIDA hunt.txt | sort | cut -c1-160 || true
