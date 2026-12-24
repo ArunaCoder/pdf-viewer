@@ -26,6 +26,7 @@ export const ASSET_OPTIONS = {
 } as const;
 
 export type PDFDocumentProxy = import("pdfjs-dist").PDFDocumentProxy;
+export type PDFPageProxy = import("pdfjs-dist").PDFPageProxy;
 export type PDFDocumentLoadingTask = import("pdfjs-dist").PDFDocumentLoadingTask;
 export type PDFViewer = InstanceType<typeof viewerLib.PDFViewer>;
 export type EventBus = InstanceType<typeof viewerLib.EventBus>;

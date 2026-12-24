@@ -1,19 +1,16 @@
 // A barra lateral do documento: miniaturas das páginas e o sumário (outline) do PDF.
-//
-// As miniaturas são desenhadas sob demanda — só as que entram na área visível da barra,
-// uma de cada vez —, porque um PDF de mil páginas não pode desenhar mil canvases ao abrir.
 
-import { clear, el } from "./dom";
+import { el } from "./dom";
 import { icon } from "./icons";
 import type { PDFDocumentProxy } from "./pdfjs";
+import { type ThumbnailHost, ThumbnailList } from "./thumbnails";
 
-const THUMB_WIDTH = 148;
-
-export interface SidebarHost {
-  goToPage(page: number): void;
+export interface SidebarHost extends ThumbnailHost {
   goToDestination(dest: unknown): void;
   openLink(url: string): void;
 }
+
+type SidebarTab = "pages" | "outline";
 
 interface OutlineItem {
   title: string;
@@ -26,17 +23,11 @@ interface OutlineItem {
 
 export class Sidebar {
   readonly root: HTMLElement;
-  private readonly thumbs = el("div", {
-    class: "thumb-list",
-    attrs: { role: "listbox", "aria-label": "Páginas" },
-  });
+  private readonly thumbnails: ThumbnailList;
   private readonly outline = el("div", { class: "outline", attrs: { role: "tree" } });
-  private readonly tabs: Record<"pages" | "outline", HTMLButtonElement>;
-  private observer: IntersectionObserver | null = null;
-  private readonly queue: number[] = [];
-  private rendering = false;
-  private rotation = 0;
-  private current = 1;
+  private readonly tabs: Record<SidebarTab, HTMLButtonElement>;
+  private tab: SidebarTab = "pages";
+  private open = false;
   private destroyed = false;
 
   constructor(
@@ -47,20 +38,23 @@ export class Sidebar {
       pages: this.tabButton("pages", "Páginas", "layers"),
       outline: this.tabButton("outline", "Sumário", "list"),
     };
+    const body = el("div", { class: "sidebar-body" });
+    this.thumbnails = new ThumbnailList(pdf, body, host);
+    body.append(this.thumbnails.root, this.outline);
     this.root = el("aside", { class: "sidebar", attrs: { "aria-label": "Navegação" } }, [
       el("div", { class: "segmented", attrs: { role: "tablist" } }, [
         this.tabs.pages,
         this.tabs.outline,
       ]),
-      el("div", { class: "sidebar-body" }, [this.thumbs, this.outline]),
+      body,
     ]);
+    this.root.hidden = true;
     this.show("pages");
-    this.buildThumbnails();
     void this.buildOutline();
   }
 
   private tabButton(
-    which: "pages" | "outline",
+    which: SidebarTab,
     label: string,
     iconName: "layers" | "list",
   ): HTMLButtonElement {
@@ -75,118 +69,35 @@ export class Sidebar {
     );
   }
 
-  private show(which: "pages" | "outline"): void {
+  private show(which: SidebarTab): void {
+    this.tab = which;
     for (const [key, tab] of Object.entries(this.tabs)) {
       const active = key === which;
       tab.classList.toggle("active", active);
       tab.setAttribute("aria-selected", String(active));
     }
-    this.thumbs.hidden = which !== "pages";
+    this.thumbnails.root.hidden = which !== "pages";
     this.outline.hidden = which !== "outline";
+    this.thumbnails.setShown(this.open && which === "pages");
   }
 
-  // ── Miniaturas ────────────────────────────────────────────────────────────
-
-  private buildThumbnails(): void {
-    this.observer?.disconnect();
-    clear(this.thumbs);
-    this.queue.length = 0;
-    this.observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const page = Number((entry.target as HTMLElement).dataset.page);
-          this.observer?.unobserve(entry.target);
-          this.enqueue(page);
-        }
-      },
-      { root: this.root.querySelector(".sidebar-body"), rootMargin: "400px 0px" },
-    );
-    for (let page = 1; page <= this.pdf.numPages; page += 1) {
-      const frame = el("div", { class: "thumb-frame" });
-      const item = el(
-        "button",
-        {
-          class: "thumb",
-          dataset: { page: String(page) },
-          attrs: { type: "button", role: "option", "aria-label": `Página ${page}` },
-          on: { click: () => this.host.goToPage(page) },
-        },
-        [frame, el("span", { class: "thumb-label", text: String(page) })],
-      );
-      this.thumbs.append(item);
-      this.observer.observe(item);
-    }
-    this.markCurrent(this.current);
+  /** Fechada, a barra sai do layout e não desenha miniatura nem segue a página. */
+  setOpen(open: boolean): void {
+    this.open = open;
+    this.root.hidden = !open;
+    this.thumbnails.setShown(open && this.tab === "pages");
   }
 
-  private enqueue(page: number): void {
-    this.queue.push(page);
-    void this.drain();
+  setLabels(labels: readonly string[]): void {
+    this.thumbnails.setLabels(labels);
   }
 
-  /** Desenha as miniaturas da fila, uma por vez, para não disputar o worker com a página. */
-  private async drain(): Promise<void> {
-    if (this.rendering) return;
-    this.rendering = true;
-    try {
-      for (let page = this.queue.shift(); page !== undefined; page = this.queue.shift()) {
-        if (this.destroyed) return;
-        await this.renderThumbnail(page);
-      }
-    } finally {
-      this.rendering = false;
-    }
-  }
-
-  private async renderThumbnail(pageNumber: number): Promise<void> {
-    const item = this.thumbs.querySelector<HTMLElement>(`[data-page="${pageNumber}"]`);
-    const frame = item?.querySelector<HTMLElement>(".thumb-frame");
-    if (!frame) return;
-    try {
-      const page = await this.pdf.getPage(pageNumber);
-      const unit = page.getViewport({ scale: 1, rotation: page.rotate + this.rotation });
-      const ratio = window.devicePixelRatio || 1;
-      const viewport = page.getViewport({
-        scale: (THUMB_WIDTH / unit.width) * ratio,
-        rotation: page.rotate + this.rotation,
-      });
-      const canvas = el("canvas");
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      canvas.style.width = `${THUMB_WIDTH}px`;
-      canvas.style.height = `${Math.floor(viewport.height / ratio)}px`;
-      await page.render({ canvas, viewport }).promise;
-      if (this.destroyed) return;
-      clear(frame);
-      frame.append(canvas);
-      frame.classList.add("ready");
-    } catch {
-      // Página que não desenha fica com o quadro vazio; o visualizador mostra o erro dela.
-      frame.classList.add("failed");
-    }
-  }
-
-  /** Destaca a página atual e a traz para a área visível da barra. */
   markCurrent(page: number): void {
-    this.current = page;
-    for (const node of this.thumbs.querySelectorAll(".thumb.current")) {
-      node.classList.remove("current");
-      node.setAttribute("aria-selected", "false");
-    }
-    const item = this.thumbs.querySelector<HTMLElement>(`[data-page="${page}"]`);
-    if (item) {
-      item.classList.add("current");
-      item.setAttribute("aria-selected", "true");
-      if (!this.thumbs.hidden) item.scrollIntoView({ block: "nearest" });
-    }
+    this.thumbnails.markCurrent(page);
   }
 
-  /** As miniaturas acompanham a rotação do documento. */
   setRotation(rotation: number): void {
-    if (rotation === this.rotation) return;
-    this.rotation = rotation;
-    this.buildThumbnails();
+    this.thumbnails.setRotation(rotation);
   }
 
   // ── Sumário ───────────────────────────────────────────────────────────────
@@ -234,7 +145,8 @@ export class Sidebar {
         on: {
           click: () => this.follow(item),
           keydown: (event) => {
-            if (event.key === "Enter") this.follow(item);
+            // O Enter na seta de expandir é dela, e não do item.
+            if (event.key === "Enter" && event.target === event.currentTarget) this.follow(item);
           },
         },
       },
@@ -255,8 +167,7 @@ export class Sidebar {
 
   destroy(): void {
     this.destroyed = true;
-    this.observer?.disconnect();
-    this.queue.length = 0;
+    this.thumbnails.destroy();
   }
 }
 

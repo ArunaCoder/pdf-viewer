@@ -185,8 +185,12 @@ export class DocumentView {
         goToPage: (page) => this.goToPage(page),
         goToDestination: (dest) => void this.linkService.goToDestination(dest as string),
         openLink: (url) => void this.openLink(url),
+        // O visualizador solta os dados da página, se não a estiver mostrando.
+        thumbnailRendered: (pageNumber, pdfPage) =>
+          this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
       });
       this.sidebarSlot.append(this.sidebar.root);
+      this.sidebar.setOpen(this.state.sidebarOpen);
       this.host.changed(this);
       this.container.focus({ preventScroll: true });
       void this.loadAttachments();
@@ -383,7 +387,17 @@ export class DocumentView {
 
   setSidebar(open: boolean): void {
     this.state.sidebarOpen = open;
+    if (!open && this.sidebarSlot.contains(document.activeElement)) this.focus();
     this.applyLayout();
+    void this.syncSidebar();
+  }
+
+  /** A barra entra antes de deslizar para a vista e sai do layout depois de deslizar para fora. */
+  private async syncSidebar(): Promise<void> {
+    if (!this.state.sidebarOpen) {
+      await Promise.allSettled(this.root.getAnimations().map(({ finished }) => finished));
+    }
+    this.sidebar?.setOpen(this.state.sidebarOpen);
   }
 
   setDrawer(open: boolean): void {
@@ -414,6 +428,7 @@ export class DocumentView {
   /** Libera o pdf.js (worker, páginas, fontes) e os bytes do lado Rust. */
   async destroy(): Promise<void> {
     this.destroyed = true;
+    this.root.remove();
     this.fit.destroy();
     this.gestures.destroy();
     this.sidebar?.destroy();
@@ -424,7 +439,10 @@ export class DocumentView {
     // fontes vão juntos.
     await this.loadingTask?.destroy();
     this.pdf = null;
-    this.root.remove();
+    // O pdf.js guarda numa variável global o contêiner do primeiro documento aberto; vazio, ele
+    // não segura as páginas nem as miniaturas.
+    this.container.replaceChildren();
+    this.root.replaceChildren();
   }
 }
 
