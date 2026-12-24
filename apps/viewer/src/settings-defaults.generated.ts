@@ -27,6 +27,9 @@ export const DEFAULT_SETTINGS: Settings = {
     spreadMode: "none",
     zoom: "auto",
   },
+  updates: {
+    check: true,
+  },
 };
 
 /** A faixa que a largura da barra lateral aceita, em pixels. */

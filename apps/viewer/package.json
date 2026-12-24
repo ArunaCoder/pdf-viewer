@@ -1,9 +1,11 @@
 {
   "name": "pdf-viewer-webview",
   "private": true,
-  "version": "0.1.0",
   "type": "module",
   "description": "Webview do visualizador de PDF — TypeScript + Vite + pdf.js",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

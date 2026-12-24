@@ -7,7 +7,8 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Leitura completa**: rolagem contínua, horizontal, em grade ou página a página; páginas lado a lado; zoom (Ctrl+roda, presets, ajustar à largura/página); rotação; seleção e cópia de texto; links internos.
 - **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) em árvore que marca a seção em leitura, campo de página, voltar e avançar. A barra lateral muda de largura, pelo mouse e pelo teclado, e a lembra.
 - **Busca** no texto com a lista das ocorrências — o trecho em volta e a página de cada uma —, contador, destaque de todas ou só da atual, maiúsculas, acentos e palavras inteiras.
-- **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova, e o que já está aberto volta para a frente. O recente de um pendrive ou servidor fora do ar continua na lista, com o motivo.
+- **Leitor padrão só se a pessoa quiser**: instalado, o Violeta aparece em "Abrir com" e em Configurações > Aplicativos padrão do Windows, sem tomar o lugar de quem já abria os PDFs. Um botão nas Configurações do app leva até lá.
+- **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique e instância única — o segundo arquivo abre numa aba nova, e o que já está aberto volta para a frente. O recente de um pendrive ou servidor fora do ar continua na lista, com o motivo.
 - **Continua de onde parou**: cada documento volta à página, ao zoom e aos modos em que foi deixado, e o app reabre as abas e a janela como estavam. Se ele não fechou direito da última vez, pergunta antes de reabrir. Tudo fica só no computador, pode ser desligado e some com "Limpar recentes".
 - **Links de fora** mostram o destino e só abrem depois de uma pergunta, que avisa quando o texto do link mostra outro endereço. Um site pode ser liberado, e a liberação, desfeita nas Configurações.
 - **Formulários**: preencher e **salvar no próprio arquivo** ou numa cópia. O original só é trocado depois de o novo estar inteiro no disco, e nunca por cima do que outro programa gravou no meio-tempo; fechar a aba ou a janela com alterações pergunta antes.
@@ -18,7 +19,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - **portfólio PDF** abre direto nos arquivos, com as pastas e o arquivo inicial em destaque;
   - **pré-visualização** de imagem e texto; anexo PDF abre **em nova aba** (e os anexos dele também);
   - **pré-visualização de leitura** de `.docx` e `.odt` — títulos, numeração das cláusulas, tabelas, caixas de texto, notas, cabeçalho e rodapé, alterações controladas e imagens —, que avisa o que não mostra e o número que não pôde calcular, com o formato decidido pelo conteúdo, macros só avisadas e nada externo buscado;
-  - **salvar** um, os selecionados ou **todos** de uma vez, sem nunca sobrescrever arquivo existente;
+  - **salvar** um, no lugar escolhido, ou vários numa pasta — os selecionados ou **todos** —, sem sobrescrever arquivo existente;
   - **abrir no app padrão**: recusado para o que executa código, inclusive Office com macro e imagem de disco; páginas da web, compactados e Office antigo abrem só depois de uma confirmação. A cópia aberta é somente leitura, e a que alguém editou nunca é apagada pelo app;
   - **conferência** contra o tamanho e o MD5 que o PDF declara, com aviso quando o anexo está danificado ou incompleto;
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
@@ -29,6 +30,8 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Propriedades**: metadados, idioma, senha, restrições do autor e os padrões que o arquivo diz seguir (PDF/A, PDF/UA, PDF/X), sempre como declaração dele: o app não os confere.
 - Leitura noturna, tela cheia; tema claro, escuro ou o do Windows.
 - Configurações: tema, zoom, rolagem e painel com que os documentos abrem, aviso de anexos, sites liberados e o que o app guarda sobre a leitura.
+- **Quando algo dá errado**, a tela Sobre copia um diagnóstico — as versões e o fim do log, sem nomes nem caminhos de arquivo — para a pessoa mandar a quem ajuda. Nada sai do computador sozinho.
+- **Rede**: o app não a usa, com uma exceção, a **atualização automática**, que está pronta e ainda desligada. Quando for ligada, ele pergunta ao GitHub, no máximo uma vez por dia, qual é a versão mais nova, sem mandar nada sobre a pessoa ou os documentos. A versão nova só é instalada com o sim dela, depois de conferida a assinatura e salvo o que estava por salvar, e as abas voltam. A procura pode ser desligada nas Configurações.
 
 ## Atalhos
 
@@ -59,7 +62,9 @@ crates/office-preview/    núcleo puro: lê .docx e .odt como entrada hostil e d
 apps/viewer/              o app
   src/                    webview TypeScript (pdf.js, que também monta os PDFs novos), design system em styles/
   e2e/                    testes de interface: o webview compilado no navegador, com o Rust simulado
+  scripts/                licenças de terceiros, prova do instalador e notas de lançamento
   src-tauri/              casca Rust: comandos IPC, documentos, preferências, recentes, escrita segura
+    installer/            textos e registro no Windows do instalador NSIS
 ```
 
 Por que o pdf.js renderiza e o Rust lê os anexos: os motores de renderização maduros em Rust embrulham C/C++ (MuPDF, PDFium), que a estação de build não compila. O pdf.js é o renderizador mais completo disponível no webview, e os anexos — onde mora o risco de segurança — ficam com o Rust, testado e com as réguas no núcleo.
@@ -70,11 +75,14 @@ Windows com o Microsoft Edge WebView2 na versão 147 ou mais nova. O instalador 
 
 ## Desenvolvimento
 
+É preciso ter o [Node](https://nodejs.org) 22.18 ou mais novo, o [Rust](https://rustup.rs) pelo `rustup`, que instala sozinho a versão de `rust-toolchain.toml`, e, para o portão, o `cargo-deny` (`cargo install cargo-deny --locked`).
+
 ```bash
 npm install && npm --prefix apps/viewer install
 npm run app                 # tauri dev
 npm run gate                # o portão da entrega
 npm run ts:e2e              # só os testes de interface (exige npm run build:web antes)
+npm run licenses            # reescreve o aviso de licenças, depois de mudar uma dependência
 npm run app:build           # instalador NSIS
 
 # um PDF de amostra para testar à mão
@@ -83,6 +91,12 @@ cargo run -p pdf-attachments --example sample_pdf -- amostra.pdf
 
 Na estação sem Visual Studio, o alvo MSVC compila via xwin + `rust-lld`, configurado no `.cargo/config.toml` local (ignorado pelo git).
 
-No GitHub, o portão roda em Windows a cada pull request (`.github/workflows/ci.yml`), e a checagem de vulnerabilidades, toda semana. Fora do Windows, os testes de interface usam o Chromium do Playwright: `npx --prefix apps/viewer playwright install chromium`.
+No GitHub, o portão roda em Windows a cada pull request (`.github/workflows/ci.yml`), e a checagem de vulnerabilidades, toda semana. Quando algo do instalador muda, `installer.yml` o monta, instala, abre um PDF, reinstala e desinstala. Fora do Windows, os testes de interface usam o Chromium do Playwright: `npx --prefix apps/viewer playwright install chromium`.
+
+A versão do app mora num lugar só, `[workspace.package]` no `Cargo.toml` da raiz, e o que muda em cada uma está em [CHANGELOG.md](CHANGELOG.md). Como lançar uma, e como ligar a atualização automática, está em [docs/lancamento.md](docs/lancamento.md).
 
 As regras de desenvolvimento estão em [AGENTS.md](AGENTS.md).
+
+## Licença
+
+© 2026 Violeta. Todos os direitos reservados. O código está aqui para ser lido; copiar, modificar ou redistribuir depende de autorização. Os termos estão em [LICENSE](LICENSE), e não alcançam as partes de terceiros, que seguem as licenças dos autores delas (`apps/viewer/public/licenses.txt`).

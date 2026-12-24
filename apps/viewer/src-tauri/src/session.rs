@@ -35,6 +35,17 @@ pub struct StoredTabs {
     finished: bool,
 }
 
+impl StoredTabs {
+    /// As abas de uma sessão em curso.
+    pub const fn new(paths: Vec<PathBuf>, active: Option<usize>) -> Self {
+        Self {
+            paths,
+            active,
+            finished: false,
+        }
+    }
+}
+
 /// As abas desta sessão, e as da anterior enquanto houver o que fazer com elas.
 pub struct SessionTabs {
     file: PathBuf,
@@ -132,11 +143,7 @@ impl SessionTabs {
         if paths.is_empty() && self.offered.is_some() {
             return Ok(());
         }
-        let tabs = StoredTabs {
-            paths,
-            active,
-            finished: false,
-        };
+        let tabs = StoredTabs::new(paths, active);
         if tabs == self.stored {
             return Ok(());
         }

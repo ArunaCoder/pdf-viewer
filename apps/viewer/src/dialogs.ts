@@ -167,7 +167,7 @@ function revealButton(input: HTMLInputElement): HTMLButtonElement {
   return toggle;
 }
 
-type Row = [label: string, value: string | null];
+type Row = readonly [label: string, value: string | null];
 
 /** Uma lista de nome e valor; o valor que não existe aparece como travessão. */
 export function propertyList(rows: readonly Row[]): HTMLElement {

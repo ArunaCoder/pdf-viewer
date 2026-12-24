@@ -35,4 +35,7 @@ export type IpcErrorCode =
   | "edit_mismatch"
   | "overwrites_source"
   | "unknown_recent"
+  | "update_check_failed"
+  | "update_download_failed"
+  | "update_install_failed"
   | "internal";
