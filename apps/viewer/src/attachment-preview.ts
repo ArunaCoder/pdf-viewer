@@ -18,7 +18,10 @@ import {
 } from "./ipc";
 import { button, modal } from "./ui";
 
-/** O teto do texto exibido na prévia; o resto do arquivo fica para salvar. */
+/**
+ * O teto do texto exibido na prévia; o resto do arquivo fica para salvar. O Rust manda um pouco
+ * mais que isto (`MAX_TEXT_PREVIEW_BYTES`).
+ */
 const MAX_PREVIEW_CHARS = 400_000;
 
 /** A largura em que os detalhes ficam embaixo do conteúdo: a de `styles/narrow.css`. */
@@ -111,8 +114,8 @@ export class AttachmentPreview {
       );
     }
     void closed.then(() => this.release());
-    void this.fillStage(stage);
-    void this.checkIntegrity(integrity);
+    // Nesta ordem: mostrar já confere, e pedir os dois juntos extrairia o anexo duas vezes.
+    void this.fillStage(stage).then(() => this.checkIntegrity(integrity));
   }
 
   /** O que o PDF diz do anexo; recolhido onde ficaria com o lugar do conteúdo. */

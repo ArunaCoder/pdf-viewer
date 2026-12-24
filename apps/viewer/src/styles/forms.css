@@ -1,0 +1,116 @@
+/* ── O formulário de um diálogo ──────────────────────────────────────────── */
+/* O que a impressão e a montagem de um PDF novo têm em comum: grupos de opções, o resumo do
+ * que vai sair e os avisos. */
+
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.form-group {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.form-group legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.form-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.form-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.form-range,
+.form-select {
+  height: 34px;
+  font-size: var(--text-md);
+}
+
+.form-range {
+  width: 200px;
+}
+
+.form-select {
+  width: auto;
+}
+
+.form-select option {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+
+.form .field-error {
+  margin: 0;
+}
+
+.form .field-error:empty,
+.form-summary:empty {
+  display: none;
+}
+
+.form-summary,
+.form-hint {
+  margin: 0;
+}
+
+.form-summary {
+  font-weight: 600;
+}
+
+.form-hint {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.form-notice {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.form-notice ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding-left: 1.4em;
+}
+
+.form-waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  color: var(--text-2);
+}

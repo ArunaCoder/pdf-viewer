@@ -140,6 +140,8 @@ describe("missingNote", () => {
     expect(missingNote({ ...whole, incomplete: true })).toContain("pode ter anexos que não");
     const partial = { ...whole, attachments: [attachment({ verdict: "free" })], incomplete: true };
     expect(missingNote(partial)).toContain("pode estar incompleta");
+    // O PDF que passa dos limites de leitura pode estar perfeito.
+    expect(missingNote(partial)).not.toContain("danificad");
   });
 });
 

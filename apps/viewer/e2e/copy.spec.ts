@@ -13,7 +13,7 @@ const twoTabs = [
 /** As páginas de "Publico" na área de transferência, com quantas vezes cada uma aparece. */
 async function copiedPages(app: ViewerApp): Promise<string[]> {
   await expect(app.page.getByText("Texto do documento copiado.")).toBeVisible();
-  const copied = await app.page.evaluate(() => navigator.clipboard.readText());
+  const copied = await app.clipboard();
   expect(copied).not.toContain("Sigiloso");
   return copied.match(/Publico, página \d+/g) ?? [];
 }
@@ -51,7 +51,7 @@ test("um trecho selecionado é copiado como está", async ({ app }) => {
   await app.launch({ documents: [{ name: "oficio.pdf", bytes: textPdf("Ofício", 2) }] });
   await app.workspace.getByText("Ofício, página 1").click({ clickCount: 3 });
   await app.page.keyboard.press("Control+c");
-  const copied = await app.page.evaluate(() => navigator.clipboard.readText());
+  const copied = await app.clipboard();
   expect(copied.trim()).toBe("Ofício, página 1");
 });
 
@@ -64,5 +64,5 @@ test("um documento sem texto avisa, e a área de transferência fica como estava
   await app.page.keyboard.press("Control+a");
   await app.page.keyboard.press("Control+c");
   await expect(app.page.getByText("Este documento não tem texto para copiar.")).toBeVisible();
-  expect(await app.page.evaluate(() => navigator.clipboard.readText())).toBe("anterior");
+  expect(await app.clipboard()).toBe("anterior");
 });

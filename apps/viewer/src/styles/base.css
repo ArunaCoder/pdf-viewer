@@ -28,11 +28,12 @@ html [hidden] {
   display: none;
 }
 
-/* O que só o leitor de tela precisa dizer. */
+/* Só para o leitor de tela. */
 .visually-hidden {
   position: absolute;
   width: 1px;
   height: 1px;
+  margin: 0;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;

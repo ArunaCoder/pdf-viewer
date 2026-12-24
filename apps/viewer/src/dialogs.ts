@@ -3,7 +3,7 @@
 
 import { el } from "./dom";
 import type { IconName } from "./icons";
-import { button, modal, toast } from "./ui";
+import { button, modal } from "./ui";
 
 export interface Question<Value extends string> {
   title: string;
@@ -55,12 +55,13 @@ export function ask<Value extends string>(question: Question<Value>): Promise<Va
 
 /**
  * Pede a senha do PDF; `null` se o usuário desistir ou se `signal` avisar que o documento já
- * não existe. `retry` diz que a senha anterior estava errada.
+ * não existe. `retry` diz que a senha anterior estava errada, e `cancel`, o que desistir faz.
  */
 export async function askPassword(
   name: string,
   retry: boolean,
   signal?: AbortSignal,
+  cancel = "Cancelar e fechar",
 ): Promise<string | null> {
   if (signal?.aborted) return null;
   const { body, footer, close, closed } = modal({
@@ -138,16 +139,13 @@ export async function askPassword(
   );
   body.append(form);
   footer.append(
-    button({ label: "Cancelar e fechar", onClick: close }),
+    button({ label: cancel, onClick: close }),
     button({ label: "Desbloquear", variant: "primary", onClick: submit }),
   );
   signal?.addEventListener("abort", close);
   input.focus();
   await closed;
   signal?.removeEventListener("abort", close);
-  if (answer === null && !signal?.aborted) {
-    toast("info", `${name} foi fechado: a senha não foi informada.`);
-  }
   return answer;
 }
 

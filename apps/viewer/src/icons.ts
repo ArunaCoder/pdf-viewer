@@ -130,6 +130,20 @@ const ICONS = {
     { d: "M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" },
     { rect: [6, 14, 12, 8, 1] },
   ],
+  scissors: [
+    { circle: [6, 6, 3] },
+    { circle: [6, 18, 3] },
+    { d: "M8.1 8.1 12 12M20 4 8.1 15.9M14.8 14.8 20 20" },
+  ],
+  merge: [{ d: "m8 6 4-4 4 4M12 2v10.3a4 4 0 0 1-1.2 2.9L4 22M20 22l-5-5" }],
+  grip: [
+    { circle: [9, 6, 0.8] },
+    { circle: [15, 6, 0.8] },
+    { circle: [9, 12, 0.8] },
+    { circle: [15, 12, 0.8] },
+    { circle: [9, 18, 0.8] },
+    { circle: [15, 18, 0.8] },
+  ],
 } satisfies Record<string, readonly Shape[]>;
 
 export type IconName = keyof typeof ICONS;
