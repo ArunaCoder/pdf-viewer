@@ -39,6 +39,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - O anexo editado em outro programa não é apagado.
 - Várias abas com o mesmo formulário não se misturam mais.
 - Quando vários arquivos não abrem, um aviso só conta todos, com o motivo de cada um. Os avisos ocupam menos da página, ficam o tempo de ler e se alcançam com F6.
+- Links e itens do sumário que mandam imprimir, ir à última página ou abrir um anexo funcionam, e os que não dá para seguir dizem isso. O botão do meio do mouse abre os links de fora.
 
 ### Segurança
 

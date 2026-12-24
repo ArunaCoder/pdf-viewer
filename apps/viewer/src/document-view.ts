@@ -33,6 +33,7 @@ import {
   type ReadingView,
   toFailure,
 } from "./ipc";
+import { attachmentLinks, linkService, UNFOLLOWED } from "./link-service";
 import { linkText } from "./link-text";
 import { MarkSpotlight } from "./mark-spotlight";
 import { linkEventBus, Navigation } from "./navigation";
@@ -169,9 +170,9 @@ export class DocumentView {
     private readonly host: DocumentHost,
   ) {
     this.eventBus = new viewerLib.EventBus();
-    this.linkService = new viewerLib.PDFLinkService({
-      eventBus: linkEventBus(this.eventBus),
-      externalLinkTarget: viewerLib.LinkTarget.NONE,
+    this.linkService = linkService(linkEventBus(this.eventBus), {
+      print: () => void this.print(),
+      saveCopy: () => void this.saver.saveCopy(),
     });
     this.search = new DocumentFind(this.eventBus, this.linkService, {
       visible: () => this.foreground.active,
@@ -279,6 +280,7 @@ export class DocumentView {
       imageResourcesPath: IMAGE_RESOURCES_PATH,
       l10n: this.l10n,
       viewerAlert: this.announcer,
+      downloadManager: attachmentLinks(() => this.setDrawer(true)),
       annotationEditorHighlightColors: HIGHLIGHT_COLORS,
       // Faz o pdf.js anotar onde pôs cada imagem (`night-photos.ts`). O que ele oferece com isso,
       // uma cópia de cada imagem na camada de texto, fica de fora: nenhuma chega a este tamanho.
@@ -397,6 +399,8 @@ export class DocumentView {
         goToPage: (page) => this.goToPage(page),
         goToDestination: (dest) => this.linkService.goToDestination(dest as string),
         openLink: (url, label) => void this.openLink(url, label),
+        runAction: (action) => this.linkService.executeNamedAction(action),
+        showAttachments: () => this.setDrawer(true),
         heightOf: (point) => heightInArea(this.container, this.viewer, point),
         search: this.search,
         hasText: () => this.state.hasText,
@@ -692,8 +696,13 @@ export class DocumentView {
     this.container.addEventListener(
       "click",
       (event) => {
-        const anchor = (event.target as Element | null)?.closest?.("a[href]");
-        if (!(anchor instanceof HTMLAnchorElement)) return;
+        const target = event.target as Element | null;
+        const anchor = target?.closest?.("a[href]");
+        if (!(anchor instanceof HTMLAnchorElement)) {
+          // O pdf.js deixa sem âncora o link que não sabe seguir.
+          if (target?.matches?.(".linkAnnotation")) toast("info", UNFOLLOWED);
+          return;
+        }
         event.preventDefault();
         if (isInternalLink(anchor)) return;
         event.stopPropagation();
@@ -701,6 +710,24 @@ export class DocumentView {
       },
       true,
     );
+    // O botão do meio abriria outra janela, que o app recusa: o link de fora vai pelo mesmo
+    // caminho do clique.
+    this.container.addEventListener("auxclick", (event) => {
+      const anchor = (event.target as Element | null)?.closest?.("a[href]");
+      if (event.button !== 1 || !(anchor instanceof HTMLAnchorElement)) return;
+      event.preventDefault();
+      if (!isInternalLink(anchor)) void this.openPageLink(anchor);
+    });
+    // Quem começou a ler com o mouse dispensa o convite, que cobre a página: o número continua
+    // no botão "Anexos". Pelo teclado ele fica, porque é também por ali que se chega a ele.
+    for (const type of ["wheel", "pointerdown"]) {
+      this.container.addEventListener(type, () => this.withdrawNotice(), { passive: true });
+    }
+  }
+
+  private withdrawNotice(): void {
+    this.dismissNotice?.();
+    this.dismissNotice = null;
   }
 
   private async openPageLink(link: HTMLAnchorElement): Promise<void> {
@@ -909,7 +936,7 @@ export class DocumentView {
     // O painel que se fecha com o foco dentro o devolve ao documento.
     if (!open && this.panel.root.contains(document.activeElement)) this.focus();
     // Com a gaveta aberta, o convite para abri-la sobra.
-    if (open) this.dismissNotice?.();
+    if (open) this.withdrawNotice();
     this.state.drawerOpen = open;
     this.drawerSettled = true;
     this.memory.changed();
@@ -996,7 +1023,7 @@ export class DocumentView {
     this.memory.destroy();
     this.saver.detach();
     this.lifetime.abort();
-    this.dismissNotice?.();
+    this.withdrawNotice();
     this.root.remove();
     this.area.destroy();
     this.fit.destroy();

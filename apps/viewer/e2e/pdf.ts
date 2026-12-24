@@ -12,8 +12,11 @@ export interface Rect {
   height: number;
 }
 
-/** Um link da página: para outra página do documento (base 1) ou para um endereço. */
-export type PageLink = { rect: Rect } & ({ page: number } | { url: string });
+/**
+ * Um link da página: para outra página do documento (base 1), para um endereço ou com a ação já
+ * escrita, por exemplo `/S /Named /N /Print`.
+ */
+export type PageLink = { rect: Rect } & ({ page: number } | { url: string } | { action: string });
 
 export type FormField = { name: string; rect: Rect } & (
   | { kind: "text"; value?: string }
@@ -83,6 +86,8 @@ export interface OutlineEntry {
   /** A altura do destino na página, na régua do PDF; sem ela, a página inteira. */
   top?: number;
   url?: string;
+  /** A ação já escrita, por exemplo `/S /Named /N /LastPage`. */
+  action?: string;
   children?: OutlineEntry[];
 }
 
@@ -190,6 +195,7 @@ function fieldBody(field: FormField, page: number): string {
 function linkBody(link: PageLink, pageIds: number[]): string {
   const base = `/Type /Annot /Subtype /Link /Border [0 0 0] /Rect ${rectangle(link.rect)}`;
   if ("url" in link) return `<< ${base} /A << /S /URI /URI ${literal(link.url)} >> >>`;
+  if ("action" in link) return `<< ${base} /A << ${link.action} >> >>`;
   return `<< ${base} /Dest [${pageIds[link.page - 1]} 0 R /Fit] >>`;
 }
 
@@ -267,6 +273,16 @@ function markBody(mark: MarkSpec): string {
   return parts.join(" ");
 }
 
+/** A entrada que diz aonde o item leva; vazia no que é só um título. */
+function outlineTarget({ page, top, url, action }: OutlineEntry, pageIds: number[]): string {
+  if (page !== undefined) {
+    const kind = top === undefined ? "/Fit" : `/XYZ 0 ${top} null`;
+    return `/Dest [${pageIds[page - 1]} 0 R ${kind}]`;
+  }
+  if (url !== undefined) return `/A << /S /URI /URI ${literal(url)} >>`;
+  return action === undefined ? "" : `/A << ${action} >>`;
+}
+
 function outlineLevel(
   table: ObjectTable,
   entries: OutlineEntry[],
@@ -275,12 +291,11 @@ function outlineLevel(
 ): { first: number; last: number } {
   const ids = entries.map(() => table.reserve());
   entries.forEach((entry, index) => {
-    const parts = [`/Title ${literal(entry.title)}`, `/Parent ${parent} 0 R`];
-    if (entry.page !== undefined) {
-      const kind = entry.top === undefined ? "/Fit" : `/XYZ 0 ${entry.top} null`;
-      parts.push(`/Dest [${pageIds[entry.page - 1]} 0 R ${kind}]`);
-    }
-    if (entry.url !== undefined) parts.push(`/A << /S /URI /URI ${literal(entry.url)} >>`);
+    const parts = [
+      `/Title ${literal(entry.title)}`,
+      `/Parent ${parent} 0 R`,
+      outlineTarget(entry, pageIds),
+    ];
     if (index > 0) parts.push(`/Prev ${ids[index - 1]} 0 R`);
     if (index < ids.length - 1) parts.push(`/Next ${ids[index + 1]} 0 R`);
     const own = ids[index] ?? 0;

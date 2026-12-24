@@ -180,6 +180,20 @@ test("o convite para ver os anexos sai quando a gaveta abre ou a aba fecha", asy
   await expect(notice).toHaveCount(0, { timeout: 2000 });
 });
 
+test("o convite não fica sobre a página de quem começou a ler", async ({ app }) => {
+  const notice = app.page.locator(".toast", { hasText: "contrato.pdf tem 2 anexos." });
+  const page = app.workspace.locator(".viewer-container");
+  await app.launch(ONE_DOCUMENT);
+  await page.hover();
+  await app.page.keyboard.press("F6");
+  await expect(notice, "pelo teclado ele continua ao alcance").toBeVisible();
+  await expect(notice.getByRole("button", { name: "Ver anexos" })).toBeFocused();
+  await app.page.mouse.wheel(0, 200);
+  await expect(notice).toHaveCount(0, { timeout: 2000 });
+  await expect(page, "o foco volta à leitura").toBeFocused();
+  await expect(app.page.getByRole("button", { name: /^Anexos/ })).toContainText("2");
+});
+
 test("o convite de um documento que está atrás o traz para a frente, com a gaveta", async ({
   app,
 }) => {
