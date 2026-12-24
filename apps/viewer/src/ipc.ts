@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type { IpcErrorCode } from "./ipc-error-codes.generated";
+import type { Settings, SettingsChange } from "./settings";
 
 export type { IpcErrorCode };
 
@@ -43,6 +44,14 @@ export interface Session {
   failed: OpenFailure[];
   /** Os nomes dos arquivos que ainda estão abrindo. */
   opening: string[];
+  settings: Settings;
+}
+
+/** As versões que a tela Sobre mostra. */
+export interface AboutInfo {
+  version: string;
+  webview: string | null;
+  system: string;
 }
 
 export type Origin = { kind: "document" } | { kind: "page"; number: number };
@@ -377,6 +386,11 @@ function unhandled(code: never): string {
 export const pickDocuments = (): Promise<void> => call("pick_documents");
 
 export const startSession = (): Promise<Session> => call("start_session");
+
+export const updateSettings = (changes: SettingsChange): Promise<void> =>
+  call("update_settings", { changes });
+
+export const about = (): Promise<AboutInfo> => call("about");
 
 export const recentDocuments = (): Promise<RecentEntry[]> => call("recent_documents");
 

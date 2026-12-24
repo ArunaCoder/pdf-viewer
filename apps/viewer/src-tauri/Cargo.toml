@@ -51,6 +51,8 @@ rfd = { version = "0.16.0", default-features = false }
 # O volume e o número do arquivo no NTFS, por uma função sem `unsafe`: é como se sabe que
 # dois caminhos são o mesmo arquivo. Já vem na árvore com o `tauri-utils` (`walkdir`).
 winapi-util = "0.1.11"
+# A versão do Windows na tela Sobre, também sem `unsafe` daqui. O `tauri` já a compila.
+windows-version = "0.1.7"
 
 [dev-dependencies]
 # Monta os PDFs de teste dos comandos de anexo.

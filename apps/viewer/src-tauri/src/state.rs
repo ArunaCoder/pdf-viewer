@@ -18,6 +18,7 @@ use crate::error::IpcError;
 use crate::ipc::dto::{DocumentInfo, OpenFailure, OpenOutcome, Session};
 use crate::opened_copies::OpenedCopies;
 use crate::recent::RecentFiles;
+use crate::settings::SettingsFile;
 
 /// O evento que entrega ao webview documentos abertos por fora dele.
 const DOCUMENTS_OPENED_EVENT: &str = "documents-opened";
@@ -64,16 +65,19 @@ pub struct AppState {
     /// O que está por salvar, que segura o fechamento da janela.
     pub closing: Closing,
     recent: Arc<Mutex<RecentFiles>>,
+    settings: Arc<Mutex<SettingsFile>>,
     inbox: Arc<Mutex<Inbox>>,
 }
 
 impl AppState {
-    /// O estado de um app que acabou de subir. Não toca no disco.
-    pub fn new(recent_file: PathBuf, opened_dir: PathBuf) -> Self {
+    /// O estado de um app que acabou de subir, com os arquivos dele em `config_dir` e as cópias
+    /// de anexo em `opened_dir`. Não toca no disco.
+    pub fn new(config_dir: &Path, opened_dir: PathBuf) -> Self {
         Self {
             documents: Arc::default(),
             opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
-            recent: Arc::new(Mutex::new(RecentFiles::new(recent_file))),
+            recent: Arc::new(Mutex::new(RecentFiles::new(config_dir.join("recent.json")))),
+            settings: Arc::new(Mutex::new(SettingsFile::new(config_dir.join("settings.json")))),
             inbox: Arc::default(),
             closing: Closing::default(),
         }
@@ -83,6 +87,12 @@ impl AppState {
         self.recent
             .lock()
             .map_err(|_| IpcError::internal("the recent files lock is poisoned"))
+    }
+
+    pub fn settings(&self) -> Result<MutexGuard<'_, SettingsFile>, IpcError> {
+        self.settings
+            .lock()
+            .map_err(|_| IpcError::internal("the settings lock is poisoned"))
     }
 
     /// Abre o PDF em `path` e o põe no topo dos recentes; enquanto lê, a página mostra que
@@ -178,6 +188,7 @@ impl AppState {
     /// Trava envenenada.
     pub fn start_session(&self) -> Result<Session, IpcError> {
         self.closing.page_arrived();
+        let settings = self.settings()?.current().clone();
         // A lista de documentos é lida com a caixa na mão: o que abrir depois dela já sai
         // como aviso, e nenhum documento escapa entre as duas formas.
         let mut inbox = self.inbox();
@@ -192,6 +203,7 @@ impl AppState {
                 .collect(),
             failed,
             opening,
+            settings,
         })
     }
 
@@ -304,7 +316,7 @@ mod tests {
     impl Bench {
         fn new() -> Result<Self, Box<dyn Error>> {
             let dir = tempfile::tempdir()?;
-            let state = AppState::new(dir.path().join("recent.json"), dir.path().join("opened"));
+            let state = AppState::new(dir.path(), dir.path().join("opened"));
             let (page, notices) = channel();
             Ok(Self {
                 dir,

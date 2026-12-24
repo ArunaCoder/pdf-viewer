@@ -123,7 +123,7 @@ pub async fn acknowledge_close<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcE
 #[tauri::command]
 pub async fn close_window<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcError> {
     blocking(move || {
-        let Some(window) = super::main_window(&app) else {
+        let Some(window) = crate::window::main(&app) else {
             return Ok(());
         };
         window
