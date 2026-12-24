@@ -270,15 +270,11 @@ impl AppState {
 
     /// O que se guarda da aba do documento `id`, se ele é um de que o app pode se lembrar.
     fn closed_tab(&self, id: DocumentId, tab: LeftTab) -> Result<Option<ClosedTab>, IpcError> {
-        let privacy = self.current_settings()?.privacy;
-        if !privacy.remember_documents || self.forgotten()?.contains(&id) {
-            return Ok(None);
-        }
-        let Some(source) = self.documents.source(id)? else {
+        let Some(source) = self.remembered_source(id)? else {
             return Ok(None);
         };
+        let resumes = self.current_settings()?.privacy.resumes_reading();
         let name = match &source {
-            Source::File(path) if self.opened_copies.contains(path) => return Ok(None),
             Source::File(path) => display_name(path),
             Source::Attachment { .. } => self.documents.get(id)?.name.clone(),
         };
@@ -287,7 +283,7 @@ impl AppState {
             name,
             source,
             place: tab.place,
-            view: tab.view.filter(|_| privacy.resumes_reading()),
+            view: tab.view.filter(|_| resumes),
         }))
     }
 
@@ -362,14 +358,23 @@ impl AppState {
     /// O arquivo do documento `id`, se for um de que o app pode se lembrar: todo caminho que
     /// vai ao disco passa por aqui.
     fn remembered_path(&self, id: DocumentId) -> Result<Option<PathBuf>, IpcError> {
+        Ok(match self.remembered_source(id)? {
+            Some(Source::File(path)) => Some(path),
+            Some(Source::Attachment { .. }) | None => None,
+        })
+    }
+
+    /// De onde veio o documento `id`, se for um de que o app pode se lembrar, no disco ou só
+    /// enquanto está aberto.
+    fn remembered_source(&self, id: DocumentId) -> Result<Option<Source>, IpcError> {
         if !self.current_settings()?.privacy.remember_documents || self.forgotten()?.contains(&id) {
             return Ok(None);
         }
         Ok(match self.documents.source(id)? {
             // A cópia de um anexo aberta no programa padrão, quando ele é o próprio Violeta: o
             // arquivo é apagado ao fechar.
-            Some(Source::File(path)) if !self.opened_copies.contains(&path) => Some(path),
-            _ => None,
+            Some(Source::File(path)) if self.opened_copies.contains(&path) => None,
+            source => source,
         })
     }
 
