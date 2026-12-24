@@ -38,7 +38,7 @@ export function outdatedWebviewScreen(): HTMLElement {
       icon: "external",
       variant: "primary",
       onClick: () =>
-        openExternalLink(WEBVIEW_PAGE).catch(() => {
+        openExternalLink(WEBVIEW_PAGE, "").catch(() => {
           address.textContent = `A página não abriu sozinha. O endereço é ${WEBVIEW_PAGE}`;
         }),
     }),

@@ -5,6 +5,7 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { showAbout } from "./about-dialog";
 import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf, shortcutText } from "./commands";
 import { copyText, installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
@@ -21,29 +22,44 @@ import {
   onCloseRequested,
   onDocumentsOpened,
   onDocumentsOpening,
+  onSettingsChanged,
   openRecent,
   pickDocuments,
   type RecentEntry,
   recentDocuments,
   removeRecent,
+  restoreTabs,
   type Session,
   showInFolder,
   startSession,
   toFailure,
 } from "./ipc";
+import { installLinkHint } from "./link-hint";
 import { OpeningNotice } from "./opening-notice";
 import { viewerLib } from "./pdfjs";
 import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
 import { recentSection } from "./recents";
 import { focusNextArea } from "./regions";
 import { WindowCloser } from "./saving";
-import { rememberedTabs, rememberTabs } from "./session-tabs";
+import { rememberTabs } from "./session-tabs";
+import { changeSettings, receiveSettings } from "./settings";
+import { showSettings } from "./settings-dialog";
 import { comboOf } from "./shortcuts";
+import { showShortcuts } from "./shortcuts-dialog";
 import { cycleIndex, indexAfterClose, insertionIndex, restoredOrder } from "./tab-order";
 import { TabStrip } from "./tab-strip";
-import { applyTheme, currentTheme } from "./theme";
+import { currentTheme, watchTheme } from "./theme";
 import { Toolbar, type ToolbarActions } from "./toolbar";
-import { button, hasLayer, type MenuEntry, mountToasts, setFocusHome, toast } from "./ui";
+import {
+  button,
+  commandEntry,
+  hasLayer,
+  type MenuEntry,
+  mountToasts,
+  setFocusHome,
+  showMenu,
+  toast,
+} from "./ui";
 
 const APP_NAME = "Violeta PDF";
 
@@ -83,6 +99,8 @@ export class App {
   /** Quantas vezes o Rust já entregou cada documento, o que ele confere ao fechar um. */
   private readonly deliveries = new Map<number, number>();
   private windowTitle = "";
+  /** Tira da tela a oferta das abas da última vez. */
+  private dismissOffer: (() => void) | null = null;
   /** Tira da tela o aviso de que um recente não abriu. */
   private dismissRecentFailure: (() => void) | null = null;
   private readonly toolbar: Toolbar;
@@ -96,6 +114,7 @@ export class App {
       onClick: () => this.toggleTheme(),
     });
     this.renderThemeButton();
+    watchTheme(() => this.renderThemeButton());
   }
 
   async start(): Promise<void> {
@@ -121,6 +140,12 @@ export class App {
             command: "fullscreen",
             onClick: () => void toggleFullscreen(),
           }),
+          button({
+            icon: "settings",
+            title: "Configurações e ajuda",
+            attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+            onClick: (event) => this.showAppMenu(event.currentTarget as HTMLElement),
+          }),
         ]),
         this.toolbar.root,
         this.stage,
@@ -129,6 +154,7 @@ export class App {
     );
     this.stage.append(this.welcome);
     mountToasts();
+    installLinkHint();
     setFocusHome(() => this.active?.focus());
     window.addEventListener("keydown", (event) => this.onKey(event));
     // Como a pessoa anda pela janela: o estilo mostra o contorno do documento só a quem usa
@@ -156,6 +182,7 @@ export class App {
     });
     await onCloseRequested(() => void this.closer.run());
     await onDocumentsOpened((outcome) => void restored.then(() => this.receive(outcome)));
+    await onSettingsChanged(receiveSettings);
     await onDocumentsOpening((names) => void restored.then(() => this.opening.update(names)));
     this.restore(await startSession());
     ready();
@@ -166,14 +193,51 @@ export class App {
   /** As abas dos documentos que o Rust já tinha: os da linha de comando ou, numa recarga, os
    * de antes dela, na mesma ordem e com a mesma aba à frente. */
   private restore(session: Session): void {
+    receiveSettings(session.settings);
     this.opening.update(session.opening);
     session.failed.forEach(reportFailure);
     for (const info of session.documents) this.countDelivery(info);
-    const saved = rememberedTabs();
-    for (const info of restoredOrder(session.documents, saved)) {
+    for (const info of restoredOrder(session.documents, session.tabs)) {
       this.insert(info, this.views.length);
     }
-    const front = this.views.find((view) => view.info.id === saved.active) ?? this.views.at(-1);
+    this.activateOr(session.tabs.active, this.views.at(-1));
+    if (session.interrupted > 0) this.offerTabs(session.interrupted);
+  }
+
+  /**
+   * As abas de uma sessão que não terminou bem. Uma delas pode ter derrubado o app, e por
+   * isso quem as reabre é a pessoa.
+   */
+  private offerTabs(count: number): void {
+    this.dismissOffer = toast(
+      "warning",
+      "O Violeta não fechou direito da última vez.",
+      {
+        label: count === 1 ? "Reabrir a aba" : `Reabrir as ${count} abas`,
+        run: () => void this.reopenTabs(),
+      },
+      { refused: () => void restoreTabs(false).catch(() => undefined) },
+    );
+  }
+
+  private async reopenTabs(): Promise<void> {
+    try {
+      const { documents, active } = await restoreTabs(true);
+      for (const info of documents) {
+        this.countDelivery(info);
+        if (!this.views.some((view) => view.info.id === info.id)) {
+          this.insert(info, this.views.length);
+        }
+      }
+      this.activateOr(active, this.active ?? this.views.at(-1));
+    } catch (error) {
+      toast("error", toFailure(error).message);
+    }
+  }
+
+  /** Põe à frente a aba do documento `id` ou, sem ela, `other`. */
+  private activateOr(id: number | null, other: DocumentView | undefined): void {
+    const front = this.views.find((view) => view.info.id === id) ?? other;
     if (front) this.activate(front);
   }
 
@@ -190,6 +254,22 @@ export class App {
     const view = open ?? this.insert(info, insertionIndex(info, tabs));
     if (activate || !this.active) this.activate(view);
     else void this.refresh();
+    if (!open && activate) void this.tellResumed(view);
+  }
+
+  /** O documento que não abre na primeira página diz por quê, e como ir a ela. */
+  private async tellResumed(view: DocumentView): Promise<void> {
+    await view.load();
+    const page = Math.min(view.info.view?.page ?? 1, view.state.pages);
+    if (page <= 1 || !view.state.loaded || !this.views.includes(view)) return;
+    toast("info", `Continuando da página ${page}.`, {
+      label: "Ir para o início",
+      run: () => {
+        if (!this.views.includes(view)) return;
+        this.activate(view);
+        view.goToPage(1);
+      },
+    });
   }
 
   private countDelivery({ id }: DocumentInfo): void {
@@ -205,7 +285,8 @@ export class App {
     });
     this.views.splice(index, 0, view);
     this.stage.append(view.root);
-    void view.load();
+    // A aba que voltou da última vez espera ser escolhida para ir ao disco.
+    if (info.size !== null) void view.load();
     return view;
   }
 
@@ -213,6 +294,7 @@ export class App {
     this.active = view;
     for (const v of this.views) v.setShown(v === view);
     this.toolbar.bind(view);
+    void view?.load();
     view?.focus();
     void this.refresh();
   }
@@ -234,10 +316,14 @@ export class App {
     }
     // O Rust fica sabendo já, antes de a aba terminar de se desfazer: o mesmo arquivo pedido
     // de novo tem de abrir, e não voltar para o documento que está saindo. Se ele já respondeu
-    // com este, a conta das entregas não fecha, e o documento fica para a aba que vem. A falha
-    // de liberar os bytes só pesa na memória.
+    // com este, a conta das entregas, que é a deste instante, não fecha, e o documento fica
+    // para a aba que vem. A falha de liberar os bytes só pesa na memória.
     const { id } = view.info;
-    const released = closeDocument(id, this.deliveries.get(id) ?? 0).catch(() => undefined);
+    const seen = this.deliveries.get(id) ?? 0;
+    const released = view
+      .rememberReading()
+      .then(() => closeDocument(id, seen))
+      .catch(() => undefined);
     await view.destroy();
     await released;
     return true;
@@ -359,7 +445,13 @@ export class App {
     } catch (error) {
       toast("error", toFailure(error).message);
     }
-    await this.refreshRecent();
+    this.historyErased();
+  }
+
+  /** O que o Rust lembrava se foi, e com ele o que a tela ainda oferecia. */
+  private historyErased(): void {
+    this.dismissOffer?.();
+    void this.refreshRecent();
   }
 
   private async showInFolder(view = this.active): Promise<void> {
@@ -371,9 +463,22 @@ export class App {
     }
   }
 
+  /** O menu do app, que existe também sem documento aberto. */
+  private showAppMenu(anchor: HTMLElement): void {
+    showMenu(anchor, [
+      commandEntry("settings", { icon: "settings", run: () => this.showSettings() }),
+      commandEntry("shortcuts", { icon: "keyboard", run: showShortcuts }),
+      { separator: true },
+      { label: "Sobre o Violeta PDF", icon: "info", run: () => void showAbout() },
+    ]);
+  }
+
+  private showSettings(): void {
+    showSettings(() => this.historyErased());
+  }
+
   private toggleTheme(): void {
-    applyTheme(currentTheme() === "dark" ? "light" : "dark");
-    this.renderThemeButton();
+    void changeSettings({ appearance: { theme: currentTheme() === "dark" ? "light" : "dark" } });
   }
 
   private renderThemeButton(): void {
@@ -487,6 +592,8 @@ export class App {
     nextArea: () => focusNextArea(this.mount, 1),
     previousArea: () => focusNextArea(this.mount, -1),
     fullscreen: () => this.actions.toggleFullscreen(),
+    settings: () => this.showSettings(),
+    shortcuts: showShortcuts,
   };
 
   /** O que cada comando faz no documento ativo. */

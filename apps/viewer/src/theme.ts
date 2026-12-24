@@ -1,27 +1,44 @@
-// O tema claro/escuro. A escolha é conveniência de quem usa, guardada no navegador do app;
-// sem armazenamento disponível, o app segue no escuro, que é o tema de origem.
+// O tema claro ou escuro da página: o das preferências ou, com "igual ao do sistema", o da
+// janela, que o Windows decide.
+
+import { changeSettings, settings, watchSettings } from "./settings";
 
 export type Theme = "dark" | "light";
 
-const KEY = "violeta.theme";
+/** Onde as versões antigas guardavam o tema. */
+const OLD_KEY = "violeta.theme";
 
-export function storedTheme(): Theme {
-  try {
-    return localStorage.getItem(KEY) === "light" ? "light" : "dark";
-  } catch {
-    return "dark";
-  }
-}
+const systemLight = window.matchMedia("(prefers-color-scheme: light)");
+const watchers = new Set<() => void>();
 
-export function applyTheme(theme: Theme): void {
-  document.documentElement.dataset.theme = theme;
-  try {
-    localStorage.setItem(KEY, theme);
-  } catch {
-    // Sem armazenamento, o tema vale só para esta sessão.
-  }
+/** Põe o tema na página e o mantém em dia com as preferências e com o sistema. */
+export function followTheme(): void {
+  render();
+  watchSettings(render);
+  systemLight.addEventListener("change", render);
 }
 
 export function currentTheme(): Theme {
   return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
+/** Chama `watcher` quando a página troca de tema. */
+export function watchTheme(watcher: () => void): void {
+  watchers.add(watcher);
+}
+
+/** Leva às preferências o tema que uma versão antiga guardou no navegador do app. */
+export async function adoptOldTheme(): Promise<void> {
+  const theme = localStorage.getItem(OLD_KEY);
+  if (theme === null) return;
+  localStorage.removeItem(OLD_KEY);
+  await changeSettings({ appearance: { theme: theme === "light" ? "light" : "dark" } });
+}
+
+function render(): void {
+  const { theme } = settings().appearance;
+  const shown = theme === "system" ? (systemLight.matches ? "light" : "dark") : theme;
+  if (document.documentElement.dataset.theme === shown) return;
+  document.documentElement.dataset.theme = shown;
+  for (const watcher of watchers) watcher();
 }

@@ -40,7 +40,7 @@ function viewWith(changes: Partial<ViewState> = {}) {
   };
   return {
     state,
-    info: { id: 1, name: "livro.pdf", path: "C:\\livro.pdf", size: 10, parentId: null },
+    info: { id: 1, name: "livro.pdf", path: "C:\\livro.pdf", size: 10, parentId: null, view: null },
     findOptions: { caseSensitive: false, entireWord: false },
     clearFind: vi.fn(),
     find: vi.fn(),

@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 
 import { attachment, expect, listing, test } from "./app";
 import { textPdf } from "./pdf";
@@ -20,9 +20,6 @@ const attached = listing({
 });
 
 const documents = [{ name: "contrato.pdf", bytes: textPdf("Contrato", 5), listing: attached }];
-
-const useLightTheme = (page: Page) =>
-  page.addInitScript(() => localStorage.setItem("violeta.theme", "light"));
 
 /**
  * A razão de contraste entre o texto do elemento e o que está pintado atrás dele, somando os
@@ -68,11 +65,14 @@ function contrast(target: Locator): Promise<number> {
   });
 }
 
-for (const theme of ["claro", "escuro"]) {
-  test(`no tema ${theme}, avisos, erros e texto secundário se leem`, async ({ app }) => {
+for (const [name, theme] of [
+  ["claro", "light"],
+  ["escuro", "dark"],
+] as const) {
+  test(`no tema ${name}, avisos, erros e texto secundário se leem`, async ({ app }) => {
     const { page } = app;
-    if (theme === "claro") await useLightTheme(page);
     await app.launch({
+      settings: { appearance: { theme } },
       documents: [
         ...documents,
         { name: "sigiloso.pdf", bytes: textPdf("Sigiloso", 1, { password: "segredo" }) },

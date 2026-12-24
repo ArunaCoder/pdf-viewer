@@ -18,6 +18,7 @@
 //! A leitura dos anexos e a decisão do que é seguro fazer com eles são do núcleo
 //! (`pdf-attachments`); aqui ficam o disco, os diálogos e o sistema.
 
+mod about;
 mod closing;
 mod documents;
 mod error;
@@ -25,21 +26,30 @@ mod failure;
 mod file_version;
 mod fs_ops;
 mod ipc;
+mod links;
 mod logger;
+mod memory;
 mod navigation;
 mod opened_copies;
+mod placement;
+mod reading;
 mod recent;
 mod saving;
+mod session;
+mod settings;
 mod state;
+mod stored_json;
+mod window;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tauri::plugin::TauriPlugin;
-use tauri::webview::{PageLoadEvent, PageLoadPayload, WebviewWindowBuilder};
+use tauri::webview::{PageLoadEvent, PageLoadPayload};
 use tauri::{App, AppHandle, DragDropEvent, Manager as _, RunEvent, Runtime, Webview, Window, WindowEvent};
 
+use crate::settings::Settings;
 use crate::state::AppState;
 
 /// Monta e roda o app; só volta quando ele fecha.
@@ -51,7 +61,12 @@ pub fn run() {
         .plugin(logger::plugin())
         .plugin(navigation::guard())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        // Só o Rust abre links: o script que o plugin poria na página para isso não entra.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .setup(|app| {
             if let Err(error) = setup(app) {
                 stop(&error);
@@ -65,8 +80,9 @@ pub fn run() {
     match built {
         Ok(app) => app.run(|app, event| {
             if matches!(event, RunEvent::Exit) {
-                let copies = app.state::<AppState>().opened_copies.clone();
-                copies.clean(&copies.settled_receipts());
+                let state = app.state::<AppState>();
+                state.finish();
+                state.opened_copies.clean(&state.opened_copies.settled_receipts());
                 fs_ops::discard_unfinished();
             }
         }),
@@ -91,11 +107,11 @@ fn state_plugin<R: Runtime>() -> TauriPlugin<R> {
             if let Ok(dir) = paths.app_log_dir() {
                 failure::set_log_dir(dir);
             }
-            // Sem as pastas do perfil, o app ainda lê PDF; só não lembra dos recentes depois.
+            // Sem as pastas do perfil, o app ainda lê PDF; só não lembra de nada depois.
             let fallback = || std::env::temp_dir().join(&app.config().identifier);
             let config_dir = paths.app_config_dir().unwrap_or_else(|_| fallback());
             let cache_dir = paths.app_cache_dir().unwrap_or_else(|_| fallback());
-            app.manage(AppState::new(config_dir.join("recent.json"), cache_dir.join("opened")));
+            app.manage(AppState::new(&config_dir, cache_dir.join("opened")));
             Ok(())
         })
         .build()
@@ -104,6 +120,10 @@ fn state_plugin<R: Runtime>() -> TauriPlugin<R> {
 fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let state = app.state::<AppState>().inner().clone();
     clean_leftovers(&state);
+    // Antes dos arquivos pedidos agora, que ficam depois das abas da última vez.
+    if let Err(error) = state.begin_session() {
+        log::warn!("could not restore the last session: {error}");
+    }
     // Antes da janela, para a primeira aba já estar a caminho enquanto o WebView2 sobe.
     let cwd = std::env::current_dir().unwrap_or_default();
     let paths = document_paths(std::env::args_os().skip(1), &cwd);
@@ -111,8 +131,11 @@ fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
 
     // A janela nasce aqui, e não pela configuração, porque a falha de criá-la dali derruba o
     // processo sem dizer nada a ninguém.
+    let settings = state
+        .settings()
+        .map_or_else(|_| Settings::default(), |mut settings| settings.current().clone());
     for config in &app.config().app.windows {
-        WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
+        window::create(app.handle(), config, &settings)?;
     }
     Ok(())
 }
@@ -135,7 +158,7 @@ fn clean_leftovers(state: &AppState) {
 
 /// Com o app aberto, o processo novo entrega os argumentos dele aqui e sai.
 fn on_second_instance<R: Runtime>(app: &AppHandle<R>, argv: Vec<String>, cwd: String) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = window::main(app) {
         // Melhor esforço: a janela que não volta ao foco continua recebendo a aba.
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -152,14 +175,25 @@ fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             app.state::<AppState>().open_in_background(app, paths.clone());
         }
         WindowEvent::CloseRequested { api, .. } => closing::on_close_requested(window, api),
+        WindowEvent::ThemeChanged(_) => {
+            if let Some(window) = window::main(window.app_handle()) {
+                window::paint_background(&window);
+            }
+        }
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => window::observe(window),
         _ => {}
     }
 }
 
-/// A página começou a carregar: a que ouvia os avisos, se havia uma, não existe mais.
 fn on_page_load<R: Runtime>(webview: &Webview<R>, payload: &PageLoadPayload<'_>) {
-    if payload.event() == PageLoadEvent::Started {
-        webview.state::<AppState>().page_left();
+    match payload.event() {
+        // A página que ouvia os avisos, se havia uma, não existe mais.
+        PageLoadEvent::Started => webview.state::<AppState>().page_left(),
+        PageLoadEvent::Finished => {
+            if let Some(window) = window::main(webview.app_handle()) {
+                window::reveal(&window);
+            }
+        }
     }
 }
 

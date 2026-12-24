@@ -8,6 +8,8 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) expansível, campo de página, voltar e avançar.
 - **Busca** no texto com destaque de todas as ocorrências, contador, maiúsculas e palavras inteiras.
 - **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova, e o que já está aberto volta para a frente. O recente de um pendrive ou servidor fora do ar continua na lista, com o motivo.
+- **Continua de onde parou**: cada documento volta à página, ao zoom e aos modos em que foi deixado, e o app reabre as abas e a janela como estavam. Se ele não fechou direito da última vez, pergunta antes de reabrir. Tudo fica só no computador, pode ser desligado e some com "Limpar recentes".
+- **Links de fora** mostram o destino e só abrem depois de uma pergunta, que avisa quando o texto do link mostra outro endereço. Um site pode ser liberado, e a liberação, desfeita nas Configurações.
 - **Formulários**: preencher e **salvar no próprio arquivo** ou numa cópia. O original só é trocado depois de o novo estar inteiro no disco, e nunca por cima do que outro programa gravou no meio-tempo; fechar a aba ou a janela com alterações pergunta antes.
 - **Assinaturas digitais**: aviso de documento assinado e lista com nome, data, motivo, local e o que cada assinatura abrange — se o documento foi alterado depois dela. A **validade não é conferida**, e o app diz isso.
 - **PDF protegido** por senha (a mesma senha libera a leitura dos anexos).
@@ -21,7 +23,8 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
 - **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
 - **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
-- Propriedades do documento, leitura noturna, tema claro/escuro, tela cheia.
+- Propriedades do documento, leitura noturna, tela cheia; tema claro, escuro ou o do Windows.
+- Configurações: tema, zoom, rolagem e painel com que os documentos abrem, aviso de anexos, sites liberados e o que o app guarda sobre a leitura.
 
 ## Atalhos
 
@@ -35,7 +38,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 | Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior |
 | Zoom | `Ctrl +` aumentar · `Ctrl −` diminuir · `Ctrl+0` página inteira · `Ctrl+1` tamanho real · `Ctrl+2` ajustar à largura |
 | Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
-| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia |
+| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+,` configurações · `F1` lista de atalhos |
 
 Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menus, dicas e teclado a leem, e um teste confere esta lista contra ela.
 
@@ -50,7 +53,7 @@ crates/office-preview/    núcleo puro: lê .docx e .odt como entrada hostil e d
 apps/viewer/              o app
   src/                    webview TypeScript (pdf.js), design system em styles/
   e2e/                    testes de interface: o webview compilado no navegador, com o Rust simulado
-  src-tauri/              casca Rust: comandos IPC, documentos, recentes, escrita segura
+  src-tauri/              casca Rust: comandos IPC, documentos, preferências, recentes, escrita segura
 ```
 
 Por que o pdf.js renderiza e o Rust lê os anexos: os motores de renderização maduros em Rust embrulham C/C++ (MuPDF, PDFium), que a estação de build não compila. O pdf.js é o renderizador mais completo disponível no webview, e os anexos — onde mora o risco de segurança — ficam com o Rust, testado e com as réguas no núcleo.

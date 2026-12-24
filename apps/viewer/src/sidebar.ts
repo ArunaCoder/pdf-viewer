@@ -7,7 +7,7 @@ import { type ThumbnailHost, ThumbnailList } from "./thumbnails";
 
 export interface SidebarHost extends ThumbnailHost {
   goToDestination(dest: unknown): void;
-  openLink(url: string): void;
+  openLink(url: string, label: string): void;
 }
 
 type SidebarTab = "pages" | "outline";
@@ -141,7 +141,8 @@ export class Sidebar {
       {
         class: "outline-item",
         attrs: { role: "treeitem", tabindex: "0" },
-        title: item.title,
+        title: item.url ? `${item.title}\n${item.url}` : item.title,
+        dataset: item.url ? { destination: item.url } : {},
         on: {
           click: () => this.follow(item),
           keydown: (event) => {
@@ -161,7 +162,7 @@ export class Sidebar {
     if (item.dest !== null && item.dest !== undefined) {
       this.host.goToDestination(item.dest);
     } else if (item.url) {
-      this.host.openLink(item.url);
+      this.host.openLink(item.url, item.title);
     }
   }
 

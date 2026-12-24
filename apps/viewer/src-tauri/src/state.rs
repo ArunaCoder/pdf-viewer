@@ -6,18 +6,21 @@
 //! **falhou** e o que **está abrindo** ficam na [`Inbox`]. A página que sobe recebe os três
 //! de uma vez ([`AppState::start_session`]) e, dali em diante, um aviso por mudança.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Emitter as _, Runtime};
 
 use crate::closing::Closing;
-use crate::documents::{DocumentId, Documents, OpenDocument};
+use crate::documents::{DocumentId, Documents, display_name};
 use crate::error::IpcError;
 use crate::ipc::dto::{DocumentInfo, OpenFailure, OpenOutcome, Session};
 use crate::opened_copies::OpenedCopies;
+use crate::placement::Placement;
 use crate::recent::RecentFiles;
+use crate::session::SessionTabs;
+use crate::settings::SettingsFile;
 
 /// O evento que entrega ao webview documentos abertos por fora dele.
 const DOCUMENTS_OPENED_EVENT: &str = "documents-opened";
@@ -64,25 +67,52 @@ pub struct AppState {
     /// O que está por salvar, que segura o fechamento da janela.
     pub closing: Closing,
     recent: Arc<Mutex<RecentFiles>>,
+    settings: Arc<Mutex<SettingsFile>>,
+    placement: Arc<Mutex<Placement>>,
+    /// Presa enquanto se pergunta sobre um link.
+    pub link_question: Arc<Mutex<()>>,
+    session: Arc<Mutex<SessionTabs>>,
+    /// Os documentos abertos de que a pessoa mandou esquecer.
+    forgotten: Arc<Mutex<HashSet<DocumentId>>>,
     inbox: Arc<Mutex<Inbox>>,
 }
 
 impl AppState {
-    /// O estado de um app que acabou de subir. Não toca no disco.
-    pub fn new(recent_file: PathBuf, opened_dir: PathBuf) -> Self {
+    /// O estado de um app que acabou de subir, com os arquivos dele em `config_dir` e as cópias
+    /// de anexo em `opened_dir`. Não toca no disco.
+    pub fn new(config_dir: &Path, opened_dir: PathBuf) -> Self {
         Self {
             documents: Arc::default(),
             opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
-            recent: Arc::new(Mutex::new(RecentFiles::new(recent_file))),
+            recent: Arc::new(Mutex::new(RecentFiles::new(config_dir.join("recent.json")))),
+            settings: Arc::new(Mutex::new(SettingsFile::new(config_dir.join("settings.json")))),
+            placement: Arc::new(Mutex::new(Placement::new(config_dir.join("window.json")))),
+            session: Arc::new(Mutex::new(SessionTabs::new(config_dir.join("session.json")))),
+            link_question: Arc::default(),
+            forgotten: Arc::default(),
             inbox: Arc::default(),
             closing: Closing::default(),
         }
     }
 
     pub fn recent(&self) -> Result<MutexGuard<'_, RecentFiles>, IpcError> {
-        self.recent
-            .lock()
-            .map_err(|_| IpcError::internal("the recent files lock is poisoned"))
+        lock(&self.recent)
+    }
+
+    pub fn settings(&self) -> Result<MutexGuard<'_, SettingsFile>, IpcError> {
+        lock(&self.settings)
+    }
+
+    pub fn placement(&self) -> Result<MutexGuard<'_, Placement>, IpcError> {
+        lock(&self.placement)
+    }
+
+    pub fn session(&self) -> Result<MutexGuard<'_, SessionTabs>, IpcError> {
+        lock(&self.session)
+    }
+
+    pub(crate) fn forgotten(&self) -> Result<MutexGuard<'_, HashSet<DocumentId>>, IpcError> {
+        lock(&self.forgotten)
     }
 
     /// Abre o PDF em `path` e o põe no topo dos recentes; enquanto lê, a página mostra que
@@ -145,25 +175,27 @@ impl AppState {
         match self.read(request.id, &request.path) {
             Ok(info) => outcome.opened.push(info),
             Err(error) => {
-                log::warn!("could not open {}: {error}", request.path.display());
+                log::warn!("could not open document {}: {error}", request.id);
                 let name = display_name(&request.path);
                 outcome.failed.push(OpenFailure { name, error });
             }
         }
         let mut inbox = self.inbox();
+        if let (false, false, [info]) = (inbox.listening, request.background, outcome.opened.as_slice()) {
+            // Sem página para mostrá-lo agora, quem o põe à frente é a próxima.
+            if let Ok(mut session) = self.session() {
+                session.activate(info.id);
+            }
+        }
         inbox.deliver(page, outcome);
         inbox.end(page, request.id);
     }
 
     fn read(&self, id: DocumentId, path: &Path) -> Result<DocumentInfo, IpcError> {
         let document = self.documents.open_file(id, path)?;
-        // Gravado numa instrução própria, para a trava dos recentes soltar antes do log.
-        let saved = self.recent()?.record(path, &document.name);
-        if let Err(error) = saved {
-            log::warn!("could not save the recent files list: {error}");
-        }
+        self.record_recent(document.id, path, &document.name)?;
         log::info!("opened document {} ({} bytes)", document.id, document.size());
-        Ok(DocumentInfo::from(document.as_ref()))
+        self.with_view(DocumentInfo::from(document.as_ref()))
     }
 
     /// O que a página que acabou de subir precisa mostrar: os documentos abertos — os da
@@ -178,20 +210,25 @@ impl AppState {
     /// Trava envenenada.
     pub fn start_session(&self) -> Result<Session, IpcError> {
         self.closing.page_arrived();
-        // A lista de documentos é lida com a caixa na mão: o que abrir depois dela já sai
-        // como aviso, e nenhum documento escapa entre as duas formas.
+        let settings = self.current_settings()?;
+        // Os documentos e as abas são lidos com a caixa na mão: o que abrir depois já sai como
+        // aviso, e nenhum documento escapa entre as duas formas.
         let mut inbox = self.inbox();
-        let documents = self.documents.deliver_all()?;
+        let documents = self.document_infos(self.documents.deliver_all()?)?;
+        let (tabs, interrupted) = {
+            let mut session = self.session()?;
+            session.page_arrived();
+            (session.current().clone(), session.offered())
+        };
         let (failed, opening) = inbox.page_arrived();
         drop(inbox);
         Ok(Session {
-            documents: documents
-                .iter()
-                .map(AsRef::<OpenDocument>::as_ref)
-                .map(DocumentInfo::from)
-                .collect(),
+            documents,
             failed,
             opening,
+            settings,
+            tabs,
+            interrupted,
         })
     }
 
@@ -207,6 +244,12 @@ impl AppState {
     }
 }
 
+fn lock<T>(shared: &Mutex<T>) -> Result<MutexGuard<'_, T>, IpcError> {
+    shared
+        .lock()
+        .map_err(|_| IpcError::internal("a lock of the app state is poisoned"))
+}
+
 /// Um arquivo pedido.
 struct Request {
     id: DocumentId,
@@ -217,14 +260,6 @@ struct Request {
 
 fn next(queue: &Mutex<VecDeque<Request>>) -> Option<Request> {
     queue.lock().unwrap_or_else(PoisonError::into_inner).pop_front()
-}
-
-/// O nome do arquivo ou da pasta, para a pessoa reconhecer.
-pub fn display_name(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
 }
 
 /// O que a página ainda não sabe, guardado enquanto não há página para saber.
@@ -305,7 +340,7 @@ mod tests {
     impl Bench {
         fn new() -> Result<Self, Box<dyn Error>> {
             let dir = tempfile::tempdir()?;
-            let state = AppState::new(dir.path().join("recent.json"), dir.path().join("opened"));
+            let state = AppState::new(dir.path(), dir.path().join("opened"));
             let (page, notices) = channel();
             Ok(Self {
                 dir,
@@ -478,8 +513,7 @@ mod tests {
         let recorded: Vec<PathBuf> = bench
             .state
             .recent()?
-            .items()
-            .iter()
+            .listed()
             .map(|item| item.entry.path.clone())
             .collect();
         assert_eq!(recorded, [path]);

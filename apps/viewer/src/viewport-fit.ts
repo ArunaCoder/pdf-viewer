@@ -22,6 +22,8 @@ export class ViewportFit {
     private readonly container: HTMLElement,
     private readonly viewer: PDFViewer,
     private readonly scaleValue: () => string,
+    /** A aba apareceu, já com o zoom certo, ou saiu da tela. */
+    private readonly turned: (visible: boolean) => void,
   ) {
     this.observer = new ResizeObserver(([entry]) => {
       this.resized((entry?.borderBoxSize[0]?.inlineSize ?? 0) > 0);
@@ -42,12 +44,14 @@ export class ViewportFit {
   private resized(visible: boolean): void {
     if (!visible) {
       this.hidden = true;
+      this.turned(false);
       return;
     }
     if (this.hidden) {
       // No mesmo quadro em que a aba aparece, para ela não surgir com o zoom errado.
       this.hidden = false;
       this.refit();
+      this.turned(true);
       return;
     }
     this.timer ||= window.setTimeout(() => {

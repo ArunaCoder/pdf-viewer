@@ -1,0 +1,24 @@
+/* ── A dica do destino de um link, no canto da janela ───────────────────── */
+
+.link-hint {
+  position: fixed;
+  z-index: 45;
+  bottom: 0;
+  left: 0;
+  max-width: min(70vw, 760px);
+  padding: var(--space-1) var(--space-3);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-width: 1px 1px 0 0;
+  border-radius: 0 var(--radius-xs) 0 0;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.link-hint strong {
+  color: var(--text-1);
+}

@@ -1,10 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "the main window: core defaults, the window title and fullscreen it toggles, writing its warnings to the log file, and the app commands; dialogs, file writes and external opens happen on the Rust side and are not granted here",
+  "description": "the main window: the events it listens to, the title and fullscreen it toggles, writing its warnings to the log file, and the app commands; dialogs, file writes and external opens happen on the Rust side and are not granted here",
   "windows": ["main"],
   "permissions": [
-    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:allow-set-title",
     "core:window:allow-set-fullscreen",
     "core:window:allow-is-fullscreen",
@@ -17,6 +18,10 @@
     "allow-remove-recent",
     "allow-clear-recent",
     "allow-document-bytes",
+    "allow-document-shown",
+    "allow-remember-view",
+    "allow-set-tabs",
+    "allow-restore-tabs",
     "allow-close-document",
     "allow-save-document-copy",
     "allow-show-in-folder",
@@ -34,6 +39,8 @@
     "allow-set-unsaved",
     "allow-acknowledge-close",
     "allow-close-window",
-    "allow-list-signatures"
+    "allow-list-signatures",
+    "allow-update-settings",
+    "allow-about"
   ]
 }
