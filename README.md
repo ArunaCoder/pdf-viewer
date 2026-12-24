@@ -8,6 +8,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) expansível, campo de página, `Home`/`End`, `n`/`p`.
 - **Busca** no texto com destaque de todas as ocorrências, contador, maiúsculas e palavras inteiras.
 - **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova.
+- **Formulários**: preencher e **salvar no próprio arquivo** ou numa cópia. O original só é trocado depois de o novo estar inteiro no disco, e nunca por cima do que outro programa gravou no meio-tempo; fechar a aba ou a janela com alterações pergunta antes.
 - **Assinaturas digitais**: aviso de documento assinado e lista com nome, data, motivo, local e o que cada assinatura abrange — se o documento foi alterado depois dela. A **validade não é conferida**, e o app diz isso.
 - **PDF protegido** por senha (a mesma senha libera a leitura dos anexos).
 - **Anexos**, pelos três caminhos do formato — árvore `EmbeddedFiles`, arquivos associados `/AF` (PDF/A-3, PDF 2.0) e anotações de clipe nas páginas:
@@ -22,7 +23,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 
 ## Atalhos
 
-`Ctrl+O` abrir · `Ctrl+W` fechar aba · `Ctrl+Tab` próxima aba · `Ctrl+F` / `F3` buscar · `Ctrl +`/`Ctrl −`/`Ctrl+0` zoom · `Ctrl+R` / `Ctrl+Shift+R` girar · `Ctrl+Shift+A` anexos · `F4` painel lateral · `Ctrl+S` salvar cópia · `Ctrl+D` propriedades · `F11` tela cheia.
+`Ctrl+O` abrir · `Ctrl+W` fechar aba · `Ctrl+Tab` próxima aba · `Ctrl+F` / `F3` buscar · `Ctrl +`/`Ctrl −`/`Ctrl+0` zoom · `Ctrl+R` / `Ctrl+Shift+R` girar · `Ctrl+Shift+A` anexos · `F4` painel lateral · `Ctrl+S` salvar · `Ctrl+Shift+S` salvar cópia · `Ctrl+D` propriedades · `F11` tela cheia.
 
 ## Estrutura
 

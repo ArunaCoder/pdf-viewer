@@ -27,6 +27,7 @@ import {
   pdfjsLib,
   viewerLib,
 } from "./pdfjs";
+import { DocumentSaver, type SignedState } from "./saving";
 import { Sidebar } from "./sidebar";
 import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
@@ -47,6 +48,8 @@ export interface ViewState {
   nightMode: boolean;
   attachmentCount: number | null;
   attachmentsFailed: boolean;
+  /** Há alteração que não está salva em arquivo nenhum. */
+  modified: boolean;
   /** O documento tem assinatura digital que o app conseguiu ler. */
   signed: boolean;
   find: { status: FindStatus; current: number; total: number };
@@ -74,6 +77,7 @@ export class DocumentView {
   readonly root: HTMLElement;
   readonly state: ViewState;
   readonly findOptions: FindOptions = { caseSensitive: false, entireWord: false };
+  readonly saver: DocumentSaver;
   private readonly container: HTMLDivElement;
   private readonly eventBus: EventBus;
   private readonly linkService: PDFLinkService;
@@ -108,9 +112,18 @@ export class DocumentView {
       nightMode: false,
       attachmentCount: null,
       attachmentsFailed: false,
+      modified: false,
       signed: false,
       find: { status: "idle", current: 0, total: 0 },
     };
+    this.saver = new DocumentSaver(info, {
+      changed: () => {
+        this.state.modified = this.saver.modified;
+        this.host.changed(this);
+      },
+      written: () => this.loadSignatures(),
+      signed: () => this.signedState(),
+    });
     const viewerElement = el("div", { class: "pdfViewer" });
     this.container = el(
       "div",
@@ -178,6 +191,7 @@ export class DocumentView {
         return;
       }
       this.pdf = pdf;
+      this.saver.attach(pdf);
       this.viewer.setDocument(pdf);
       this.linkService.setDocument(pdf, null);
       this.state.pages = pdf.numPages;
@@ -220,7 +234,7 @@ export class DocumentView {
     this.host.changed(this);
   }
 
-  /** Lê as assinaturas do arquivo como ele está gravado. */
+  /** Lê as assinaturas do arquivo como ele está gravado — e de novo a cada gravação. */
   private loadSignatures(): void {
     const reading = listSignatures(this.info.id, this.password).catch(
       (): SignatureReading => "unreadable",
@@ -232,6 +246,12 @@ export class DocumentView {
       this.signatureNotice.show(signatures);
       this.host.changed(this);
     });
+  }
+
+  private async signedState(): Promise<SignedState> {
+    const signatures = await this.signatures;
+    if (signatures === "unreadable") return "unknown";
+    return signatures.length > 0 ? "signed" : "unsigned";
   }
 
   async showSignatures(): Promise<void> {
@@ -449,6 +469,7 @@ export class DocumentView {
   /** Libera o pdf.js (worker, páginas, fontes) e os bytes do lado Rust. */
   async destroy(): Promise<void> {
     this.destroyed = true;
+    this.saver.detach();
     this.sidebar?.destroy();
     this.viewer.cleanup();
     this.viewer.setDocument(null);

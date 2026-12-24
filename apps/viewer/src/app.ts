@@ -13,16 +13,17 @@ import {
   closeDocument,
   type DocumentInfo,
   type OpenOutcome,
+  onCloseRequested,
   onDocumentsOpened,
   openRecent,
   pickDocuments,
   type RecentEntry,
   recentDocuments,
-  saveDocumentCopy,
   showInFolder,
   takePendingDocuments,
   toFailure,
 } from "./ipc";
+import { WindowCloser } from "./saving";
 import { comboOf } from "./shortcuts";
 import { cycleIndex, indexAfterClose, insertionIndex } from "./tab-order";
 import { applyTheme, currentTheme } from "./theme";
@@ -50,13 +51,19 @@ export class App {
       ]),
     ],
   );
+  private readonly closer = new WindowCloser<DocumentView>(
+    () => this.views,
+    (view) => this.activate(view),
+  );
+  private windowTitle = "";
   private readonly toolbar: Toolbar;
   private readonly themeButton: HTMLButtonElement;
 
   constructor(private readonly mount: HTMLElement) {
     this.toolbar = new Toolbar({
       open: () => void this.pick(),
-      saveCopy: () => void this.saveCopy(),
+      save: () => void this.active?.saver.save(),
+      saveCopy: () => void this.active?.saver.saveCopy(),
       showInFolder: () => void this.showInFolder(),
       toggleFullscreen: () => void toggleFullscreen(),
     });
@@ -100,6 +107,7 @@ export class App {
     window.addEventListener("keydown", (event) => this.onKey(event));
     await this.listenForDrops();
     await onDocumentsOpened((outcome) => this.receive(outcome));
+    await onCloseRequested(() => void this.closer.run());
     this.receive(await takePendingDocuments());
     await this.refresh();
   }
@@ -140,6 +148,9 @@ export class App {
   }
 
   private async close(view: DocumentView): Promise<void> {
+    // A pergunta é sobre o que está na tela.
+    if (view.state.modified && view !== this.active) this.activate(view);
+    if (!(await view.saver.confirmClose())) return;
     const index = this.views.indexOf(view);
     if (index < 0) return;
     this.views.splice(index, 1);
@@ -158,7 +169,10 @@ export class App {
   }
 
   private changed(view: DocumentView): void {
-    if (view === this.active) this.toolbar.render();
+    if (view === this.active) {
+      this.toolbar.render();
+      this.renderTitle();
+    }
     this.renderTabs();
   }
 
@@ -179,16 +193,6 @@ export class App {
     } catch (error) {
       toast("error", toFailure(error).message);
       await this.refreshRecent();
-    }
-  }
-
-  private async saveCopy(): Promise<void> {
-    if (!this.active) return;
-    try {
-      const saved = await saveDocumentCopy(this.active.info.id);
-      if (saved) toast("success", `Cópia salva em ${saved.path}`);
-    } catch (error) {
-      toast("error", toFailure(error).message);
     }
   }
 
@@ -219,12 +223,21 @@ export class App {
     this.welcome.hidden = !empty;
     this.toolbar.root.hidden = empty;
     this.renderTabs();
-    const title = this.active ? `${this.active.info.name} · ${APP_NAME}` : APP_NAME;
+    this.renderTitle();
+    if (empty) await this.refreshRecent();
+  }
+
+  private renderTitle(): void {
+    const view = this.active;
+    const title = view
+      ? `${view.state.modified ? "• " : ""}${view.info.name} · ${APP_NAME}`
+      : APP_NAME;
+    if (title === this.windowTitle) return;
+    this.windowTitle = title;
     document.title = title;
-    await getCurrentWindow()
+    void getCurrentWindow()
       .setTitle(title)
       .catch(() => undefined);
-    if (empty) await this.refreshRecent();
   }
 
   private renderTabs(): void {
@@ -249,6 +262,7 @@ export class App {
           el("span", { class: "tab-icon" }, [
             icon(view.info.parentId === null ? "file-pdf" : "paperclip", 15),
           ]),
+          unsavedMark(view),
           el("span", { class: "tab-name", text: view.info.name }),
           count > 0 ? el("span", { class: "tab-dot", title: `${count} anexo(s)` }) : null,
           button({
@@ -396,7 +410,8 @@ export class App {
     "ctrl+shift++": (view) => view.zoomIn(),
     "ctrl+-": (view) => view.zoomOut(),
     "ctrl+0": (view) => view.setScale("page-width"),
-    "ctrl+s": () => void this.saveCopy(),
+    "ctrl+s": (view) => void view.saver.save(),
+    "ctrl+shift+s": (view) => void view.saver.saveCopy(),
     "ctrl+d": (view) => void view.properties(),
     "ctrl+shift+a": (view) => view.setDrawer(!view.state.drawerOpen),
     f4: (view) => view.setSidebar(!view.state.sidebarOpen),
@@ -431,6 +446,17 @@ export class App {
     const index = this.active ? this.views.indexOf(this.active) : 0;
     this.activate(this.views[cycleIndex(index, this.views.length, delta)] ?? null);
   }
+}
+
+/** O ponto na aba do documento com alterações por salvar. */
+function unsavedMark(view: DocumentView): HTMLElement | null {
+  if (!view.state.modified) return null;
+  const label = "Alterações não salvas";
+  return el("span", {
+    class: view.saver.saving ? "tab-unsaved saving" : "tab-unsaved",
+    title: label,
+    attrs: { role: "img", "aria-label": label },
+  });
 }
 
 function isTyping(target: EventTarget | null): boolean {

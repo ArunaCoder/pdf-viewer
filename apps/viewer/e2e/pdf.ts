@@ -1,6 +1,8 @@
 // Um gerador mínimo de PDF para os testes de interface: cada cenário monta o documento de
 // que precisa em memória, sem arquivo binário no repositório e sem dependência nova.
 
+import { encryptObjects } from "./encrypt";
+
 export interface Rect {
   x: number;
   y: number;
@@ -40,6 +42,8 @@ export interface PdfSpec {
   /** O dicionário `/PageLabels` já escrito, por exemplo `<< /Nums [0 << /S /r >>] >>`. */
   pageLabels?: string;
   title?: string;
+  /** Cifra o documento; quem o abre precisa desta senha. */
+  password?: string;
 }
 
 const A4: [number, number] = [595, 842];
@@ -63,9 +67,13 @@ class ObjectTable {
     return id;
   }
 
-  serialize(root: number, info: number): Buffer {
+  serialize(root: number, info: number, password?: string): Buffer {
     let out = "%PDF-1.7\n";
-    const offsets = this.bodies.map((body, index) => {
+    const { bodies, trailer } =
+      password === undefined
+        ? { bodies: this.bodies, trailer: "" }
+        : encryptObjects(this.bodies, password);
+    const offsets = bodies.map((body, index) => {
       const offset = out.length;
       out += `${index + 1} 0 obj\n${body}\nendobj\n`;
       return offset;
@@ -73,7 +81,7 @@ class ObjectTable {
     const start = out.length;
     const rows = offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`);
     out += `xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n${rows.join("")}`;
-    out += `trailer\n<< /Size ${offsets.length + 1} /Root ${root} 0 R /Info ${info} 0 R >>\n`;
+    out += `trailer\n<< /Size ${offsets.length + 1} /Root ${root} 0 R /Info ${info} 0 R ${trailer} >>\n`;
     out += `startxref\n${start}\n%%EOF\n`;
     // Um caractere por byte: é o que mantém os deslocamentos da tabela certos.
     return Buffer.from(out, "latin1");
@@ -193,7 +201,7 @@ export function buildPdf(spec: PdfSpec): Buffer {
   }
   table.set(catalog, `<< ${parts.join(" ")} >>`);
   const info = table.add(`<< /Title ${literal(spec.title ?? "Documento de teste")} >>`);
-  return table.serialize(catalog, info);
+  return table.serialize(catalog, info, spec.password);
 }
 
 /** Um documento de `count` páginas de texto; cada uma diz `<name>, página <n>`. */

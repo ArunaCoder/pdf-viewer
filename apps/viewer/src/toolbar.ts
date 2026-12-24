@@ -10,6 +10,7 @@ import { button, type MenuEntry, showMenu } from "./ui";
 
 export interface ToolbarActions {
   open(): void;
+  save(): void;
   saveCopy(): void;
   showInFolder(): void;
   toggleFullscreen(): void;
@@ -315,9 +316,16 @@ export class Toolbar {
         run: () => this.actions.open(),
       },
       {
+        label: "Salvar",
+        icon: "save",
+        shortcut: "Ctrl+S",
+        disabled: !view?.saver.canSaveOriginal,
+        run: () => this.actions.save(),
+      },
+      {
         label: "Salvar cópia…",
         icon: "download",
-        shortcut: "Ctrl+S",
+        shortcut: "Ctrl+Shift+S",
         run: () => this.actions.saveCopy(),
       },
       {

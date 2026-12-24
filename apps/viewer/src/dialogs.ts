@@ -1,9 +1,53 @@
-// Os diálogos do documento: a senha do PDF protegido e as propriedades.
+// Os diálogos do documento: a pergunta com alternativas, a senha do PDF protegido e as
+// propriedades.
 
 import { el } from "./dom";
 import { formatBytes, formatDate } from "./format";
+import type { IconName } from "./icons";
 import { type PDFDocumentProxy, pdfjsLib } from "./pdfjs";
 import { button, modal } from "./ui";
+
+export interface Question<Value extends string> {
+  title: string;
+  subtitle: string;
+  icon: IconName;
+  /** Um parágrafo por item. */
+  text: string[];
+  /** As saídas além de Cancelar, que toda pergunta tem; a principal nasce com o foco. */
+  choices: ReadonlyArray<{ label: string; value: Value; primary?: boolean }>;
+}
+
+/** Faz uma pergunta e devolve a escolha; `null` para Cancelar, Esc ou o X. */
+export function ask<Value extends string>(question: Question<Value>): Promise<Value | null> {
+  const { dialog, body, footer, close, closed } = modal({
+    title: question.title,
+    subtitle: question.subtitle,
+    icon: question.icon,
+    size: "sm",
+  });
+  dialog.setAttribute("aria-label", question.title);
+  body.append(...question.text.map((text) => el("p", { class: "modal-text", text })));
+  return new Promise((resolve) => {
+    // A resposta vale no clique ou no Esc: o `close` do diálogo só chega depois, e um atalho
+    // apertado nesse meio-tempo encontraria a pergunta ainda em aberto.
+    const answer = (value: Value | null) => () => {
+      resolve(value);
+      close();
+    };
+    dialog.addEventListener("cancel", () => resolve(null));
+    void closed.then(() => resolve(null));
+    footer.append(button({ label: "Cancelar", onClick: answer(null) }));
+    for (const { label, value, primary } of question.choices) {
+      const choice = button({
+        label,
+        variant: primary ? "primary" : "soft",
+        onClick: answer(value),
+      });
+      footer.append(choice);
+      if (primary) choice.focus();
+    }
+  });
+}
 
 /**
  * Pede a senha do PDF; `null` se o usuário desistir. `retry` diz que a anterior estava
