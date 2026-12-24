@@ -28,8 +28,8 @@ export function linkEventBus(target: EventBus): EventBus {
 export class Navigation {
   private readonly history = new NavigationHistory();
   private location: ViewerLocation | null = null;
-  /** A página de destino de um link, enquanto o texto dela não aparece. */
-  private arriving: number | null = null;
+  /** A página de destino de um link, enquanto o texto dela não aparece, e onde estava o foco. */
+  private arriving: { page: number; focus: Element | null } | null = null;
 
   constructor(
     eventBus: EventBus,
@@ -41,15 +41,15 @@ export class Navigation {
       this.location = location;
     });
     eventBus.on("textlayerrendered", ({ pageNumber }: { pageNumber: number }) => {
-      if (pageNumber === this.arriving) this.focusText(pageNumber);
+      if (pageNumber === this.arriving?.page) this.arrive();
     });
     // A forma que o `PDFLinkService` espera de um histórico. O destino do salto não interessa:
     // o ponto a guardar é onde se estiver ao sair de lá.
     linkService.setHistory({
       pushCurrentPosition: () => this.leave(),
       push: ({ pageNumber }: { pageNumber: number }) => {
-        this.arriving = pageNumber;
-        this.focusText(pageNumber);
+        this.arriving = { page: pageNumber, focus: document.activeElement };
+        this.arrive();
       },
       pushPage: () => undefined,
       back: () => this.back(),
@@ -67,6 +67,7 @@ export class Navigation {
 
   /** Chamado antes de um salto, para dar para voltar ao ponto de leitura atual. */
   leave(): void {
+    this.arriving = null;
     const here = this.position();
     if (!here) return;
     this.history.leave(here);
@@ -81,11 +82,20 @@ export class Navigation {
     this.travel((here) => this.history.forward(here));
   }
 
-  /** O foco acompanha o link, para a leitura pelo teclado seguir da página de destino. */
-  private focusText(page: number): void {
+  /**
+   * O foco acompanha o link, para a leitura pelo teclado seguir da página de destino. O texto
+   * dela pode demorar, e quem nesse meio-tempo foi a outro lugar — o campo de página, a busca —
+   * não perde o que digita ali.
+   */
+  private arrive(): void {
+    if (!this.arriving) return;
+    const { page, focus } = this.arriving;
     const text: HTMLElement | undefined = this.viewer.getPageView(page - 1)?.textLayer?.div;
     if (!text?.isConnected) return;
     this.arriving = null;
+    const { activeElement } = document;
+    // O link que saiu da tela com a página dele deixa o foco no `body`.
+    if (activeElement !== focus && activeElement !== document.body) return;
     text.focus({ preventScroll: true });
   }
 
