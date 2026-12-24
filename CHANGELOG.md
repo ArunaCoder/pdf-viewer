@@ -8,6 +8,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 
 - Formulários: preencher e salvar no próprio arquivo ou numa cópia, com pergunta antes de fechar sem salvar.
 - Impressão com escolha de páginas, folha e ajuste, com o que foi preenchido no papel.
+- Extrair páginas para um PDF novo e juntar vários PDFs num só, sem mudar os originais.
 - O app lembra onde a leitura de cada documento parou, as abas e o lugar da janela.
 - Assinaturas digitais: aviso de documento assinado e lista do que cada assinatura abrange.
 - Prévia de documentos `.docx` e `.odt` anexados, com a numeração das cláusulas e o aviso do que não aparece.
@@ -32,6 +33,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 
 - Anexos que executam código, imagens de disco e documentos do Office com macro não são entregues ao Windows; os de risco pedem confirmação.
 - A página que desenha o PDF só alcança o que usa, e não sai do app.
+- Abrir um PDF tem limite de tempo e de memória.
 
 ## [0.1.0] - 2026-11-06
 
