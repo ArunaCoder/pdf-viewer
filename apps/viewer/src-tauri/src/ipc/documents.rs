@@ -138,13 +138,14 @@ pub async fn document_bytes<R: Runtime>(document_id: DocumentId, app: AppHandle<
     .await
 }
 
-/// Fecha o documento e libera os bytes dele.
+/// Fecha o documento e libera os bytes dele. `seen` é quantas vezes a página já o recebeu
+/// (vide [`crate::documents::Documents::close`]).
 #[tauri::command]
-pub async fn close_document<R: Runtime>(document_id: DocumentId, app: AppHandle<R>) -> Result<(), IpcError> {
+pub async fn close_document<R: Runtime>(document_id: DocumentId, seen: u32, app: AppHandle<R>) -> Result<(), IpcError> {
     blocking(move || {
         let state = state_of(&app);
         state.closing.set_unsaved(document_id, false);
-        if state.documents.close(document_id)? {
+        if state.documents.close(document_id, seen)? {
             log::info!("closed document {document_id}");
         }
         Ok(())

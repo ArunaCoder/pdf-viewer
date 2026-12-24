@@ -181,7 +181,7 @@ impl AppState {
         // A lista de documentos é lida com a caixa na mão: o que abrir depois dela já sai
         // como aviso, e nenhum documento escapa entre as duas formas.
         let mut inbox = self.inbox();
-        let documents = self.documents.all()?;
+        let documents = self.documents.deliver_all()?;
         let (failed, opening) = inbox.page_arrived();
         drop(inbox);
         Ok(Session {

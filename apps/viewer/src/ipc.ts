@@ -397,8 +397,9 @@ export const clearRecent = (): Promise<void> => call("clear_recent");
 export const documentBytes = (documentId: number): Promise<ArrayBuffer> =>
   call("document_bytes", { documentId });
 
-export const closeDocument = (documentId: number): Promise<void> =>
-  call("close_document", { documentId });
+/** Fecha o documento. `seen` é quantas vezes ele já foi recebido: com outra a caminho, ele fica. */
+export const closeDocument = (documentId: number, seen: number): Promise<void> =>
+  call("close_document", { documentId, seen });
 
 export const saveDocumentCopy = (documentId: number): Promise<SavedFile | null> =>
   call("save_document_copy", { documentId });
