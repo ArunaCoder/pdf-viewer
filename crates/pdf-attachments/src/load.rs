@@ -277,7 +277,9 @@ impl Graph {
             }
             self.weight += ENTRY_BYTES + key.len();
             let value = match value {
-                Object::Reference(pages) if key == b"Pages" => {
+                // Só a do catálogo espera, e ela vem primeiro: `/Pages` também é uma chave do
+                // dicionário `/Names`.
+                Object::Reference(pages) if key == b"Pages" && self.pages.is_none() => {
                     self.pages = Some(pages);
                     value
                 }

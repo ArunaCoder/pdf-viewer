@@ -65,6 +65,7 @@ mod error;
 mod filespec;
 mod index;
 mod load;
+mod pages;
 mod pdf;
 mod portfolio;
 mod reader;

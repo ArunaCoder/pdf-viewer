@@ -197,11 +197,28 @@ fn fields_with_a_long_array_per_level() -> Bytes {
     with_table(body(&objects))
 }
 
+/// Uma página com muitas anotações, citada tantas vezes quantas elas são.
+fn one_page_cited_many_times() -> Bytes {
+    const COUNT: u32 = 20_000;
+    let mut annotations = String::new();
+    for number in 0..COUNT {
+        write!(annotations, "{} 0 R ", 100 + number)?;
+    }
+    let kids = "3 0 R ".repeat(usize::try_from(COUNT)?);
+    let mut objects = vec![
+        (1, b"<</Type/Catalog/Pages 2 0 R>>".to_vec()),
+        (2, format!("<</Type/Pages/Kids[{kids}]/Count {COUNT}>>").into_bytes()),
+        (3, format!("<</Type/Page/Annots[{annotations}]>>").into_bytes()),
+    ];
+    objects.extend((0..COUNT).map(|number| (100 + number, b"<</AF[]>>".to_vec())));
+    with_table(body(&objects))
+}
+
 #[test]
 fn the_cost_of_opening_a_pdf_has_a_ceiling() -> Result<(), Box<dyn Error>> {
     // O que se espera de cada um: quantos anexos, e se a lista se diz incompleta. A que não
     // deixou nada de fora não pode dizer que deixou.
-    let cases: [(&str, Build, (usize, bool)); 8] = [
+    let cases: [(&str, Build, (usize, bool)); 9] = [
         ("vetor longo num stream", long_array_in_an_object_stream, (0, true)),
         ("streams de objetos grandes", many_large_object_streams, (0, true)),
         ("objetos sobre o mesmo vetor", objects_that_share_one_array, (0, true)),
@@ -213,6 +230,7 @@ fn the_cost_of_opening_a_pdf_has_a_ceiling() -> Result<(), Box<dyn Error>> {
         ("tabela com linhas demais", table_with_too_many_rows, (0, true)),
         ("preditor com linha enorme", table_with_a_huge_predictor_row, (0, false)),
         ("campos com vetor longo", fields_with_a_long_array_per_level, (0, false)),
+        ("página repetida", one_page_cited_many_times, (0, false)),
         ("arquivo comum", || with_table(body(&basics(""))), (0, false)),
     ];
     for (name, build, expected) in cases {

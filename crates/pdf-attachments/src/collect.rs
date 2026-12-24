@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::index::Origin;
+use crate::pages::pages;
 
 /// A profundidade máxima da árvore de nomes. A especificação não fixa uma, e um leitor
 /// recursivo sem teto é o alvo de quem constrói o PDF para estourar a pilha; árvores reais
@@ -72,29 +73,16 @@ pub fn survey(document: &Document) -> Survey<'_> {
         }
         walker.push_associated_files(catalog, Origin::Document);
     }
-    let pages = document.get_pages();
-    // Página que não se lê leva os anexos dela, e documento sem página nenhuma não existe.
-    walker.survey.incomplete |= pages.is_empty();
-    walker.survey.suspect |= pages.len() < declared_page_count(document);
-    for (number, page_id) in pages {
-        if let Ok(page) = document.get_dictionary(page_id) {
-            let origin = Origin::Page { number };
-            walker.push_file_annotations(page, origin);
-            walker.push_associated_files(page, origin);
-        }
+    let pages = pages(document);
+    // Página que não se lê leva os anexos dela.
+    walker.survey.incomplete |= pages.has_gap;
+    walker.survey.suspect |= pages.has_gap || pages.is_short;
+    for (number, page) in pages.found {
+        let origin = Origin::Page { number };
+        walker.push_file_annotations(page, origin);
+        walker.push_associated_files(page, origin);
     }
     walker.survey
-}
-
-/// Quantas páginas a raiz da árvore de páginas diz ter; ao menos uma.
-fn declared_page_count(document: &Document) -> usize {
-    document
-        .catalog()
-        .ok()
-        .and_then(|catalog| resolve_dict(document, catalog.get(b"Pages").ok()))
-        .and_then(|pages| document.dereference(pages.get(b"Count").ok()?).ok()?.1.as_i64().ok())
-        .and_then(|count| usize::try_from(count).ok())
-        .map_or(1, |count| count.max(1))
 }
 
 struct Walker<'a> {
@@ -171,7 +159,8 @@ impl<'a> Walker<'a> {
     fn push_annotation(&mut self, annotation: &'a Dictionary, origin: Origin) {
         let is_file_attachment = annotation
             .get(b"Subtype")
-            .and_then(Object::as_name)
+            .and_then(|subtype| self.document.dereference(subtype))
+            .and_then(|(_, subtype)| subtype.as_name())
             .is_ok_and(|name| name == b"FileAttachment");
         if is_file_attachment && let Some(filespec) = self.filespec(annotation.get(b"FS").ok()) {
             self.push(Found {

@@ -1,0 +1,155 @@
+//! O índice contra arquivos de estrutura danificada, cortada ou só incomum, escritos byte a
+//! byte.
+//!
+//! "Nenhum anexo" é uma afirmação. O que se perdeu do arquivo tem de aparecer: ou o anexo se
+//! acha por outro caminho, ou a lista se diz incompleta.
+
+use std::error::Error;
+use std::fmt::Write as _;
+
+use pdf_attachments::AttachmentIndex;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// O que o catálogo dos testes cita: a especificação 10, com o conteúdo em 11.
+const CLIP: &str = "/Annots[<</Type/Annot/Subtype/FileAttachment/FS 10 0 R>>]";
+
+/// Um PDF em gravações sucessivas.
+struct Written {
+    bytes: Vec<u8>,
+    /// Os objetos da gravação em curso.
+    places: Vec<(u32, usize)>,
+    previous: Option<usize>,
+}
+
+impl Written {
+    fn new() -> Self {
+        Self {
+            bytes: b"%PDF-1.7\n".to_vec(),
+            places: Vec::new(),
+            previous: None,
+        }
+    }
+
+    fn object(&mut self, number: u32, content: impl AsRef<[u8]>) {
+        self.places.push((number, self.bytes.len()));
+        self.bytes.extend_from_slice(format!("{number} 0 obj\n").as_bytes());
+        self.bytes.extend_from_slice(content.as_ref());
+        self.bytes.extend_from_slice(b"\nendobj\n");
+    }
+
+    /// Um documento com a árvore de páginas `kids`.
+    fn tree(catalog: &str, kids: &str, count: usize) -> Self {
+        let mut pdf = Self::new();
+        pdf.object(1, format!("<</Type/Catalog/Pages 2 0 R{catalog}>>"));
+        pdf.object(2, format!("<</Type/Pages/Kids[{kids}]/Count {count}>>"));
+        pdf
+    }
+
+    /// Um documento de uma página, com `catalog` e `page` acrescentados a eles.
+    fn document(catalog: &str, page: &str) -> Self {
+        let mut pdf = Self::tree(catalog, "3 0 R", 1);
+        pdf.object(3, format!("<</Type/Page/Parent 2 0 R{page}>>"));
+        pdf
+    }
+
+    /// Um anexo: a especificação em `number` e o conteúdo no número seguinte.
+    fn attachment(&mut self, number: u32, name: &str) {
+        self.object(number, filespec(number, name));
+        self.object(number + 1, "<</Type/EmbeddedFile/Length 2>>stream\noi\nendstream");
+    }
+
+    /// Fecha a gravação com a tabela em texto, com `rows` e `trailer` acrescentados.
+    fn close(&mut self, rows: &str, trailer: &str) -> Result<(), std::fmt::Error> {
+        let start = self.bytes.len();
+        let mut table = format!("xref\n{rows}");
+        for (number, offset) in self.places.drain(..) {
+            write!(table, "{number} 1\n{offset:010} 00000 n \n")?;
+        }
+        write!(table, "trailer\n<</Root 1 0 R/Size 99{trailer}")?;
+        if let Some(previous) = self.previous.replace(start) {
+            write!(table, "/Prev {previous}")?;
+        }
+        write!(table, ">>\nstartxref\n{start}\n%%EOF\n")?;
+        self.bytes.extend_from_slice(table.as_bytes());
+        Ok(())
+    }
+
+    fn closed(mut self) -> Result<Vec<u8>, std::fmt::Error> {
+        self.close("", "")?;
+        Ok(self.bytes)
+    }
+}
+
+fn filespec(number: u32, name: &str) -> String {
+    format!("<</Type/Filespec/F({name})/EF<</F {} 0 R>>>>", number + 1)
+}
+
+/// Os nomes listados e se a lista se diz incompleta.
+fn listing(bytes: &[u8]) -> Result<(Vec<String>, bool), Box<dyn Error>> {
+    let index = AttachmentIndex::open(bytes, None)?;
+    let names = index.attachments().map(|attachment| attachment.name.clone()).collect();
+    Ok((names, index.is_incomplete()))
+}
+
+fn listed(names: &[&str]) -> (Vec<String>, bool) {
+    (names.iter().map(|&name| name.to_owned()).collect(), false)
+}
+
+fn incomplete(names: &[&str]) -> (Vec<String>, bool) {
+    (listed(names).0, true)
+}
+
+#[test]
+fn a_page_that_cannot_be_read_makes_the_list_incomplete() -> TestResult {
+    let mut pdf = Written::tree("", "3 0 R 4 0 R", 2);
+    pdf.object(3, format!("<</Type/Page/Parent 2 0 R{CLIP}>>"));
+    pdf.attachment(10, "a.txt");
+    assert_eq!(listing(&pdf.closed()?)?, incomplete(&["a.txt"]));
+    Ok(())
+}
+
+/// É página o que não tem filhos, e nó da árvore o que os tem, digam eles o que disserem.
+#[test]
+fn pages_and_nodes_without_a_type_are_read() -> TestResult {
+    let page = format!("<</Parent 2 0 R{CLIP}>>");
+    let mistyped = format!("<</Type/page/Parent 2 0 R{CLIP}>>");
+    let cases = [
+        ("página sem tipo", vec![(4, page.as_str())]),
+        ("página com o tipo errado", vec![(4, &mistyped)]),
+        (
+            "nó sem tipo",
+            vec![(4, "<</Parent 2 0 R/Count 1/Kids[5 0 R]>>"), (5, &page)],
+        ),
+    ];
+    for (case, objects) in cases {
+        let mut pdf = Written::tree("", "4 0 R", 1);
+        for (number, content) in objects {
+            pdf.object(number, content);
+        }
+        pdf.attachment(10, "a.txt");
+        assert_eq!(listing(&pdf.closed()?)?, listed(&["a.txt"]), "{case}");
+    }
+    Ok(())
+}
+
+/// `/Pages` também é uma chave do dicionário `/Names`, com as páginas de um formulário.
+#[test]
+fn the_named_pages_are_not_the_pages_of_the_document() -> TestResult {
+    let mut pdf = Written::document("/Names 20 0 R", CLIP);
+    pdf.attachment(10, "a.txt");
+    pdf.object(20, "<</Pages 21 0 R/EmbeddedFiles<</Names[(b)30 0 R]>>>>");
+    pdf.object(21, "<</Names[(p)3 0 R]>>");
+    pdf.attachment(30, "b.txt");
+    assert_eq!(listing(&pdf.closed()?)?, listed(&["b.txt", "a.txt"]));
+    Ok(())
+}
+
+#[test]
+fn an_annotation_may_cite_its_subtype() -> TestResult {
+    let mut pdf = Written::document("", "/Annots[<</Subtype 4 0 R/FS 10 0 R>>]");
+    pdf.object(4, "/FileAttachment");
+    pdf.attachment(10, "a.txt");
+    assert_eq!(listing(&pdf.closed()?)?, listed(&["a.txt"]));
+    Ok(())
+}
