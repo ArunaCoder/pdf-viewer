@@ -16,9 +16,10 @@ fontes Liberation estão sob a GPL-2.0, com exceção para os documentos que as 
 código-fonte delas está em https://github.com/liberationfonts/liberation-1.7-fonts.
 
 O Violeta PDF altera um arquivo do pdf.js: em pdf.worker.min.mjs, a contagem das páginas de um
-PDF danificado segue adiante depois da página que não se lê, em vez de parar nela. O começo do
-arquivo alterado diz isso, e a mudança está em apps/viewer/vite.config.ts, no repositório do
-Violeta PDF (https://github.com/ArunaCoder/pdf-viewer).
+PDF danificado segue adiante depois da página que não se lê, em vez de parar nela, e o documento
+fechado no meio da leitura não espera pelo que já tinha pedido. O começo do arquivo alterado diz
+isso, e as mudanças estão em apps/viewer/vite.config.ts, no repositório do Violeta PDF
+(https://github.com/ArunaCoder/pdf-viewer).
 
 O programa que monta estes arquivos, o Vite, deixa neles um trecho seu.
 
