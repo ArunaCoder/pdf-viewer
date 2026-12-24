@@ -10,9 +10,12 @@ import type {
   Bookmark,
   ChosenFile,
   DocumentInfo,
+  FileOnDisk,
+  LeftTab,
   ReadingView,
   RecentEntry,
   RecentState,
+  ReopenedTab,
   Session,
   Signature,
   SignatureCheck,
@@ -37,6 +40,8 @@ export interface FakeDocument {
   bookmarks?: Bookmark[];
   /** Documento que veio de um anexo, sem arquivo próprio em disco. */
   fromAttachment?: boolean;
+  /** A pasta do arquivo; sem ela, a dos documentos. */
+  folder?: string;
   /** Ainda não abriu quando a página sobe; chega com `deliver`. */
   later?: boolean;
   /** Aba da última vez, que o Rust ainda não leu do disco. */
@@ -45,7 +50,8 @@ export interface FakeDocument {
   view?: ReadingView;
 }
 
-/** Um recente que o Rust simulado lista; sem `state`, o arquivo está no lugar. */
+/** Um recente que o Rust simulado lista; sem `state`, o arquivo está no lugar. O que tem o nome
+ * de um documento do cenário abre como ele. */
 export interface FakeRecent {
   name: string;
   folder: string;
@@ -91,19 +97,29 @@ interface MockSetup {
   session: Omit<Session, "settings">;
   /** Os documentos de uma sessão que não terminou bem. */
   offered: DocumentInfo[];
+  /** Todos os documentos do cenário, abertos ou não. */
+  files: DocumentInfo[];
   settings: Settings;
   settingsChange: SettingsChange;
   listings: Record<number, AttachmentListing>;
   signatures: Record<number, VerifiedListing>;
   emptyListing: AttachmentListing;
   bookmarks: Record<number, Bookmark[]>;
-  /** Os documentos que vieram de um arquivo, e não de um anexo. */
-  files: number[];
   recent: Array<RecentEntry & { state: RecentState; bookmarks: number }>;
   toJoin: ChosenFile[];
   responses: Record<string, unknown>;
   failures: Record<string, string>;
   delays: Record<string, number>;
+}
+
+/** O andamento da página, em ms desde que ela abriu. */
+interface Pace {
+  /** Os quadros pedidos: quando, e quanto demoraram. O que ainda não veio fica com `null`. */
+  frames: Array<{ asked: number; took: number | null }>;
+  /** A maior pausa entre duas batidas de um relógio de 50 ms, e quando ela terminou. */
+  pause: { ended: number; took: number };
+  /** Quando cada comando foi pedido ao Rust. */
+  commands: Array<{ command: string; at: number }>;
 }
 
 declare global {
@@ -116,6 +132,10 @@ declare global {
     emitFromRust: (event: string, payload: unknown) => void;
     /** Só existe nos testes: o comando que falhava passa a responder. */
     recoverRust: (command: string) => void;
+    /** Só existe nos testes: o andamento da página, para explicar uma demora. */
+    pace: Pace;
+    /** Só existe nos testes: o arquivo `file` passa a ter outra versão, ou some com `null`. */
+    changeFile: (file: number, version: string | null) => void;
   }
 }
 
@@ -127,6 +147,25 @@ function installFakeRust(setup: MockSetup): void {
   document.addEventListener("securitypolicyviolation", (event) => {
     window.cspViolations.push(`${event.effectiveDirective}: ${event.blockedURI}`);
   });
+  const now = (): number => Math.round(performance.now());
+  const pace: Pace = { frames: [], pause: { ended: 0, took: 0 }, commands: [] };
+  window.pace = pace;
+  // Só se anota: um quadro a mais, pedido daqui, esconderia o que se procura.
+  const requestFrame = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => {
+    const frame: Pace["frames"][number] = { asked: now(), took: null };
+    pace.frames.push(frame);
+    return requestFrame((time) => {
+      frame.took = now() - frame.asked;
+      callback(time);
+    });
+  };
+  let beat = now();
+  setInterval(() => {
+    const at = now();
+    if (at - beat > pace.pause.took) pace.pause = { ended: at, took: at - beat };
+    beat = at;
+  }, 50);
   type Callback = (message: unknown) => void;
   const callbacks = new Map<number, Callback>();
   const listeners = new Map<string, number[]>();
@@ -155,15 +194,46 @@ function installFakeRust(setup: MockSetup): void {
   window.recoverRust = (command) => {
     delete setup.failures[command];
   };
-  /** Os documentos abertos quando se apagou o histórico: só voltam a ser lembrados reabertos. */
+  // O arquivo aberto de novo é outro documento, com outro id. O do cenário, de 1 a 100, é o
+  // resto da divisão.
+  let openings = 0;
+  const fileOf = (id: unknown): number => ((Number(id) - 1) % 100) + 1;
+  // A versão de cada arquivo no disco, e a que cada documento guarda; sem nenhuma, a primeira.
+  const onDisk = new Map<number, string>();
+  const opened = new Map<number, string>();
+  const away = new Set<number>();
+  window.changeFile = (file, version) => {
+    if (version === null) away.add(file);
+    else {
+      away.delete(file);
+      onDisk.set(file, version);
+    }
+  };
+  const diskState = (id: number): FileOnDisk => {
+    const version = onDisk.get(fileOf(id)) ?? "";
+    if (away.has(fileOf(id))) return { state: "away" };
+    return version === (opened.get(id) ?? "") ? { state: "same" } : { state: "changed", version };
+  };
+  const openAgain = (info: DocumentInfo, view: ReadingView | null): DocumentInfo => {
+    openings += 1;
+    const id = info.id + openings * 100;
+    opened.set(id, onDisk.get(info.id) ?? "");
+    return { ...info, id, view };
+  };
+  let closedTabs: Array<LeftTab & { info: DocumentInfo }> = [];
+  // Os documentos abertos quando se apagou o histórico: só voltam a ser lembrados reabertos.
   const forgotten = new Set<number>();
   const forget = (): void => {
     recent = [];
+    closedTabs = [];
     setup.bookmarks = {};
     for (const { id } of [...setup.session.documents, ...setup.offered]) forgotten.add(id);
+    for (const id of opened.keys()) forgotten.add(id);
   };
   const remembers = (id: number): boolean =>
-    settings.privacy.rememberDocuments && !forgotten.has(id) && setup.files.includes(id);
+    settings.privacy.rememberDocuments &&
+    !forgotten.has(id) &&
+    setup.files.some((file) => file.id === fileOf(id) && file.path !== null);
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     start_session: () => ({
       ...setup.session,
@@ -193,6 +263,29 @@ function installFakeRust(setup: MockSetup): void {
       if (!settings.privacy.rememberDocuments) forget();
       return null;
     },
+    close_document: ({ documentId, tab }) => {
+      const info = setup.files.find(({ id }) => id === fileOf(documentId));
+      if (info && tab && settings.privacy.rememberDocuments) {
+        closedTabs.push({ ...(tab as LeftTab), info });
+      }
+      return null;
+    },
+    reopen_closed_tab: (): ReopenedTab => {
+      const tab = closedTabs.pop();
+      return tab
+        ? { state: "opened", document: openAgain(tab.info, tab.view), place: tab.place }
+        : { state: "nothing" };
+    },
+    file_on_disk: ({ documentId }) => diskState(Number(documentId)),
+    reload_document: ({ documentId }) => {
+      const info = setup.files.find(({ id }) => id === fileOf(documentId));
+      const { state } = diskState(Number(documentId));
+      if (state === "away") throw { code: "file_not_found", message: "simulated failure" };
+      if (!info || state !== "changed") return null;
+      const document = openAgain(info, null);
+      if (forgotten.has(Number(documentId))) forgotten.add(document.id);
+      return document;
+    },
     open_default_apps: () => null,
     about: () => ({ version: "0.1.0", webview: "147.0.1", system: "Windows 11" }),
     recent_log: () => "[INFO] violeta-pdf 0.1.0\n[WARN] simulated",
@@ -207,7 +300,10 @@ function installFakeRust(setup: MockSetup): void {
     recent_documents: () => recent.map(({ id, name, folder }) => ({ id, name, folder })),
     recent_state: ({ recentId }) => recent.find(({ id }) => id === recentId)?.state ?? "available",
     open_recent: ({ recentId }) => {
-      const state = recent.find(({ id }) => id === recentId)?.state;
+      const entry = recent.find(({ id }) => id === recentId);
+      const info = setup.files.find(({ name }) => name === entry?.name);
+      const state = entry?.state;
+      if (info && state === "available") return openAgain(info, info.view);
       const code = state === "unreachable" ? "location_unavailable" : "file_not_found";
       throw { code, message: "simulated failure" };
     },
@@ -220,19 +316,19 @@ function installFakeRust(setup: MockSetup): void {
       return null;
     },
     document_bytes: async ({ documentId }) => {
-      const response = await fetch(`/__document/${String(documentId)}`);
+      const response = await fetch(`/__document/${fileOf(documentId)}`);
       return response.arrayBuffer();
     },
-    list_attachments: ({ documentId }) => setup.listings[Number(documentId)] ?? setup.emptyListing,
+    list_attachments: ({ documentId }) => setup.listings[fileOf(documentId)] ?? setup.emptyListing,
     attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
     verify_attachment: () => ({ status: "not_declared" }),
     list_bookmarks: ({ documentId }) => ({
-      bookmarks: setup.bookmarks[Number(documentId)] ?? [],
+      bookmarks: remembers(Number(documentId)) ? (setup.bookmarks[fileOf(documentId)] ?? []) : [],
       kept: remembers(Number(documentId)),
     }),
     set_bookmarks: ({ documentId, bookmarks }) => {
       if (!remembers(Number(documentId))) return false;
-      setup.bookmarks[Number(documentId)] = bookmarks as Bookmark[];
+      setup.bookmarks[fileOf(documentId)] = bookmarks as Bookmark[];
       return true;
     },
     count_bookmarks: ({ recentId }) =>
@@ -253,10 +349,10 @@ function installFakeRust(setup: MockSetup): void {
     save_new_file: () => ({ path: "C:\\Documentos\\novo.pdf", id: 90 }),
     close_window: () => ({ state: "closed" }),
     list_signatures: ({ documentId }) => {
-      const { signatures = [], incomplete = false } = setup.signatures[Number(documentId)] ?? {};
+      const { signatures = [], incomplete = false } = setup.signatures[fileOf(documentId)] ?? {};
       return { signatures: signatures.map(({ check: _, ...signature }) => signature), incomplete };
     },
-    verify_signatures: ({ documentId }) => setup.signatures[Number(documentId)],
+    verify_signatures: ({ documentId }) => setup.signatures[fileOf(documentId)],
     save_attachment: () => ({
       path: "C:\\Documentos\\anexo.xml",
       marked: true,
@@ -289,6 +385,7 @@ function installFakeRust(setup: MockSetup): void {
   ): Promise<unknown> => {
     const binary = payload instanceof Uint8Array;
     const args = binary ? {} : payload;
+    pace.commands.push({ command, at: now() });
     window.ipcCalls.push({
       command,
       args,
@@ -390,15 +487,50 @@ export function goodCheck(fields: Partial<SignatureCheck> = {}): SignatureCheck 
   };
 }
 
+/**
+ * Em que pé está o desenho da primeira página da aba ativa. Roda dentro da página: é o que se
+ * teria perguntado a ela, se a falha acontecesse à vista de alguém.
+ */
+function pageState() {
+  const area = document.querySelector<HTMLElement>(".workspace.active .viewer-container");
+  const page = area?.querySelector<HTMLElement>(".page");
+  const { frames, pause, commands } = window.pace;
+  return {
+    now: Math.round(performance.now()),
+    // O que esperou mais, ou ainda espera: é um quadro que põe a página na tela.
+    frames: frames
+      .filter(({ took }) => took === null || took > 200)
+      .slice(-10)
+      .map(({ asked, took }) => `${asked}: ${took ?? "não veio"}`),
+    pause,
+    commands: commands.map(({ command, at }) => `${at} ${command}`),
+    page: page?.className,
+    loaded: page?.dataset.loaded,
+    layers: [...(page?.children ?? [])].map(({ className }) => className),
+    canvas: page?.querySelector(".canvasWrapper")?.innerHTML.slice(0, 200),
+    area: [area?.scrollTop, area?.clientWidth, area?.clientHeight],
+    pages: area?.querySelectorAll(".page").length,
+    thumbnails: document.querySelectorAll(".thumb-frame.ready").length,
+    fonts: [...document.fonts].map(({ family, status }) => `${family}: ${status}`),
+    visibility: document.visibilityState,
+  };
+}
+
 /** O app aberto, com os atalhos que os cenários repetem. */
 export class ViewerApp {
   /** Erros do webview durante o teste; todo cenário termina conferindo que não houve. */
   readonly errors: string[] = [];
+  /** O que o webview escreveu no console, para explicar uma página que não apareceu. */
+  private readonly messages: string[] = [];
   /** Os documentos do cenário, abertos ou por chegar. */
   private infos: DocumentInfo[] = [];
+  /** O que há em cada arquivo do cenário; o de nome `name` é o da mesma posição em `infos`. */
+  private files: Buffer[] = [];
+  private writes = 0;
 
   constructor(readonly page: Page) {
     page.on("pageerror", (error) => this.errors.push(error.message));
+    page.on("console", (message) => this.messages.push(message.text().slice(0, 300)));
   }
 
   async launch({
@@ -415,14 +547,15 @@ export class ViewerApp {
     image = Buffer.alloc(0),
     waitForPage = documents.some(({ later, waiting }) => !later && !(interrupted && waiting)),
   }: LaunchOptions = {}): Promise<void> {
-    this.infos = documents.map(({ name, bytes, fromAttachment, waiting, view }, index) => ({
+    this.infos = documents.map(({ name, bytes, fromAttachment, folder, waiting, view }, index) => ({
       id: index + 1,
       name,
       size: waiting ? null : bytes.length,
-      path: fromAttachment ? null : `C:\\Documentos\\${name}`,
+      path: fromAttachment ? null : `${folder ?? "C:\\Documentos"}\\${name}`,
       parentId: fromAttachment ? 0 : null,
       view: view ?? null,
     }));
+    this.files = documents.map(({ bytes }) => bytes);
     const offered = this.infos.filter((_, index) => interrupted && documents[index]?.waiting);
     const opened = this.infos.filter(
       (info, index) => !documents[index]?.later && !offered.includes(info),
@@ -442,8 +575,8 @@ export class ViewerApp {
         },
       ]),
     );
-    await this.serve("__document", (id) => documents[id - 1]);
-    await this.serve("__chosen", (id) => toJoin[id]);
+    await this.serve("__document", (id) => this.files[id - 1]);
+    await this.serve("__chosen", (id) => toJoin[id]?.bytes);
     await this.page.route("**/__image", (route) => route.fulfill({ body: image }));
     await this.page.addInitScript(installFakeRust, {
       session: {
@@ -455,12 +588,12 @@ export class ViewerApp {
         updates,
       },
       offered,
+      files: this.infos,
       settings: DEFAULT_SETTINGS,
       settingsChange: settings,
       listings,
       signatures,
       emptyListing: listing(),
-      files: this.infos.filter(({ path }) => path !== null).map(({ id }) => id),
       bookmarks: Object.fromEntries(
         documents.map(({ bookmarks: found }, index) => [index + 1, found ?? []]),
       ),
@@ -481,16 +614,11 @@ export class ViewerApp {
   }
 
   /** Põe os bytes dos PDFs do cenário em `/<folder>/<id>`, de onde o Rust simulado os lê. */
-  private async serve(
-    folder: string,
-    find: (id: number) => { bytes: Buffer } | undefined,
-  ): Promise<void> {
+  private async serve(folder: string, find: (id: number) => Buffer | undefined): Promise<void> {
     await this.page.route(`**/${folder}/*`, async (route) => {
       const id = Number(new URL(route.request().url()).pathname.split("/").pop());
-      const found = find(id);
-      await route.fulfill(
-        found ? { body: found.bytes, contentType: "application/pdf" } : { status: 404 },
-      );
+      const body = find(id);
+      await route.fulfill(body ? { body, contentType: "application/pdf" } : { status: 404 });
     });
   }
 
@@ -498,6 +626,18 @@ export class ViewerApp {
   async deliver(name: string, { background = false } = {}): Promise<void> {
     const opened = this.infos.filter((info) => info.name === name);
     await this.emit("documents-opened", { opened, failed: [], background });
+  }
+
+  /** Outro programa grava `bytes` no arquivo `name`; com `null`, a unidade dele some. */
+  async writeFile(name: string, bytes: Buffer | null): Promise<void> {
+    const file = this.infos.findIndex((info) => info.name === name);
+    if (bytes) this.files[file] = bytes;
+    this.writes += 1;
+    const version = bytes ? String(this.writes) : null;
+    await this.page.evaluate(([id, version]) => window.changeFile(id, version), [
+      file + 1,
+      version,
+    ] as const);
   }
 
   /** O Rust emite um evento ao webview — só depois de ele dizer que está ouvindo. */
@@ -518,7 +658,12 @@ export class ViewerApp {
 
   /** Espera a primeira página da aba ativa ter sido desenhada. */
   async waitForPage(): Promise<void> {
-    await expect(this.workspace.locator(".page canvas").first()).toBeVisible();
+    try {
+      await expect(this.workspace.locator(".page canvas").first()).toBeVisible();
+    } catch (error) {
+      const state = { ...(await this.page.evaluate(pageState)), console: this.messages };
+      throw new Error(`a primeira página não apareceu: ${JSON.stringify(state)}`, { cause: error });
+    }
   }
 
   tab(name: string) {

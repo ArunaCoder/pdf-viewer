@@ -66,6 +66,12 @@ export class Navigation {
     return this.history.canGoForward;
   }
 
+  /** Toma o lugar de `other`, do mesmo documento: dá para voltar aos pontos dela. */
+  continueFrom(other: Navigation): void {
+    this.history.continueFrom(other.history);
+    this.changed();
+  }
+
   /** Chamado antes de um salto, para dar para voltar ao ponto de leitura atual. */
   leave(): void {
     this.arriving = null;
@@ -113,7 +119,8 @@ export class Navigation {
   /** Mostra `position` sem guardar o ponto de que se sai; sem `top`, o alto da página. */
   show(position: PagePoint): void {
     this.viewer.scrollPageIntoView({
-      pageNumber: position.page,
+      // O arquivo pode ter encolhido desde então.
+      pageNumber: Math.min(position.page, this.viewer.pagesCount),
       destArray: [null, { name: "XYZ" }, position.left, position.top, null],
       allowNegativeOffset: true,
     });

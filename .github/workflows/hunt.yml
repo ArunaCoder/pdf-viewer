@@ -1,0 +1,42 @@
+# Temporário: procura no Windows a abertura em que a primeira página não apareceu (`ci`,
+# commit 6de2ace). Sai da branch antes do merge.
+name: hunt
+
+on:
+  push:
+    branches: [claude/magical-edison-6ix4nk]
+    paths: [.github/workflows/hunt.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  first-page:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/viewer/package-lock.json
+      - run: |
+          npm ci
+          npm --prefix apps/viewer ci
+          npm run build:web
+      # A bateria inteira, na ordem e na mistura em que a falha apareceu.
+      - working-directory: apps/viewer
+        run: |
+          npx playwright test --repeat-each=2 --trace off > hunt.txt 2>&1 || true
+          tail -n 3 hunt.txt
+          grep -E '^ +[0-9]+[)] |não apareceu' hunt.txt | sort -u || true

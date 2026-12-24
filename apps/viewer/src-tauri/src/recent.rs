@@ -95,9 +95,13 @@ impl RecentFiles {
         }
     }
 
-    /// Os recentes que a tela mostra, do mais novo para o mais antigo.
-    pub fn listed(&mut self) -> impl Iterator<Item = &RecentItem> {
-        self.loaded().iter().take(LISTED)
+    /// Os recentes que a tela mostra, do mais novo para o mais antigo, sem os de `open`, que já
+    /// estão abertos.
+    pub fn listed(&mut self, open: &[PathBuf]) -> impl Iterator<Item = &RecentItem> {
+        self.loaded()
+            .iter()
+            .filter(|item| !open.iter().any(|path| same_path(path, &item.entry.path)))
+            .take(LISTED)
     }
 
     /// O recente `id`, se ainda está na lista.
@@ -255,7 +259,7 @@ mod tests {
     type TestResult = Result<(), Box<dyn Error>>;
 
     fn names(recent: &mut RecentFiles) -> Vec<String> {
-        recent.listed().map(|item| item.entry.name.clone()).collect()
+        recent.listed(&[]).map(|item| item.entry.name.clone()).collect()
     }
 
     #[test]
@@ -300,7 +304,7 @@ mod tests {
         let file = dir.path().join("recent.json");
         let mut recent = RecentFiles::new(file.clone());
         recent.record(Path::new("E:\\a.pdf"), "a.pdf")?;
-        let a = recent.listed().next().ok_or("lista vazia")?.id;
+        let a = recent.listed(&[]).next().ok_or("lista vazia")?.id;
         recent.record(Path::new("E:\\b.pdf"), "b.pdf")?;
 
         assert_eq!(recent.get(a).map(|entry| entry.name.as_str()), Some("a.pdf"));
@@ -391,7 +395,7 @@ mod tests {
         let file = dir.path().join("recent.json");
         fs::write(&file, br#"{"entries":[{"path":"x""#)?;
         let mut recent = RecentFiles::new(file.clone());
-        assert_eq!(recent.listed().count(), 0);
+        assert_eq!(recent.listed(&[]).count(), 0);
         assert!(
             dir.path().join("recent.json.corrupt").is_file(),
             "o arquivo ruim foi preservado"

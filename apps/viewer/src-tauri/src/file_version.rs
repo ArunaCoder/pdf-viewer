@@ -8,7 +8,7 @@
 //! Tudo sai do arquivo já aberto e fica guardado com o documento: comparar não volta ao
 //! disco, e um documento aberto de um servidor que caiu não atrasa a abertura dos outros.
 
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io;
 use std::path::Path;
 use std::time::SystemTime;
@@ -47,6 +47,21 @@ impl FileVersion {
         };
         same_file && self.size == other.size && self.modified == other.modified
     }
+
+    /// Se o arquivo continua como nesta versão, pelo que `metadata` diz dele agora.
+    pub fn is_current(&self, metadata: &Metadata) -> bool {
+        self.size == metadata.len() && self.modified == metadata.modified().ok()
+    }
+}
+
+/// Um nome para a versão que `metadata` descreve: muda quando o arquivo é gravado de novo.
+pub fn stamp_of(metadata: &Metadata) -> String {
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    format!("{}-{}", metadata.len(), modified.as_nanos())
 }
 
 /// Se os dois caminhos são o mesmo texto para o Windows, que não distingue caixa.

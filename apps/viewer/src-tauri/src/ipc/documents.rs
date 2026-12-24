@@ -9,6 +9,7 @@ use tauri_plugin_opener::OpenerExt as _;
 
 use super::dto::{DocumentInfo, RecentDto, RecentStateDto, Reopened, SavedFile, Session};
 use super::{blocking, file_dialog, state_of};
+use crate::closed_tabs::LeftTab;
 use crate::documents::{DocumentId, OpenDocument, Source, display_name};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::image_file;
@@ -44,26 +45,13 @@ pub async fn start_session<R: Runtime>(app: AppHandle<R>) -> Result<Session, Ipc
     blocking(move || state_of(&app).start_session()).await
 }
 
-/// A lista de recentes, do mais novo para o mais antigo. Não confere se os arquivos estão
-/// lá: um servidor fora do ar seguraria a lista inteira (vide [`recent_state`]).
+/// Os recentes que ainda não têm aba, do mais novo para o mais antigo. Não confere se os
+/// arquivos estão lá: um servidor fora do ar seguraria a lista inteira (vide [`recent_state`]).
 #[tauri::command]
 pub async fn recent_documents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<RecentDto>, IpcError> {
     blocking(move || {
-        let state = state_of(&app);
-        let mut recent = state.recent()?;
-        Ok(recent
-            .listed()
-            .map(|item| RecentDto {
-                id: item.id,
-                name: item.entry.name.clone(),
-                folder: item
-                    .entry
-                    .path
-                    .parent()
-                    .map(|dir| dir.display().to_string())
-                    .unwrap_or_default(),
-            })
-            .collect())
+        let recent = state_of(&app).recent_to_open()?;
+        Ok(recent.into_iter().map(RecentDto::from).collect())
     })
     .await
 }
@@ -186,19 +174,15 @@ pub async fn restore_tabs<R: Runtime>(accepted: bool, app: AppHandle<R>) -> Resu
 }
 
 /// Fecha o documento e libera os bytes dele. `seen` é quantas vezes a página já o recebeu
-/// (vide [`crate::documents::Documents::close`]).
+/// (vide [`crate::documents::Documents::close`]); `tab`, a aba que se foi, se foi ela que fechou.
 #[tauri::command]
-pub async fn close_document<R: Runtime>(document_id: DocumentId, seen: u32, app: AppHandle<R>) -> Result<(), IpcError> {
-    blocking(move || {
-        let state = state_of(&app);
-        state.closing.set_unsaved(document_id, false);
-        state.document_closed(document_id)?;
-        if state.documents.close(document_id, seen)? {
-            log::info!("closed document {document_id}");
-        }
-        Ok(())
-    })
-    .await
+pub async fn close_document<R: Runtime>(
+    document_id: DocumentId,
+    seen: u32,
+    tab: Option<LeftTab>,
+    app: AppHandle<R>,
+) -> Result<(), IpcError> {
+    blocking(move || state_of(&app).close_document(document_id, seen, tab)).await
 }
 
 /// Salva uma cópia do PDF, sem alteração, onde o usuário escolher — o caminho para guardar o

@@ -18,6 +18,7 @@ use super::{blocking, file_dialog, state_of};
 use crate::documents::{DocumentId, OpenDocument, display_name};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::fs_ops::{Downloaded, write_downloaded, write_new};
+use crate::state::AppState;
 
 /// O maior anexo que a prévia dentro do app recebe. A prévia de imagem e texto vive na
 /// memória do webview; o arquivo maior que isso se salva ou se abre fora.
@@ -130,22 +131,28 @@ pub async fn open_attachment_as_document<R: Runtime>(
     attachment_id: u32,
     app: AppHandle<R>,
 ) -> Result<DocumentInfo, IpcError> {
-    blocking(move || {
-        let state = state_of(&app);
-        let document = state.documents.get(document_id)?;
-        // O teto de extrair, e não o de um arquivo aberto do disco: aqui os bytes ainda não
-        // existem, e quem diz quantos são é o PDF.
-        let (attachment, extracted) = extract(&document, attachment_id, ExtractLimits::default().max_bytes)?;
-        let opened = state
-            .documents
-            .open_attachment(attachment.name, document_id, attachment.id, extracted.bytes)?;
-        log::info!(
-            "opened attachment {attachment_id} of document {document_id} as document {}",
-            opened.id
-        );
-        Ok(DocumentInfo::from(opened.as_ref()))
-    })
-    .await
+    blocking(move || open_as_document(&state_of(&app), document_id, AttachmentId::new(attachment_id))).await
+}
+
+/// Abre como documento o anexo PDF `attachment` do documento `parent`.
+pub fn open_as_document(
+    state: &AppState,
+    parent: DocumentId,
+    attachment: AttachmentId,
+) -> Result<DocumentInfo, IpcError> {
+    let document = state.documents.get(parent)?;
+    // O teto de extrair, e não o de um arquivo aberto do disco: aqui os bytes ainda não
+    // existem, e quem diz quantos são é o PDF.
+    let (attachment, extracted) = extract(&document, attachment.get(), ExtractLimits::default().max_bytes)?;
+    let opened = state
+        .documents
+        .open_attachment(attachment.name, parent, attachment.id, extracted.bytes)?;
+    log::info!(
+        "opened attachment {} of document {parent} as document {}",
+        attachment.id,
+        opened.id
+    );
+    Ok(DocumentInfo::from(opened.as_ref()))
 }
 
 /// Salva o anexo onde o usuário escolher.
@@ -395,7 +402,7 @@ fn warn_on_integrity(attachment: &Attachment, integrity: Integrity) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::error::Error;
     use std::fs;
     use std::path::Path;
@@ -411,7 +418,7 @@ mod tests {
     type TestResult = Result<(), Box<dyn Error>>;
 
     /// Um PDF com anexos de nomes dados, todos na árvore de nomes.
-    fn pdf_with(files: &[(&str, &[u8])]) -> Result<Vec<u8>, Box<dyn Error>> {
+    pub fn pdf_with(files: &[(&str, &[u8])]) -> Result<Vec<u8>, Box<dyn Error>> {
         let stream = |content: &[u8]| Stream::new(dictionary! { "Type" => "EmbeddedFile" }, content.to_vec());
         pdf_with_streams(files.iter().map(|&(name, content)| (name, stream(content))).collect())
     }
