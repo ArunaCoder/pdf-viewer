@@ -28,8 +28,12 @@ pub enum OpenError {
     #[error("the PDF has signature data that could not be reached")]
     UnreadableSignatures,
     /// O arquivo não é um PDF que o leitor consiga interpretar.
-    #[error("the PDF could not be parsed: {0}")]
-    Malformed(#[source] lopdf::Error),
+    #[error("no PDF object could be found in the file")]
+    Malformed,
+    /// Ler a estrutura do arquivo custaria mais do que se dispõe a gastar com um do tamanho
+    /// dele. O PDF comum não chega perto disso; o montado para esgotar a memória, sim.
+    #[error("reading the PDF structure costs more than its size allows")]
+    TooCostly,
 }
 
 /// Por que um anexo não pôde ser extraído.

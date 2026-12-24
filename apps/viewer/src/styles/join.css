@@ -1,0 +1,89 @@
+/* ── Juntar PDFs ─────────────────────────────────────────────────────────── */
+/* A lista dos arquivos, na ordem em que entram no novo. */
+
+/* A coluna não cresce com o nome do arquivo: ele é que se corta. */
+.join-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.join-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.join-row.dragging {
+  border-color: var(--accent-ring);
+  background: var(--surface-3);
+  box-shadow: var(--shadow-md);
+}
+
+/* O dedo na alça arrasta a linha, e não rola a lista. */
+.join-grip {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: 32px;
+  flex: none;
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+}
+
+.join-row.dragging .join-grip {
+  cursor: grabbing;
+}
+
+.join-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.join-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.join-detail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 2px 0 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.join-row.refused .join-detail {
+  color: var(--danger);
+}
+
+.join-row > .btn,
+.join-controls {
+  flex: none;
+}
+
+.join-controls {
+  display: flex;
+}
+
+.join-empty {
+  margin: 0;
+  padding: var(--space-5) var(--space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  text-align: center;
+}

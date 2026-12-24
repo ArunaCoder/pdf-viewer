@@ -46,7 +46,7 @@ impl<'de, R: Runtime> CommandArg<'de, R> for EditedDocument {
 
 /// Os bytes do corpo. Quando o protocolo próprio do Tauri não está disponível, ele manda o
 /// corpo binário pela ponte de mensagens, como uma lista JSON de números.
-fn binary_body(body: &InvokeBody) -> Option<Vec<u8>> {
+pub fn binary_body(body: &InvokeBody) -> Option<Vec<u8>> {
     match body {
         InvokeBody::Raw(bytes) => Some(bytes.clone()),
         InvokeBody::Json(serde_json::Value::Array(numbers)) => numbers

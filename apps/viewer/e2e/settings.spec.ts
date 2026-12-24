@@ -167,7 +167,7 @@ test("a tela Sobre mostra as versões, copia o diagnóstico e abre as licenças"
   await expect(dialog).toContainText("147.0.1");
   await dialog.getByRole("button", { name: "Copiar diagnóstico" }).click();
   await expect(page.locator(".toast-success")).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+  expect(await app.clipboard()).toMatch(
     /^Violeta PDF: 0\.1\.0\nWebView2: 147\.0\.1\nSistema: Windows 11\npdf\.js: \d+\.\d+\.\d+\n\nÚltimos registros:\n\[INFO\] violeta-pdf 0\.1\.0\n\[WARN\] simulated$/,
   );
   await dialog.getByRole("button", { name: "Abrir pasta de logs" }).click();

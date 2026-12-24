@@ -19,6 +19,7 @@
 //! (`pdf-attachments`); aqui ficam o disco, os diálogos e o sistema.
 
 mod about;
+mod assembly;
 mod closing;
 mod default_app;
 mod diagnostics;

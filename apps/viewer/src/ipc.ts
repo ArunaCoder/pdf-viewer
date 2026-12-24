@@ -261,6 +261,23 @@ export interface SavedFile {
   original: boolean;
 }
 
+/** Um PDF que a pessoa escolheu para juntar a outros. */
+export interface ChosenFile {
+  id: number;
+  name: string;
+  size: number;
+}
+
+/** De onde saíram páginas de um arquivo novo. */
+export type PageOrigin = { kind: "document" | "file"; id: number };
+
+/** O arquivo novo, já gravado. */
+export interface NewFile {
+  path: string;
+  /** Com que `openNewFile` o abre. */
+  id: number;
+}
+
 export interface SavedAttachment {
   path: string;
   /** Se o arquivo leva a marca de "veio da internet", que faz o Windows avisar ao abri-lo. */
@@ -328,14 +345,22 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
-/** Uma chamada cujo corpo são os bytes do documento, com o id dele no cabeçalho. */
-async function sendDocument<T>(command: string, documentId: number, bytes: Uint8Array): Promise<T> {
+/** Uma chamada cujo corpo são os bytes de um PDF; o que se diz sobre ele vai nos cabeçalhos. */
+async function sendPdf<T>(
+  command: string,
+  bytes: Uint8Array,
+  headers: Record<string, string>,
+): Promise<T> {
   try {
-    return await invoke<T>(command, bytes, { headers: { "document-id": String(documentId) } });
+    return await invoke<T>(command, bytes, { headers });
   } catch (error) {
     throw toFailure(error);
   }
 }
+
+/** Manda os bytes de um documento aberto. */
+const sendDocument = <T>(command: string, documentId: number, bytes: Uint8Array): Promise<T> =>
+  sendPdf(command, bytes, { "document-id": String(documentId) });
 
 /** O texto em português para o código. */
 export function errorMessage(code: IpcErrorCode): string {
@@ -364,6 +389,8 @@ export function errorMessage(code: IpcErrorCode): string {
       return "O arquivo não é um PDF, apesar do nome. Confira se o download terminou ou peça o arquivo de novo.";
     case "document_too_large":
       return "O PDF passa do limite de 1 GB do visualizador.";
+    case "too_much_open":
+      return "Os PDFs abertos já ocupam quase todos os 2 GB que o visualizador usa. Feche algum e tente de novo.";
     case "password_required":
       return "O PDF é protegido por senha.";
     case "wrong_password":
@@ -400,6 +427,8 @@ export function errorMessage(code: IpcErrorCode): string {
       return "O arquivo é somente leitura.";
     case "edit_mismatch":
       return "As alterações não correspondem ao documento que foi aberto; nada foi gravado.";
+    case "overwrites_source":
+      return "O arquivo novo não pode tomar o lugar de um PDF que está em uso aqui. Escolha outro nome ou outra pasta.";
     case "unknown_recent":
       return "Este item não está mais na lista de recentes.";
     case "update_check_failed":
@@ -567,6 +596,32 @@ export const openAttachmentExternally = (
   confirmed: boolean,
 ): Promise<Integrity> =>
   call("open_attachment_externally", { documentId, attachmentId, confirmed });
+
+/** O seletor dos PDFs que a pessoa quer juntar; vazio se ela desistir. Não os abre em aba. */
+export const pickFilesToJoin = (): Promise<ChosenFile[]> => call("pick_files_to_join");
+
+/** Os bytes de um PDF escolhido, os mesmos a cada leitura. */
+export const chosenFileBytes = (fileId: number): Promise<ArrayBuffer> =>
+  call("chosen_file_bytes", { fileId });
+
+/**
+ * Grava um PDF montado aqui onde a pessoa escolher; `null` se ela desistir. As origens dizem ao
+ * Rust o que ele não pode sobrescrever e se o arquivo novo leva a marca de baixado; `pages`, o
+ * trecho extraído, entra no nome sugerido quando se escreve em ASCII, que é o que um cabeçalho
+ * leva.
+ */
+export const saveNewFile = (
+  bytes: Uint8Array,
+  origins: readonly PageOrigin[],
+  pages = "",
+): Promise<NewFile | null> =>
+  sendPdf("save_new_file", bytes, {
+    origins: origins.map(({ kind, id }) => `${kind}:${id}`).join(","),
+    ...(/^[ -~]+$/.test(pages) ? { pages } : {}),
+  });
+
+/** Abre numa aba o arquivo que `saveNewFile` gravou. */
+export const openNewFile = (fileId: number): Promise<void> => call("open_new_file", { fileId });
 
 /** Os documentos que o Rust abriu por fora do webview (seletor, arrastar, segunda instância). */
 export const onDocumentsOpened = (handler: (outcome: OpenOutcome) => void): Promise<UnlistenFn> =>
