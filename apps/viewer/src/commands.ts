@@ -22,6 +22,7 @@ export const COMMANDS = {
   print: { label: "Imprimir…", scope: "document", keys: ["ctrl+p", "ctrl+shift+p"] },
   extractPages: { label: "Extrair páginas…", scope: "document", keys: ["ctrl+shift+e"] },
   joinFiles: { label: "Juntar PDFs…", scope: "app", keys: ["ctrl+shift+j"] },
+  exportText: { label: "Exportar texto…", scope: "document", keys: ["ctrl+shift+x"] },
   properties: { label: "Propriedades", scope: "document", keys: ["ctrl+d"] },
 
   closeTab: { label: "Fechar aba", scope: "document", keys: ["ctrl+w", "ctrl+f4"] },
@@ -44,6 +45,9 @@ export const COMMANDS = {
   scrollLeft: { label: "Rolar para a esquerda", scope: "reading", keys: ["arrowleft"] },
 
   selectAll: { label: "Selecionar tudo", scope: "reading", keys: ["ctrl+a"] },
+  copyRegion: { label: "Copiar região", scope: "document", keys: ["ctrl+shift+c"] },
+  selectTool: { label: "Selecionar texto", scope: "reading", keys: ["v"] },
+  handTool: { label: "Mão", scope: "reading", keys: ["h"] },
   annotate: { label: "Anotar", scope: "document", keys: ["ctrl+e"] },
   highlight: { label: "Realçar", scope: "document", keys: ["ctrl+h"] },
   undo: { label: "Desfazer", scope: "reading", keys: ["ctrl+z"] },
@@ -57,6 +61,7 @@ export const COMMANDS = {
   fitPage: { label: "Página inteira", scope: "document", keys: ["ctrl+0"] },
   actualSize: { label: "Tamanho real", scope: "document", keys: ["ctrl+1"] },
   fitWidth: { label: "Ajustar à largura", scope: "document", keys: ["ctrl+2"] },
+  zoomArea: { label: "Zoom por área", scope: "reading", keys: ["z"] },
   rotateRight: { label: "Girar à direita", scope: "document", keys: ["ctrl+r"] },
   rotateLeft: { label: "Girar à esquerda", scope: "document", keys: ["ctrl+shift+r"] },
 
@@ -65,6 +70,7 @@ export const COMMANDS = {
   nextArea: { label: "Próxima área da janela", scope: "app", keys: ["f6"] },
   previousArea: { label: "Área anterior da janela", scope: "app", keys: ["shift+f6"] },
   fullscreen: { label: "Tela cheia", scope: "app", keys: ["f11"] },
+  presentation: { label: "Apresentação", scope: "document", keys: ["ctrl+l"] },
   settings: { label: "Configurações…", scope: "app", keys: ["ctrl+,"] },
   shortcuts: { label: "Atalhos de teclado", scope: "app", keys: ["f1"] },
 } as const satisfies Record<string, CommandSpec>;

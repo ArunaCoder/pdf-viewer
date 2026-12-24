@@ -6,6 +6,7 @@
 import { AnnotationBar } from "./annotation-bar";
 import { HIGHLIGHT_COLORS } from "./annotation-style";
 import { Annotator } from "./annotations";
+import { type AreaRequest, pickArea } from "./area-picker";
 import type { OpenPdf } from "./assembly";
 import { AttachmentsPanel } from "./attachments";
 import { Bookmarks } from "./bookmarks";
@@ -21,6 +22,7 @@ import { Foreground } from "./foreground";
 import { type FormArea, formArea } from "./form-isolation";
 import { formatBytes } from "./format";
 import { Gestures } from "./gestures";
+import { HandTool } from "./hand-tool";
 import { icon } from "./icons";
 import {
   type DocumentInfo,
@@ -53,18 +55,24 @@ import {
   pdfjsLib,
   viewerLib,
 } from "./pdfjs";
+import { PresentedPages } from "./presented-pages";
 import { printDocument } from "./print";
 import { showProperties } from "./properties";
 import { ReadingMemory } from "./reading-memory";
+import { copyRegion } from "./region-copy";
 import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
 import { settings } from "./settings";
 import { Sidebar, type SidebarHost } from "./sidebar";
 import { MATCHES } from "./sidebar-sections";
 import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
+import { exportDocumentText } from "./text-export";
 import { button, toast } from "./ui";
 import { modeName, SCROLL_MODES, SPREAD_MODES } from "./view-modes";
 import { ViewportFit } from "./viewport-fit";
+
+/** Selecionar o texto ou arrastar a página. */
+export type Pointer = "hand" | "select";
 
 export interface ViewState {
   loaded: boolean;
@@ -76,6 +84,8 @@ export interface ViewState {
   canGoForward: boolean;
   scale: number;
   scaleValue: string;
+  /** A página já vai de um lado ao outro da área do documento. */
+  fillsWidth: boolean;
   rotation: number;
   scrollMode: number;
   spreadMode: number;
@@ -93,6 +103,8 @@ export interface ViewState {
   modified: boolean;
   /** Se há o que salvar: alteração por salvar, ou que só está numa cópia. */
   canSave: boolean;
+  /** O que o mouse faz na página enquanto não se anota nela. */
+  pointer: Pointer;
   /** A barra de anotação está aberta. */
   annotating: boolean;
   /** A página em leitura tem um marcador da pessoa. */
@@ -157,6 +169,12 @@ export class DocumentView {
   /** Acaba com a aba: o que ainda perguntava algo sobre o documento desiste. */
   private readonly lifetime = new AbortController();
   private readonly foreground = new Foreground();
+  private readonly hand: HandTool;
+  private readonly presented: PresentedPages;
+  /** Na tela cheia, que os tira da frente, como os painéis voltam a ficar depois dela. */
+  private aside: Pick<ViewState, "drawerOpen" | "sidebarOpen"> | null = null;
+  /** A área que a pessoa está marcando na página, enquanto a marca. */
+  private picking: AbortController | null = null;
   /** A janela é estreita demais para a barra lateral e a gaveta ao mesmo tempo. */
   private readonly onePanel = window.matchMedia("(max-width: 1100px)");
   /** Tira da tela o aviso de que há anexos. */
@@ -197,6 +215,7 @@ export class DocumentView {
       canGoForward: false,
       scale: 1,
       scaleValue: view?.zoom ?? reading.zoom,
+      fillsWidth: false,
       rotation: view?.rotation ?? 0,
       scrollMode: SCROLL_MODES[view?.scrollMode ?? reading.scrollMode],
       spreadMode: SPREAD_MODES[view?.spreadMode ?? reading.spreadMode],
@@ -209,6 +228,7 @@ export class DocumentView {
       attachmentsFailed: false,
       modified: false,
       canSave: false,
+      pointer: "select",
       annotating: false,
       bookmarked: false,
       signed: false,
@@ -309,13 +329,22 @@ export class DocumentView {
       () => this.state.scaleValue,
       () => this.annotator.isBusy,
       (visible) => (visible ? this.memory.resume() : this.leftScreen()),
+      () => this.viewChanged(),
     );
     this.gestures = new Gestures(this.container, this.viewer);
+    this.hand = new HandTool(this.container, this.lifetime.signal);
     this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
       this.state.canGoBack = this.navigation.canGoBack;
       this.state.canGoForward = this.navigation.canGoForward;
       this.host.changed(this);
     });
+    this.presented = new PresentedPages(
+      this.viewer,
+      this.eventBus,
+      this.navigation,
+      this.state,
+      (value) => this.setScale(value),
+    );
     this.spotlight = new MarkSpotlight(this.viewer, this.navigation, this.container);
     this.bookmarks = new Bookmarks({
       documentId: info.id,
@@ -497,8 +526,12 @@ export class DocumentView {
       this.state.attachmentsFailed = listing.incomplete && listing.attachments.length === 0;
       const count = listing.attachments.length;
       if (listing.openPanel && count > 0 && !this.drawerSettled) {
-        this.setDrawer(true);
-        this.panel.announceOpening();
+        // Na tela cheia o painel que o documento pede espera a pessoa sair dela.
+        if (this.aside) this.aside.drawerOpen = true;
+        else {
+          this.setDrawer(true);
+          this.panel.announceOpening();
+        }
       }
       if (count > 0 && !this.state.drawerOpen && settings().attachments.notice) {
         this.dismissNotice = toast(
@@ -597,7 +630,10 @@ export class DocumentView {
   private readingView(): ReadingView | null {
     const { place } = this.navigation;
     if (this.destroyed || !place) return null;
-    const { scaleValue, rotation, scrollMode, spreadMode } = this.state;
+    const { rotation } = this.state;
+    // O que a apresentação e a tela cheia mudam vale só enquanto elas duram.
+    const { scaleValue, scrollMode, spreadMode } = this.presented.readingModes;
+    const { drawerOpen } = this.aside ?? this.state;
     return {
       page: place.page,
       left: Math.round(place.left),
@@ -607,7 +643,7 @@ export class DocumentView {
       scrollMode: modeName(SCROLL_MODES, scrollMode),
       spreadMode: modeName(SPREAD_MODES, spreadMode),
       sidebar: this.sidebarWanted,
-      drawer: this.state.drawerOpen,
+      drawer: drawerOpen,
     };
   }
 
@@ -631,13 +667,13 @@ export class DocumentView {
       this.state.pageLabel = labelOf(this.pageLabels, pageNumber);
       this.sidebar?.markCurrent(pageNumber);
       this.bookmarks.setPage(pageNumber);
-      this.host.changed(this);
+      this.viewChanged();
     });
     bus.on("updateviewarea", () => this.sidebar?.readingMoved());
     bus.on("scalechanging", ({ scale, presetValue }: { scale: number; presetValue?: string }) => {
       this.state.scale = scale;
       this.state.scaleValue = presetValue ?? String(scale);
-      this.host.changed(this);
+      this.viewChanged();
     });
     bus.on(
       "rotationchanging",
@@ -646,7 +682,7 @@ export class DocumentView {
         this.sidebar?.setRotation(pagesRotation);
         // As páginas mudaram de altura, e a rolagem, que ficou onde estava, cairia em outra.
         this.viewer.currentPageNumber = pageNumber;
-        this.host.changed(this);
+        this.viewChanged();
       },
     );
     bus.on("scrollmodechanged", ({ mode }: { mode: number }) => {
@@ -659,7 +695,7 @@ export class DocumentView {
     bus.on("spreadmodechanged", ({ mode }: { mode: number }) => {
       this.state.spreadMode = mode;
       this.memory.changed();
-      this.host.changed(this);
+      this.viewChanged();
     });
     // O pdf.js avisa quando desenha um clipe na página, não quando alguém o aciona: o gesto
     // se escuta no elemento dele.
@@ -695,6 +731,12 @@ export class DocumentView {
       },
       true,
     );
+  }
+
+  /** Mudou a página, o tamanho dela ou o da área em que ela está. */
+  private viewChanged(): void {
+    this.state.fillsWidth = this.fit.fillsWidth;
+    this.host.changed(this);
   }
 
   private async openPageLink(link: HTMLAnchorElement): Promise<void> {
@@ -779,6 +821,54 @@ export class DocumentView {
 
   setSpreadMode(mode: number): void {
     this.viewer.spreadMode = mode;
+  }
+
+  // ── Ferramentas do mouse ──────────────────────────────────────────────────
+
+  /** Troca o que o mouse faz na página; a anotação, que é a terceira coisa, se fecha. */
+  usePointer(pointer: Pointer): void {
+    this.picking?.abort();
+    if (this.state.annotating) this.closeAnnotations();
+    this.setPointer(pointer);
+    this.host.changed(this);
+  }
+
+  private setPointer(pointer: Pointer): void {
+    this.state.pointer = pointer;
+    this.hand.set(pointer === "hand");
+  }
+
+  /** Deixa o que o mouse estava fazendo na página; `false` se era só ler. */
+  dropTool(): boolean {
+    if (this.state.pointer === "select") return false;
+    this.usePointer("select");
+    return true;
+  }
+
+  async zoomToArea(): Promise<void> {
+    const area = await this.pickArea({ hint: "Arraste sobre a área a ampliar. Esc desiste." });
+    if (area) this.gestures.zoomTo(area);
+  }
+
+  /** Copia como imagem a área que a pessoa marcar. */
+  async copyRegion(): Promise<void> {
+    const { page } = this.state;
+    const area = await this.pickArea({
+      hint: "Arraste sobre a região a copiar. Enter copia a página inteira; Esc desiste.",
+      whole: () => this.viewer.getPageView(page - 1)?.div.getBoundingClientRect() ?? null,
+    });
+    if (area && this.pdf) await copyRegion(this.pdf, this.viewer, area);
+  }
+
+  /** Espera a pessoa marcar uma área; outro pedido, outra ferramenta ou outra aba o encerram. */
+  private async pickArea(request: AreaRequest): Promise<DOMRect | null> {
+    this.picking?.abort();
+    if (this.state.annotating) this.closeAnnotations();
+    const picking = new AbortController();
+    this.picking = picking;
+    this.focus();
+    const leaving = [picking.signal, this.lifetime.signal, await this.foreground.arrival()];
+    return pickArea(this.container, request, AbortSignal.any(leaving));
   }
 
   find(query: string, options: { again: boolean; previous: boolean }): void {
@@ -873,6 +963,10 @@ export class DocumentView {
 
   private renderAnnotations(): void {
     this.state.annotating = this.annotator.state.tool !== null;
+    if (this.state.annotating) {
+      this.picking?.abort();
+      this.setPointer("select");
+    }
     this.annotationBar.render(this.annotator.state, { textless: this.state.hasText === false });
     this.host.changed(this);
   }
@@ -882,8 +976,45 @@ export class DocumentView {
     if (this.pdf) await copyDocumentText(this.pdf, this.root);
   }
 
+  /** Grava o texto do documento inteiro num arquivo, onde a pessoa escolher. */
+  async exportText(): Promise<void> {
+    if (this.pdf) await exportDocumentText(this.pdf, this.info.id, this.root);
+  }
+
+  // ── Painéis e tela cheia ──────────────────────────────────────────────────
+
+  /**
+   * Na tela cheia os painéis saem da frente, e depois dela voltam como estavam — a menos que a
+   * pessoa os tenha aberto ou fechado durante: aí ficam como ela deixou.
+   */
+  setImmersive(on: boolean): void {
+    if (on === (this.aside !== null)) return;
+    if (this.aside) {
+      Object.assign(this.state, this.aside);
+      this.aside = null;
+    } else {
+      const { sidebarOpen, drawerOpen } = this.state;
+      this.aside = { sidebarOpen, drawerOpen };
+      this.state.sidebarOpen = false;
+      this.state.drawerOpen = false;
+    }
+    this.applyLayout();
+  }
+
+  /** Mostra uma página por vez, inteira, e nada além dela; desligado, volta à leitura. */
+  setPresenting(on: boolean): void {
+    if (on) {
+      this.usePointer("select");
+      this.state.sidebarOpen = false;
+      this.state.drawerOpen = false;
+      this.applyLayout();
+    }
+    this.presented.set(on);
+  }
+
   setSidebar(open: boolean): void {
     this.state.sidebarOpen = open;
+    if (this.aside) this.aside.sidebarOpen = open;
     this.sidebarWanted = open;
     this.memory.changed();
     // Onde só cabe um painel, pedir a barra lateral fecha a gaveta.
@@ -905,6 +1036,7 @@ export class DocumentView {
     // Com a gaveta aberta, o convite para abri-la sobra.
     if (open) this.dismissNotice?.();
     this.state.drawerOpen = open;
+    if (this.aside) this.aside.drawerOpen = open;
     this.drawerSettled = true;
     this.memory.changed();
     this.applyLayout();

@@ -6,7 +6,10 @@ import { el } from "./dom";
 import { button, modal } from "./ui";
 
 export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: CommandId[]]> = [
-  ["Arquivo", ["open", "save", "saveCopy", "print", "extractPages", "joinFiles", "properties"]],
+  [
+    "Arquivo",
+    ["open", "save", "saveCopy", "print", "extractPages", "joinFiles", "exportText", "properties"],
+  ],
   ["Abas", ["nextTab", "previousTab", "closeTab"]],
   [
     "Páginas",
@@ -21,17 +24,24 @@ export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: C
       "bookmark",
     ],
   ],
-  [
-    "Leitura",
-    ["pageDown", "pageUp", "scrollDown", "scrollUp", "scrollRight", "scrollLeft", "selectAll"],
-  ],
+  ["Leitura", ["pageDown", "pageUp", "scrollDown", "scrollUp", "scrollRight", "scrollLeft"]],
+  ["Mouse na página", ["selectTool", "handTool", "zoomArea", "copyRegion", "selectAll"]],
   ["Anotação", ["annotate", "highlight", "undo", "redo"]],
   ["Busca", ["find", "findNext", "findPrevious"]],
   ["Zoom", ["zoomIn", "zoomOut", "fitPage", "actualSize", "fitWidth"]],
   ["Página", ["rotateRight", "rotateLeft"]],
   [
     "Janela",
-    ["sidebar", "attachments", "nextArea", "previousArea", "fullscreen", "settings", "shortcuts"],
+    [
+      "sidebar",
+      "attachments",
+      "nextArea",
+      "previousArea",
+      "fullscreen",
+      "presentation",
+      "settings",
+      "shortcuts",
+    ],
   ],
 ];
 

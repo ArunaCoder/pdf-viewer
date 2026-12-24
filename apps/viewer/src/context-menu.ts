@@ -17,6 +17,8 @@ export interface ContextHost {
   activeView(): DocumentView | null;
   /** Os itens da aba do documento `id`. */
   tabEntries(id: number): MenuEntry[];
+  /** Os itens da apresentação, que tem um menu só dela; `null` fora de uma. */
+  presentationEntries(): MenuEntry[] | null;
   search(text: string): void;
 }
 
@@ -42,6 +44,8 @@ export function installContextMenu(host: ContextHost): void {
 }
 
 function entriesFor(target: Element, pointer: MenuPoint | null, host: ContextHost): MenuEntry[] {
+  const presentation = host.presentationEntries();
+  if (presentation) return presentation;
   const field = textField(target);
   if (field) return fieldEntries(field);
   const tab = target.closest<HTMLElement>(".tab[data-doc]");
@@ -168,6 +172,7 @@ function pageEntries(view: DocumentView): MenuEntry[] {
   return [
     copyEntry(selectedText() !== ""),
     commandEntry("selectAll", { run: () => view.selectAll() }),
+    commandEntry("copyRegion", { icon: "copy-region", run: () => void view.copyRegion() }),
     { separator: true },
     commandEntry("fitWidth", {
       icon: "fit-width",

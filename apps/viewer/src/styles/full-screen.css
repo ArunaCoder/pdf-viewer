@@ -1,0 +1,143 @@
+/* ── Tela cheia ──────────────────────────────────────────────────────────── */
+
+/* O documento ocupa a tela, e as barras passam por cima dele quando são chamadas: nada muda de
+ * lugar na página que se está lendo. */
+.shell.immersive {
+  position: relative;
+  grid-template-rows: 1fr;
+}
+
+.shell.immersive > .stage {
+  grid-row: 1;
+}
+
+/* Fora da tela, e não escondidas: o F6 e os atalhos que levam o foco a elas as trazem de volta.
+ * Demoram um pouco a sair, para o ponteiro que escapou poder voltar. */
+.shell.immersive > :is(.topbar, .toolbar) {
+  position: absolute;
+  z-index: 3;
+  grid-row: 1;
+  inset: 0 0 auto;
+  box-shadow: none;
+  transform: translateY(calc(-100% - var(--topbar-h)));
+  transition: transform var(--dur-med) var(--ease-out) 400ms;
+}
+
+.shell.immersive > .topbar {
+  height: var(--topbar-h);
+}
+
+.shell.immersive > .toolbar {
+  top: var(--topbar-h);
+}
+
+/* O ponteiro no alto da tela ou nelas, o foco dentro delas, ou um menu delas aberto. */
+.shell.immersive:is(
+    :has(> .screen-edge:hover),
+    :has(> :is(.topbar, .toolbar):is(:hover, :focus-within)),
+    :has(> :is(.topbar, .toolbar) [aria-haspopup][aria-expanded="true"])
+  )
+  > :is(.topbar, .toolbar) {
+  box-shadow: var(--shadow-md);
+  transform: none;
+  transition-delay: 0s;
+}
+
+.screen-edge {
+  display: none;
+}
+
+.shell.immersive > .screen-edge {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  display: block;
+  height: 4px;
+}
+
+/* O dedo não acerta uma faixa que o ponteiro só precisa encostar. */
+@media (any-pointer: coarse) {
+  .shell.immersive > .screen-edge {
+    height: 24px;
+  }
+}
+
+/* A página e o zoom, por um instante, quando mudam. */
+.glance {
+  display: none;
+}
+
+.shell.immersive > .glance {
+  position: absolute;
+  z-index: 4;
+  bottom: var(--space-6);
+  left: 50%;
+  display: block;
+  max-width: calc(100% - 2 * var(--space-4));
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-1);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity var(--dur-slow) var(--ease-out);
+  pointer-events: none;
+}
+
+.shell.immersive > .glance.shown {
+  opacity: 1;
+  transition-duration: var(--dur-fast);
+}
+
+/* ── Apresentação ────────────────────────────────────────────────────────── */
+
+/* Só a página, no escuro. */
+.shell.presenting :is(.stage, .viewer-area) {
+  background: var(--stage-dark);
+}
+
+.shell.presenting > :is(.topbar, .toolbar, .screen-edge),
+.shell.presenting :is(.notice, .annotation-bar, .dummyPage) {
+  display: none;
+}
+
+/* Os painéis já estão fechados, e saem de uma vez. */
+.shell.presenting .workspace {
+  transition: none;
+}
+
+/* O clique passa a página, e não seleciona nada. */
+.shell.presenting .viewer-container {
+  overflow: hidden;
+  cursor: default;
+  user-select: none;
+}
+
+.shell.presenting .viewer-container .textLayer :is(span, br) {
+  cursor: default;
+  user-select: none;
+}
+
+.shell.presenting .viewer-container:focus-visible {
+  outline: none;
+}
+
+.shell.presenting .pdfViewer .page {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.shell.presenting .textLayer .highlight {
+  background: transparent;
+}
+
+.shell.presenting.idle,
+.shell.presenting.idle .viewer-container,
+.shell.presenting.idle .viewer-container .textLayer :is(span, br) {
+  cursor: none;
+}

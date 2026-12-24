@@ -7,6 +7,9 @@ import { type PDFViewer, viewerLib } from "./pdfjs";
 /** De quanto em quanto tempo o ajuste acompanha uma mudança em curso, em ms. */
 const REFIT_INTERVAL = 100;
 
+/** O que o pdf.js deixa livre dos lados da página ajustada à largura, em pixels. */
+const SIDE_SPACE = 40;
+
 /** Se o zoom é um ajuste à área, e não uma porcentagem. */
 export function isFit(scaleValue: string): boolean {
   return Number.isNaN(Number.parseFloat(scaleValue)) && scaleValue !== "page-actual";
@@ -28,6 +31,8 @@ export class ViewportFit {
     private readonly busy: () => boolean,
     /** A aba apareceu, já com o zoom certo, ou saiu da tela. */
     private readonly turned: (visible: boolean) => void,
+    /** A área mudou de tamanho, e o zoom já acompanhou. */
+    private readonly refitted: () => void,
   ) {
     this.observer = new ResizeObserver(([entry]) => {
       this.resized((entry?.borderBoxSize[0]?.inlineSize ?? 0) > 0);
@@ -43,6 +48,15 @@ export class ViewportFit {
     const value = this.scaleValue();
     this.viewer.currentScaleValue = value;
     if (isFit(value)) this.center();
+  }
+
+  /** Se a página já vai de um lado ao outro da área, seja qual for o zoom que a deixou assim. */
+  get fillsWidth(): boolean {
+    const { spreadMode, currentPageNumber } = this.viewer;
+    const page = this.viewer.getPageView(currentPageNumber - 1);
+    if (!page) return false;
+    const sheets = spreadMode === viewerLib.SpreadMode.NONE ? 1 : 2;
+    return Math.abs(page.width * sheets - (this.container.clientWidth - SIDE_SPACE)) < 2;
   }
 
   private resized(visible: boolean): void {
@@ -78,6 +92,7 @@ export class ViewportFit {
     if (isFit(value) || this.viewer.currentScaleValue !== value) this.apply();
     // Com zoom fixo nada muda de tamanho, mas podem ter entrado páginas na área visível.
     this.viewer.update();
+    this.refitted();
   }
 
   /** Num documento de larguras variadas, a página ajustada fica no meio da área. */

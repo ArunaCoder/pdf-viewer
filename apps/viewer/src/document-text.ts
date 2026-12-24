@@ -40,10 +40,14 @@ export async function hasText(source: TextSource): Promise<boolean> {
 }
 
 /**
- * O texto de todas as páginas, na ordem de leitura do PDF, com uma quebra de linha entre elas.
- * Para com erro quando `signal` desiste.
+ * O texto de todas as páginas, na ordem de leitura do PDF, com `pageBreak` entre elas. Para com
+ * erro quando `signal` desiste.
  */
-export async function allText(source: TextSource, signal: AbortSignal): Promise<string> {
+export async function allText(
+  source: TextSource,
+  signal: AbortSignal,
+  pageBreak = "\n",
+): Promise<string> {
   const pages: string[] = [];
   for (let number = 1; number <= source.numPages; number += 1) {
     signal.throwIfAborted();
@@ -57,7 +61,7 @@ export async function allText(source: TextSource, signal: AbortSignal): Promise<
     );
   }
   // O caractere nulo que uma fonte quebrada deixa cortaria a colagem no meio.
-  return pages.join("\n").replaceAll("\0", "");
+  return pages.join(pageBreak).replaceAll("\0", "");
 }
 
 /** Os marcadores de estrutura vêm na mesma lista, sem texto. */

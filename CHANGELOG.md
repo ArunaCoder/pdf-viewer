@@ -20,6 +20,10 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Propriedades dizem a segurança do documento, as restrições do autor e os padrões que ele diz seguir.
 - A busca mostra a lista das ocorrências na barra lateral, com o trecho em volta e a página de cada uma, e pode diferenciar acentos e destacar só a ocorrência atual.
 - O sumário marca a seção em leitura, abre e fecha todos os níveis de uma vez e se percorre pelo teclado. A barra lateral muda de largura e a lembra.
+- Tela cheia de verdade, com `F11`: só o documento. A barra volta com o mouse no alto da tela ou pelo teclado, a página e o zoom aparecem por um instante quando mudam, e o `Esc` sai.
+- Apresentação, com `Ctrl+L`: uma página por vez no fundo preto, que passa com o clique, as setas ou o espaço.
+- A mão, que arrasta a página; o zoom por área; e o zoom digitado na barra.
+- Copiar uma região da página como imagem, com as anotações, e exportar o texto do documento para um arquivo.
 - Links mostram para onde levam antes de abrir.
 - Configurações, lista de atalhos e tela Sobre, com o diagnóstico para copiar quando algo dá errado.
 - Voltar e avançar depois de um salto no documento, e os números de página do próprio documento.
@@ -27,6 +31,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 
 ### Mudou
 
+- A barra ficou mais baixa e mais curta. O modo de página tem um botão só, com desenhos, que também gira as páginas; um botão alterna a largura e a página inteira; o tema e a leitura noturna estão em "Aparência"; e "Mais opções" ficou com o que se faz com o arquivo.
 - O programa se chama Violeta PDF também na lista de aplicativos do Windows, e o instalador fala português.
 - Quem tinha escolhido a versão anterior como leitor padrão precisa escolher de novo, uma vez.
 

@@ -37,8 +37,10 @@
   --space-6: 32px;
   --space-7: 48px;
 
-  --topbar-h: 46px;
-  --toolbar-h: 52px;
+  --topbar-h: 40px;
+  --toolbar-h: 44px;
+  /* O botão, o campo e a busca das duas barras. */
+  --bar-control: 32px;
   /* A largura escolhida, e a que cabe: o documento fica sempre com a maior parte da janela. */
   --sidebar-w: 248px;
   --sidebar-fit: min(var(--sidebar-w), 40vw);
@@ -72,6 +74,9 @@
   --paper-muted: #5b4d75;
   --paper-rule: rgb(28 18 48 / 0.18);
   --paper-shade: rgb(28 18 48 / 0.04);
+
+  /* Em volta da página que se apresenta: a sala escura, nos dois temas. */
+  --stage-dark: #000000;
 }
 
 /* ── Tema escuro (origem) ─────────────────────────────────────────────────── */

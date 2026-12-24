@@ -553,6 +553,10 @@ export const saveDocument = (documentId: number, bytes: Uint8Array): Promise<Sav
 export const saveEditedCopy = (documentId: number, bytes: Uint8Array): Promise<SavedFile | null> =>
   sendDocument("save_edited_copy", documentId, bytes);
 
+/** Grava o texto do documento onde a pessoa escolher, e devolve onde; `null` se ela desistir. */
+export const exportText = (documentId: number, bytes: Uint8Array): Promise<string | null> =>
+  sendDocument("export_text", documentId, bytes);
+
 export const setUnsaved = (documentId: number, unsaved: boolean): Promise<void> =>
   call("set_unsaved", { documentId, unsaved });
 

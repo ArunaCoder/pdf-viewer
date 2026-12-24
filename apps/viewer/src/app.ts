@@ -6,6 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { showAbout } from "./about-dialog";
+import { appearanceEntries } from "./appearance-menu";
 import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf, shortcutText } from "./commands";
 import { copyText, installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
@@ -13,6 +14,7 @@ import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
 import { confirmForgetting } from "./forgetting";
 import { oncePerFrame } from "./frame";
+import { FullScreen } from "./full-screen";
 import { icon } from "./icons";
 import {
   clearRecent,
@@ -45,14 +47,14 @@ import { recentSection } from "./recents";
 import { focusNextArea } from "./regions";
 import { WindowCloser } from "./saving";
 import { rememberTabs } from "./session-tabs";
-import { changeSettings, receiveSettings } from "./settings";
+import { receiveSettings } from "./settings";
 import { showSettings } from "./settings-dialog";
 import { comboOf } from "./shortcuts";
 import { showShortcuts } from "./shortcuts-dialog";
 import { cycleIndex, indexAfterClose, insertionIndex, restoredOrder } from "./tab-order";
 import { TabStrip } from "./tab-strip";
-import { currentTheme, watchTheme } from "./theme";
 import { Toolbar, type ToolbarActions } from "./toolbar";
+import { isTypingTarget } from "./typing-target";
 import {
   button,
   commandEntry,
@@ -95,7 +97,7 @@ export class App {
     print: () => void this.active?.print(),
     extractPages: () => void this.active?.extractPages(),
     joinFiles: () => void this.joinFiles(),
-    toggleFullscreen: () => void toggleFullscreen(),
+    present: () => this.screen.present(),
   };
   private readonly closer = new WindowCloser<DocumentView>(
     () => this.views,
@@ -112,54 +114,52 @@ export class App {
   /** Tira da tela o aviso de que um recente não abriu. */
   private dismissRecentFailure: (() => void) | null = null;
   private readonly toolbar: Toolbar;
-  private readonly themeButton: HTMLButtonElement;
+  private readonly shell = el("div", { class: "shell" });
+  private readonly screen = new FullScreen(this.shell, {
+    views: () => this.views,
+    active: () => this.active,
+  });
 
   constructor(private readonly mount: HTMLElement) {
     this.toolbar = new Toolbar(this.actions);
-    this.themeButton = button({
-      icon: "sun",
-      title: "Alternar tema",
-      onClick: () => this.toggleTheme(),
-    });
-    this.renderThemeButton();
-    watchTheme(() => this.renderThemeButton());
   }
 
   async start(): Promise<void> {
-    this.mount.append(
-      el("div", { class: "shell" }, [
-        el("header", { class: "topbar" }, [
-          el("div", { class: "brand" }, [
-            el("span", { class: "brand-mark" }, [icon("paperclip", 16)]),
-            el("span", { class: "brand-name", text: "Violeta" }),
-          ]),
-          this.tabs.root,
-          button({
-            icon: "plus",
-            command: "open",
-            title: "Abrir PDF em nova aba",
-            class: "tab-new",
-            onClick: () => void this.pick(),
-          }),
-          el("div", { class: "topbar-spacer" }),
-          this.themeButton,
-          button({
-            icon: "maximize",
-            command: "fullscreen",
-            onClick: () => void toggleFullscreen(),
-          }),
-          button({
-            icon: "settings",
-            title: "Configurações e ajuda",
-            attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
-            onClick: (event) => this.showAppMenu(event.currentTarget as HTMLElement),
-          }),
+    this.shell.append(
+      el("header", { class: "topbar" }, [
+        el("div", { class: "brand" }, [
+          el("span", { class: "brand-mark" }, [icon("paperclip", 15)]),
+          el("span", { class: "brand-name", text: "Violeta" }),
         ]),
-        this.toolbar.root,
-        this.stage,
+        this.tabs.root,
+        button({
+          icon: "plus",
+          command: "open",
+          title: "Abrir PDF em nova aba",
+          class: "tab-new",
+          onClick: () => void this.pick(),
+        }),
+        el("div", { class: "topbar-spacer" }),
+        button({
+          icon: "appearance",
+          title: "Aparência",
+          attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+          onClick: (event) =>
+            showMenu(event.currentTarget as HTMLElement, appearanceEntries(this.active)),
+        }),
+        this.screen.button,
+        button({
+          icon: "settings",
+          title: "Configurações e ajuda",
+          attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+          onClick: (event) => this.showAppMenu(event.currentTarget as HTMLElement),
+        }),
       ]),
-      this.dropOverlay,
+      this.toolbar.root,
+      this.stage,
+      ...this.screen.nodes,
     );
+    this.mount.append(this.shell, this.dropOverlay);
     this.stage.append(this.welcome);
     mountToasts();
     installLinkHint();
@@ -174,6 +174,7 @@ export class App {
     installContextMenu({
       activeView: () => this.active,
       tabEntries: (id) => this.tabEntries(id),
+      presentationEntries: () => this.screen.entries(),
       search: (text) => this.toolbar.search(text),
     });
     await this.listenForDrops();
@@ -298,6 +299,7 @@ export class App {
       activate: (chosen) => this.activate(chosen),
     });
     this.views.splice(index, 0, view);
+    this.screen.adopt(view);
     this.stage.append(view.root);
     // A aba que voltou da última vez espera ser escolhida para ir ao disco.
     if (info.size !== null) void view.load();
@@ -308,6 +310,7 @@ export class App {
     this.active = view;
     for (const v of this.views) v.setShown(v === view);
     this.toolbar.bind(view);
+    this.screen.activated(view);
     void view?.load();
     view?.focus();
     void this.refresh();
@@ -404,6 +407,7 @@ export class App {
     if (view === this.active) {
       this.renderToolbar();
       this.renderTitle();
+      this.screen.changed(view);
     }
     this.tabs.update(view);
   }
@@ -505,18 +509,6 @@ export class App {
 
   private showSettings(): void {
     showSettings(() => this.historyErased(), this.updates);
-  }
-
-  private toggleTheme(): void {
-    void changeSettings({ appearance: { theme: currentTheme() === "dark" ? "light" : "dark" } });
-  }
-
-  private renderThemeButton(): void {
-    const dark = currentTheme() === "dark";
-    this.themeButton.replaceChildren(icon(dark ? "sun" : "moon"));
-    const name = dark ? "Tema claro" : "Tema escuro";
-    this.themeButton.title = name;
-    this.themeButton.setAttribute("aria-label", name);
   }
 
   // ── Renderização ──────────────────────────────────────────────────────────
@@ -622,7 +614,7 @@ export class App {
     previousTab: () => this.cycle(-1),
     nextArea: () => focusNextArea(this.mount, 1),
     previousArea: () => focusNextArea(this.mount, -1),
-    fullscreen: () => this.actions.toggleFullscreen(),
+    fullscreen: () => this.screen.toggle(),
     settings: () => this.showSettings(),
     shortcuts: showShortcuts,
   };
@@ -654,6 +646,9 @@ export class App {
       rotateLeft: (view) => view.rotate(-90),
       sidebar: (view) => view.setSidebar(!view.state.sidebarShown),
       attachments: (view) => view.setDrawer(!view.state.drawerOpen),
+      copyRegion: (view) => void view.copyRegion(),
+      exportText: (view) => void view.exportText(),
+      presentation: () => this.actions.present(),
     };
 
   /**
@@ -675,6 +670,9 @@ export class App {
     scrollRight: (view) => scroll(view, "scrollRight"),
     scrollLeft: (view) => scroll(view, "scrollLeft"),
     selectAll: (view) => void view.selectAll(),
+    selectTool: (view) => void view.usePointer("select"),
+    handTool: (view) => void view.usePointer("hand"),
+    zoomArea: (view) => void view.zoomToArea(),
     undo: (view) => view.annotator.undo(),
     redo: (view) => view.annotator.redo(),
   };
@@ -682,23 +680,47 @@ export class App {
   private onKey(event: KeyboardEvent): void {
     const combo = comboOf(event);
     if (event.key === "Tab" || event.key === "F6") markNavigation("keyboard");
+    if (this.screen.takesKey(event, combo)) return;
     const id = commandOf(combo);
     if (id === undefined) {
-      if (BLOCKED_KEYS.has(combo)) event.preventDefault();
+      const undone = combo === "escape" && this.escape(event);
+      if (undone || BLOCKED_KEYS.has(combo)) event.preventDefault();
     } else if (isCommandOf(id, "reading")) {
-      // Quem já tratou a tecla — uma lista, um menu, uma caixa do pdf.js — fica com ela.
-      const taken =
-        event.defaultPrevented ||
-        hasLayer() ||
-        focusOwnsKey(event.target, combo) ||
-        this.active?.annotator.ownsKey(event) === true;
-      if (!taken && this.read(id)) event.preventDefault();
+      if (!this.isTaken(event, combo) && this.read(id)) event.preventDefault();
     } else {
       // Mesmo quando não há o que fazer, a tecla não chega ao navegador: ele imprimiria,
       // buscaria ou ampliaria a interface do app no lugar do documento.
       event.preventDefault();
       if (!hasLayer()) this.run(id);
     }
+  }
+
+  /** Quem já tratou a tecla — uma lista, um menu, uma caixa do pdf.js — fica com ela. */
+  private isTaken(event: KeyboardEvent, combo: string): boolean {
+    return (
+      event.defaultPrevented ||
+      hasLayer() ||
+      focusOwnsKey(event.target, combo) ||
+      this.active?.annotator.ownsKey(event) === true
+    );
+  }
+
+  /**
+   * O Esc desfaz uma coisa por vez, da que está por cima à de baixo; o menu, o diálogo, a barra
+   * de anotação e o campo em que se digita cuidam do seu. Devolve se havia o que desfazer.
+   */
+  private escape(event: KeyboardEvent): boolean {
+    const { active: view, screen } = this;
+    if (event.defaultPrevented || hasLayer() || isTypingTarget(event.target)) return false;
+    if (view?.state.annotating) return false;
+    if (view?.dropTool()) return true;
+    if (view && (event.target as Element).closest?.(".topbar, .toolbar")) {
+      view.focus();
+      return true;
+    }
+    if (!screen.active) return false;
+    if (!this.toolbar.dropSearch()) screen.leave();
+    return true;
   }
 
   private run(id: CommandsOf<"app" | "document">): void {
@@ -748,9 +770,4 @@ function scroll(view: DocumentView, gesture: ScrollGesture): boolean {
 
 function markNavigation(by: "keyboard" | "pointer"): void {
   document.documentElement.dataset.navigation = by;
-}
-
-async function toggleFullscreen(): Promise<void> {
-  const window = getCurrentWindow();
-  await window.setFullscreen(!(await window.isFullscreen()));
 }
