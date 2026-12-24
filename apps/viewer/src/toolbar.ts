@@ -15,6 +15,8 @@ export interface ToolbarActions {
   saveCopy(): void;
   showInFolder(): void;
   print(): void;
+  extractPages(): void;
+  joinFiles(): void;
   toggleFullscreen(): void;
 }
 
@@ -711,6 +713,12 @@ export class Toolbar {
       }),
       commandEntry("saveCopy", { icon: "download", run: () => this.actions.saveCopy() }),
       commandEntry("print", { icon: "printer", disabled, run: () => this.actions.print() }),
+      commandEntry("extractPages", {
+        icon: "scissors",
+        disabled,
+        run: () => this.actions.extractPages(),
+      }),
+      commandEntry("joinFiles", { icon: "merge", run: () => this.actions.joinFiles() }),
       {
         label: "Mostrar na pasta",
         icon: "folder-open",

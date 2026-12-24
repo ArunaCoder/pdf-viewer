@@ -32,6 +32,7 @@ import {
   startSession,
   toFailure,
 } from "./ipc";
+import { showJoin } from "./join-dialog";
 import { OpeningNotice } from "./opening-notice";
 import { viewerLib } from "./pdfjs";
 import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
@@ -86,6 +87,8 @@ export class App {
     saveCopy: () => void this.active?.saver.saveCopy(),
     showInFolder: () => void this.showInFolder(),
     print: () => void this.active?.print(),
+    extractPages: () => this.active?.extractPages(),
+    joinFiles: () => showJoin(this.active?.openPdf ?? null),
     toggleFullscreen: () => void toggleFullscreen(),
   };
   private readonly closer = new WindowCloser<DocumentView>(
@@ -139,7 +142,7 @@ export class App {
             icon: "settings",
             title: "Configurações e ajuda",
             attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
-            onClick: (event) => showAppMenu(event.currentTarget as HTMLElement),
+            onClick: (event) => this.showAppMenu(event.currentTarget as HTMLElement),
           }),
         ]),
         this.toolbar.root,
@@ -392,6 +395,18 @@ export class App {
     }
   }
 
+  /** O menu do app, que existe também sem documento aberto. */
+  private showAppMenu(anchor: HTMLElement): void {
+    showMenu(anchor, [
+      commandEntry("joinFiles", { icon: "merge", run: () => this.actions.joinFiles() }),
+      { separator: true },
+      commandEntry("settings", { icon: "settings", run: showSettings }),
+      commandEntry("shortcuts", { icon: "keyboard", run: showShortcuts }),
+      { separator: true },
+      { label: "Sobre o Violeta PDF", icon: "info", run: () => void showAbout() },
+    ]);
+  }
+
   private toggleTheme(): void {
     void changeSettings({ appearance: { theme: currentTheme() === "dark" ? "light" : "dark" } });
   }
@@ -502,6 +517,7 @@ export class App {
   /** O que cada comando que dispensa documento faz. */
   private readonly appCommands: Record<CommandsOf<"app">, () => void> = {
     open: () => this.actions.open(),
+    joinFiles: () => this.actions.joinFiles(),
     nextTab: () => this.cycle(1),
     previousTab: () => this.cycle(-1),
     nextArea: () => focusNextArea(this.mount, 1),
@@ -517,6 +533,7 @@ export class App {
       save: () => void this.actions.save(),
       saveCopy: () => this.actions.saveCopy(),
       print: () => this.actions.print(),
+      extractPages: () => this.actions.extractPages(),
       properties: (view) => void view.properties(),
       closeTab: (view) => void this.close(view),
       goToPage: () => this.toolbar.focusPage(),
@@ -608,16 +625,6 @@ export class App {
     const index = this.active ? this.views.indexOf(this.active) : 0;
     this.activate(this.views[cycleIndex(index, this.views.length, delta)] ?? null);
   }
-}
-
-/** O menu do app, que existe também sem documento aberto. */
-function showAppMenu(anchor: HTMLElement): void {
-  showMenu(anchor, [
-    commandEntry("settings", { icon: "settings", run: showSettings }),
-    commandEntry("shortcuts", { icon: "keyboard", run: showShortcuts }),
-    { separator: true },
-    { label: "Sobre o Violeta PDF", icon: "info", run: () => void showAbout() },
-  ]);
 }
 
 function reportFailure(failure: OpenFailure): void {

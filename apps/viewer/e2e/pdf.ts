@@ -18,6 +18,7 @@ export type PageLink = { rect: Rect } & ({ page: number } | { url: string });
 export type FormField = { name: string; rect: Rect } & (
   | { kind: "text"; value?: string }
   | { kind: "choice"; options: string[]; value: string }
+  | { kind: "signature" }
 );
 
 export interface PageSpec {
@@ -50,6 +51,10 @@ export interface PdfSpec {
   /** O dicionário `/PageLabels` já escrito, por exemplo `<< /Nums [0 << /S /r >>] >>`. */
   pageLabels?: string;
   title?: string;
+  /** Os nomes dos arquivos anexados ao documento. */
+  attachments?: string[];
+  /** Traz uma camada que o próprio documento manda esconder. */
+  hiddenLayer?: boolean;
   /** A senha que abre o documento. */
   password?: string;
   /** Além de pedir `password`, cifra de verdade os textos e os conteúdos, com AES-256. */
@@ -124,6 +129,9 @@ function pageContent(lines: string[], height: number): string {
 function fieldBody(field: FormField, page: number): string {
   const base = `/Type /Annot /Subtype /Widget /F 4 /P ${page} 0 R /T ${literal(field.name)} /Rect ${rectangle(field.rect)} /DA (/F1 12 Tf 0 g)`;
   if (field.kind === "text") return `<< ${base} /FT /Tx /V ${literal(field.value ?? "")} >>`;
+  if (field.kind === "signature") {
+    return `<< ${base} /FT /Sig /V << /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <00> >> >>`;
+  }
   const options = field.options.map(literal).join(" ");
   return `<< ${base} /FT /Ch /Ff 131072 /Opt [${options}] /V ${literal(field.value)} >>`;
 }
@@ -134,9 +142,30 @@ function linkBody(link: PageLink, pageIds: number[]): string {
   return `<< ${base} /Dest [${pageIds[link.page - 1]} 0 R /Fit] >>`;
 }
 
-function clipBody(table: ObjectTable, clip: { rect: Rect; name: string }): string {
+function embeddedFile(table: ObjectTable, name: string): number {
   const file = table.add(stream("conteudo do anexo", "/Type /EmbeddedFile"));
-  const spec = table.add(`<< /Type /Filespec /F ${literal(clip.name)} /EF << /F ${file} 0 R >> >>`);
+  return table.add(`<< /Type /Filespec /F ${literal(name)} /EF << /F ${file} 0 R >> >>`);
+}
+
+/** O que `spec` põe no catálogo e que não é das páginas. */
+function documentEntries(table: ObjectTable, spec: PdfSpec): string[] {
+  const parts: string[] = [];
+  if (spec.pageLabels) parts.push(`/PageLabels ${spec.pageLabels}`);
+  if (spec.attachments) {
+    const names = spec.attachments.map(
+      (name) => `${literal(name)} ${embeddedFile(table, name)} 0 R`,
+    );
+    parts.push(`/Names << /EmbeddedFiles << /Names [${names.join(" ")}] >> >>`);
+  }
+  if (spec.hiddenLayer) {
+    const layer = table.add("<< /Type /OCG /Name (Rascunho) >>");
+    parts.push(`/OCProperties << /OCGs [${layer} 0 R] /D << /OFF [${layer} 0 R] >> >>`);
+  }
+  return parts;
+}
+
+function clipBody(table: ObjectTable, clip: { rect: Rect; name: string }): string {
+  const spec = embeddedFile(table, clip.name);
   return `<< /Type /Annot /Subtype /FileAttachment /Name /Paperclip /Rect ${rectangle(clip.rect)} /FS ${spec} 0 R >>`;
 }
 
@@ -232,18 +261,20 @@ export function buildPdf(spec: PdfSpec): Buffer {
   });
   const kids = pageIds.map((id, index) => `${spec.pages[index]?.missing ? 9999 : id} 0 R`);
   table.set(tree, `<< /Type /Pages /Count ${pageIds.length} /Kids [${kids.join(" ")}] >>`);
-  const parts = [`/Type /Catalog /Pages ${tree} 0 R`];
+  const parts = [`/Type /Catalog /Pages ${tree} 0 R`, ...documentEntries(table, spec)];
   if (spec.outline && spec.outline.length > 0) {
     const outline = table.reserve();
     const { first, last } = outlineLevel(table, spec.outline, outline, pageIds);
     table.set(outline, `<< /Type /Outlines /First ${first} 0 R /Last ${last} 0 R >>`);
     parts.push(`/Outlines ${outline} 0 R`);
   }
-  if (spec.pageLabels) parts.push(`/PageLabels ${spec.pageLabels}`);
   if (fieldIds.length > 0) {
     const refs = fieldIds.map((id) => `${id} 0 R`).join(" ");
+    const isSigned = spec.pages.some((page) =>
+      page.fields?.some(({ kind }) => kind === "signature"),
+    );
     parts.push(
-      `/AcroForm << /NeedAppearances true /DA (/F1 12 Tf 0 g) /DR << /Font << /F1 ${font} 0 R >> >> /Fields [${refs}] >>`,
+      `/AcroForm << /NeedAppearances true /SigFlags ${isSigned ? 3 : 0}/DA (/F1 12 Tf 0 g) /DR << /Font << /F1 ${font} 0 R >> >> /Fields [${refs}] >>`,
     );
   }
   table.set(catalog, `<< ${parts.join(" ")} >>`);
