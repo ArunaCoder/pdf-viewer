@@ -58,6 +58,8 @@ export const COMMANDS = {
   nextArea: { label: "Próxima área da janela", scope: "app", keys: ["f6"] },
   previousArea: { label: "Área anterior da janela", scope: "app", keys: ["shift+f6"] },
   fullscreen: { label: "Tela cheia", scope: "app", keys: ["f11"] },
+  settings: { label: "Configurações…", scope: "app", keys: ["ctrl+,"] },
+  shortcuts: { label: "Atalhos de teclado", scope: "app", keys: ["f1"] },
 } as const satisfies Record<string, CommandSpec>;
 
 export type CommandId = keyof typeof COMMANDS;

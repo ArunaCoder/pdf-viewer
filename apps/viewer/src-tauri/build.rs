@@ -37,6 +37,8 @@ const COMMANDS: &[&str] = &[
     "acknowledge_close",
     "close_window",
     "list_signatures",
+    "update_settings",
+    "about",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

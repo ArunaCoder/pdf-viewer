@@ -13,6 +13,8 @@ import type {
   Session,
   Signature,
 } from "../src/ipc";
+import type { Settings, SettingsChange } from "../src/settings";
+import { DEFAULT_SETTINGS } from "../src/settings-defaults.generated";
 
 export { expect };
 
@@ -38,6 +40,8 @@ export interface FakeRecent {
 export interface LaunchOptions {
   documents?: FakeDocument[];
   recent?: FakeRecent[];
+  /** As preferências guardadas; as outras ficam no padrão. */
+  settings?: SettingsChange;
   /** Respostas fixas por comando, que vencem as da bancada. */
   responses?: Record<string, unknown>;
   /** Comandos que falham, com o código do erro. */
@@ -57,7 +61,9 @@ export interface IpcCall {
 }
 
 interface MockSetup {
-  session: Session;
+  session: Omit<Session, "settings">;
+  settings: Settings;
+  settingsChange: SettingsChange;
   listings: Record<number, AttachmentListing>;
   signatures: Record<number, Signature[]>;
   emptyListing: AttachmentListing;
@@ -84,6 +90,14 @@ function installFakeRust(setup: MockSetup): void {
   let nextCallback = 1;
   let fullscreen = false;
   let recent = setup.recent;
+  let settings = setup.settings;
+  const updateSettings = (changes: SettingsChange): void => {
+    for (const [group, change] of Object.entries(changes)) {
+      settings = { ...settings, [group]: { ...settings[group as keyof Settings], ...change } };
+    }
+  };
+  updateSettings(setup.settingsChange);
+  window.startupSettings = settings;
   window.ipcCalls = [];
   window.emitFromRust = (event, payload) => {
     for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
@@ -91,7 +105,12 @@ function installFakeRust(setup: MockSetup): void {
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     // A página recarregada instala este simulado de novo, e os documentos continuam nele,
     // como continuam no Rust.
-    start_session: () => setup.session,
+    start_session: () => ({ ...setup.session, settings }),
+    update_settings: ({ changes }) => {
+      updateSettings(changes as SettingsChange);
+      return null;
+    },
+    about: () => ({ version: "0.1.0", webview: "147.0.1", system: "Windows 11" }),
     recent_documents: () => recent.map(({ id, name, folder }) => ({ id, name, folder })),
     recent_state: ({ recentId }) => recent.find(({ id }) => id === recentId)?.state ?? "available",
     open_recent: ({ recentId }) => {
@@ -228,6 +247,7 @@ export class ViewerApp {
   async launch({
     documents = [],
     recent = [],
+    settings = {},
     responses = {},
     failures = {},
     delays = {},
@@ -256,6 +276,8 @@ export class ViewerApp {
     });
     await this.page.addInitScript(installFakeRust, {
       session: { documents: opened, failed: [], opening: [] },
+      settings: DEFAULT_SETTINGS,
+      settingsChange: settings,
       listings,
       signatures,
       emptyListing: listing(),
