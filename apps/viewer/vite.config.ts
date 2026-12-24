@@ -48,9 +48,25 @@ const COUNTING_FIX: Array<{ from: string; to: string }> = [
   { from: "posInKids:0});e.posInKids++}return r}", to: "posInKids:0})}return r}" },
 ];
 
+/// Ao fechar o documento que se lê por faixas, o pdf.js cala a falha das que ainda não vieram, e
+/// quem precisava delas as pede de novo e espera para sempre: o worker ficaria vivo, com tudo o
+/// que leu. Aqui a falha chega a quem as pediu, que para ali; se era a própria abertura, sem um
+/// erro que ninguém trata.
+const CLOSING_FIX: Array<{ from: string; to: string }> = [
+  {
+    from: "return n.promise.catch(e=>{if(!this.#D)throw e})}getStream()",
+    to: "return n.promise}getStream()",
+  },
+  {
+    from: "then(onSuccess,function(e){ensureNotTerminated();e instanceof XRefParseException",
+    to: "then(onSuccess,function(e){e instanceof XRefParseException",
+  },
+];
+
 /// A Apache-2.0 pede que o arquivo modificado diga que o foi.
 const WORKER_NOTICE = `/* This file was modified by Violeta PDF: when counting the pages of a damaged document,
- * pdf.js goes on after a page it cannot read, instead of stopping there. The change is in
+ * pdf.js goes on after a page it cannot read, instead of stopping there; and a document closed
+ * while it was being read no longer waits for what it had asked for. The changes are in
  * apps/viewer/vite.config.ts, at https://github.com/ArunaCoder/pdf-viewer. */
 `;
 
@@ -58,7 +74,7 @@ function writePdfjsWorker(): void {
   const name = "pdf.worker.min.mjs";
   const source = new URL(`node_modules/pdfjs-dist/build/${name}`, import.meta.url);
   let code = readFileSync(source, "utf8");
-  for (const { from, to } of COUNTING_FIX) {
+  for (const { from, to } of [...COUNTING_FIX, ...CLOSING_FIX]) {
     // Uma versão nova do pdf.js muda o texto: melhor parar aqui do que entregar sem a correção.
     if (code.split(from).length !== 2) throw new Error(`pdf.js worker changed: ${from}`);
     code = code.replace(from, () => to);
