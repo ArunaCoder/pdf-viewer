@@ -17,6 +17,8 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - **abrir no app padrão**, recusado para executáveis;
   - **conferência de integridade** contra o tamanho e o MD5 declarados no PDF;
   - arquivos citados mas não embutidos aparecem à parte.
+- **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
+- **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
 - Propriedades do documento, leitura noturna, tema claro/escuro, tela cheia.
 
 ## Atalhos

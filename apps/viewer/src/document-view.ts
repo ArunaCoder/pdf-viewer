@@ -26,6 +26,8 @@ import {
   pdfjsLib,
   viewerLib,
 } from "./pdfjs";
+import { printDocument } from "./print";
+import { selectionEdge } from "./select-all";
 import { Sidebar } from "./sidebar";
 import { button, toast } from "./ui";
 
@@ -108,7 +110,7 @@ export class DocumentView {
     this.container = el(
       "div",
       { class: "viewer-container", attrs: { tabindex: "0", "aria-label": "Documento" } },
-      [viewerElement],
+      [selectionEdge(), viewerElement, selectionEdge()],
     );
     this.panel = new AttachmentsPanel(
       { documentId: info.id, openDocument: (opened) => host.openDocument(opened) },
@@ -410,6 +412,18 @@ export class DocumentView {
 
   async properties(): Promise<void> {
     if (this.pdf) await showProperties(this.pdf, this.info.name, this.info.path, this.info.size);
+  }
+
+  /** Seleciona o documento inteiro, com as páginas ainda não desenhadas, e nada da casca. */
+  selectAll(): void {
+    this.focus();
+    document.getSelection()?.selectAllChildren(this.container);
+  }
+
+  async print(): Promise<void> {
+    if (!this.pdf) return;
+    const { page, rotation } = this.state;
+    await printDocument({ pdf: this.pdf, name: this.info.name, page, rotation });
   }
 
   focus(): void {

@@ -12,6 +12,7 @@ export interface ToolbarActions {
   open(): void;
   saveCopy(): void;
   showInFolder(): void;
+  print(): void;
   toggleFullscreen(): void;
 }
 
@@ -129,6 +130,12 @@ export class Toolbar {
       onClick: () => this.view?.setDrawer(!this.view.state.drawerOpen),
     });
     this.attachmentsButton.append(this.attachmentsBadge);
+    const print = button({
+      icon: "printer",
+      title: "Imprimir (Ctrl+P)",
+      class: "print-button",
+      onClick: () => this.actions.print(),
+    });
     const more = button({ icon: "more", title: "Mais opções", onClick: () => this.moreMenu(more) });
     more.setAttribute("aria-haspopup", "menu");
 
@@ -168,7 +175,12 @@ export class Toolbar {
           }),
         ]),
         el("div", { class: "toolbar-spacer" }),
-        el("div", { class: "toolbar-group" }, [this.searchBox, this.attachmentsButton, more]),
+        el("div", { class: "toolbar-group" }, [
+          this.searchBox,
+          print,
+          this.attachmentsButton,
+          more,
+        ]),
       ],
     );
     this.render();
@@ -183,6 +195,13 @@ export class Toolbar {
   focusSearch(): void {
     this.searchInput.focus();
     this.searchInput.select();
+  }
+
+  /** Busca `text` no documento, como se tivesse sido digitado. */
+  search(text: string): void {
+    this.focusSearch();
+    this.searchInput.value = text;
+    this.view?.find(text, { again: false, previous: false });
   }
 
   findNext(previous: boolean): void {
@@ -310,6 +329,13 @@ export class Toolbar {
         icon: "download",
         shortcut: "Ctrl+S",
         run: () => this.actions.saveCopy(),
+      },
+      {
+        label: "Imprimir…",
+        icon: "printer",
+        shortcut: "Ctrl+P",
+        disabled: !view?.state.loaded,
+        run: () => this.actions.print(),
       },
       {
         label: "Mostrar na pasta",

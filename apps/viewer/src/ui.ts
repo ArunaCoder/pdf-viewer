@@ -113,30 +113,46 @@ type MenuAction = Extract<MenuEntry, { run: () => void }>;
 
 let openMenu: { close: () => void } | null = null;
 
-/** Abre um menu ancorado em `anchor`; fecha no clique fora, no Esc ou na escolha. */
-export function showMenu(anchor: HTMLElement, entries: MenuEntry[]): void {
+/** Um ponto da janela, em pixels. */
+export interface MenuPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Abre um menu ancorado em `anchor`; fecha no clique fora, no Esc ou na escolha. Com `at`, o
+ * menu abre nesse ponto, e `anchor` é só quem recebe o foco de volta.
+ */
+export function showMenu(anchor: HTMLElement, entries: MenuEntry[], at?: MenuPoint): void {
   openMenu?.close();
   const menu = el("div", { class: "menu", attrs: { role: "menu" } });
   const close = (): void => {
     menu.remove();
-    anchor.setAttribute("aria-expanded", "false");
+    if (!at) anchor.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", onPointer, true);
     document.removeEventListener("keydown", onKey, true);
     openMenu = null;
   };
   const onPointer = (event: PointerEvent): void => {
-    if (!menu.contains(event.target as Node) && event.target !== anchor) close();
+    if (!menu.contains(event.target as Node) && (at || event.target !== anchor)) close();
   };
   const onKey = (event: KeyboardEvent): void => {
     if (event.key !== "Escape") return;
     event.stopPropagation();
+    // Dentro de um diálogo, o mesmo Esc não o fecha junto com o menu.
+    event.preventDefault();
     close();
     anchor.focus();
   };
   menu.append(...entries.map((entry) => menuEntry(entry, close)));
-  document.body.append(menu);
-  placeBelow(menu, anchor);
-  anchor.setAttribute("aria-expanded", "true");
+  // O que está fora de um diálogo aberto não recebe clique nem foco.
+  (anchor.closest("dialog") ?? document.body).append(menu);
+  if (at) {
+    placeAt(menu, at);
+  } else {
+    placeBelow(menu, anchor);
+    anchor.setAttribute("aria-expanded", "true");
+  }
   document.addEventListener("pointerdown", onPointer, true);
   document.addEventListener("keydown", onKey, true);
   openMenu = { close };
@@ -185,6 +201,16 @@ function placeBelow(menu: HTMLElement, anchor: HTMLElement): void {
   const left = Math.min(Math.max(8, rect.right - width), window.innerWidth - width - 8);
   menu.style.left = `${left}px`;
   menu.style.top = `${rect.bottom + 6}px`;
+}
+
+/** Posiciona `menu` com o canto em `at`, virando para cima ou para a esquerda se não couber. */
+function placeAt(menu: HTMLElement, at: MenuPoint): void {
+  const { offsetWidth: width, offsetHeight: height } = menu;
+  const left = Math.min(at.x, window.innerWidth - width - 8);
+  const top = at.y + height > window.innerHeight - 8 ? at.y - height : at.y;
+  menu.style.left = `${Math.max(8, left)}px`;
+  menu.style.top = `${Math.max(8, top)}px`;
+  menu.style.transformOrigin = "top left";
 }
 
 // ── Diálogo modal ───────────────────────────────────────────────────────────
