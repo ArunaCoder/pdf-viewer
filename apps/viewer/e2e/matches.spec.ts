@@ -248,3 +248,17 @@ test("num documento digitalizado, a lista repete o aviso da barra", async ({ app
   await expect(app.workspace.locator(".find-panel")).toHaveText(notice);
   await expect(app.page.locator(".toolbar").getByText(notice)).toBeVisible();
 });
+
+test("na janela estreita, a seta do campo abre a lista e leva o foco a ela", async ({ app }) => {
+  await app.page.setViewportSize({ width: 1000, height: 700 });
+  await openLabeled(app);
+  await field(app).fill("limite");
+  await expect(count(app)).toHaveText("1 de 3");
+  await expect(list(app)).toBeHidden();
+  await field(app).press("ArrowDown");
+  await expect(list(app)).toBeFocused();
+  await expect(current(app)).toBeInViewport();
+  await app.page.keyboard.press("End");
+  await app.page.keyboard.press("Enter");
+  await expect(count(app)).toHaveText("3 de 3");
+});
