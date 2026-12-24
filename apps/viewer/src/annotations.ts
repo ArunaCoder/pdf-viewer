@@ -579,6 +579,9 @@ export class Annotator {
     // barra aparecer.
     const visit = this.mode === Mode.NONE && this.editorBy(uid)?.annotationElementId !== null;
     if (visit) await this.enter(Mode.POPUP);
+    // Selecionada, a anotação ganha no pdf.js uma barra que ele monta aos poucos; se ela saísse
+    // antes de a barra estar pronta, o resto da montagem falharia.
+    await this.editorBy(uid)?.addEditToolbar();
     this.quietly(() => this.withSelected(uid, work));
     if (visit && this.state.tool === null) await this.enter(Mode.NONE);
   }

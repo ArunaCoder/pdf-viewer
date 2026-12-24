@@ -31,6 +31,8 @@ export interface Editor {
   serialize(isForCopying?: boolean, context?: object | null): SerializedEditor | null;
   getPDFRect(): [number, number, number, number];
   enterInEditMode(): void;
+  /** Monta a barra que o pdf.js dá à anotação selecionada, se ela ainda não a tem. */
+  addEditToolbar(): Promise<unknown>;
   disableEditing(): void;
   disable(): void;
   translateInPage(x: number, y: number): void;
