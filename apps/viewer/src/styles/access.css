@@ -2,7 +2,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   /* As duas têm duração própria, fora dos tokens, e uma não termina nunca. */
-  .hero-mark,
+  .first-use .hero-mark,
   .attachments-button.has-attachments {
     animation: none;
   }
@@ -40,6 +40,7 @@
   }
 
   .btn.active,
+  .btn.active:hover:not(:disabled),
   .tab.active,
   .segment.active,
   .menu-item.checked,
@@ -69,6 +70,7 @@
   }
 
   .thumb.current .thumb-frame,
+  .comment-row.current,
   .attachment.revealed {
     outline: 3px solid Highlight;
   }
@@ -85,6 +87,28 @@
   .menu-item:disabled {
     opacity: 1;
     color: GrayText;
+  }
+
+  /* A amostra existe para mostrar a cor dela; e, sobre o papel, que não segue o contraste do
+   * sistema, a borda transparente das anotações viraria uma moldura por cima do texto. */
+  .swatch,
+  .swatch-other,
+  .menu-swatch,
+  .comment-kind.colored,
+  .mark-spotlight,
+  .annotationEditorLayer {
+    forced-color-adjust: none;
+  }
+
+  .swatch,
+  .swatch-other {
+    border-color: Canvas;
+    outline-color: CanvasText;
+  }
+
+  .swatch[aria-pressed="true"],
+  .swatch-other.active {
+    outline: 3px solid Highlight;
   }
 
   /* Letra pintada com degradê fica transparente quando o degradê some. */
