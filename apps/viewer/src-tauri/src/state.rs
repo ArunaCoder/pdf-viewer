@@ -69,6 +69,8 @@ pub struct AppState {
     recent: Arc<Mutex<RecentFiles>>,
     settings: Arc<Mutex<SettingsFile>>,
     placement: Arc<Mutex<Placement>>,
+    /// Presa enquanto se pergunta sobre um link.
+    pub link_question: Arc<Mutex<()>>,
     session: Arc<Mutex<SessionTabs>>,
     /// Os documentos abertos de que a pessoa mandou esquecer.
     forgotten: Arc<Mutex<HashSet<DocumentId>>>,
@@ -86,6 +88,7 @@ impl AppState {
             settings: Arc::new(Mutex::new(SettingsFile::new(config_dir.join("settings.json")))),
             placement: Arc::new(Mutex::new(Placement::new(config_dir.join("window.json")))),
             session: Arc::new(Mutex::new(SessionTabs::new(config_dir.join("session.json")))),
+            link_question: Arc::default(),
             forgotten: Arc::default(),
             inbox: Arc::default(),
             closing: Closing::default(),

@@ -474,7 +474,9 @@ export const closeWindow = (): Promise<void> => call("close_window");
 export const showInFolder = (documentId: number): Promise<void> =>
   call("show_in_folder", { documentId });
 
-export const openExternalLink = (url: string): Promise<void> => call("open_external_link", { url });
+/** Pergunta à pessoa e abre `url`; `label` é o que o link diz na página. */
+export const openExternalLink = (url: string, label: string): Promise<void> =>
+  call("open_external_link", { url, label });
 
 export const listAttachments = (
   documentId: number,
@@ -523,6 +525,10 @@ export const onDocumentsOpened = (handler: (outcome: OpenOutcome) => void): Prom
 /** Os nomes dos arquivos que estão abrindo agora, a cada mudança; vazio quando não há nenhum. */
 export const onDocumentsOpening = (handler: (names: string[]) => void): Promise<UnlistenFn> =>
   listen<string[]>("documents-opening", (event) => handler(event.payload));
+
+/** O Rust mudou uma preferência por conta própria. */
+export const onSettingsChanged = (handler: (settings: Settings) => void): Promise<UnlistenFn> =>
+  listen<Settings>("settings-changed", (event) => handler(event.payload));
 
 /** A janela foi mandada fechar com alterações por salvar (`src-tauri/src/closing.rs`). */
 export const onCloseRequested = (handler: () => void): Promise<UnlistenFn> =>

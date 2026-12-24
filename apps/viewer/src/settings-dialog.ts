@@ -1,7 +1,7 @@
 // A tela de Configurações. Cada mudança vale na hora e é guardada na hora: não há o que
 // confirmar nem o que perder ao fechar.
 
-import { el } from "./dom";
+import { el, replaceChildren } from "./dom";
 import { clearRecent, toFailure } from "./ipc";
 import { changeSettings, type Settings, settings } from "./settings";
 import { button, modal, toast } from "./ui";
@@ -15,6 +15,9 @@ type NameOf<G extends Group, Value> = {
 
 const READING_NOTE =
   "Vale para os próximos. Os já abertos não mudam, e os que o Violeta lembra voltam como você os deixou.";
+
+const LINKS_NOTE =
+  "O Violeta mostra o destino e pergunta antes de abrir um link do documento, menos nestes sites:";
 
 let rowCount = 0;
 
@@ -55,9 +58,43 @@ export function showSettings(historyErased: () => void): void {
     section("Anexos", null, [
       toggle("attachments", "notice", "Avisar quando o documento tem anexos"),
     ]),
+    linksSection(),
     privacySection(body, historyErased),
   );
   footer.append(button({ label: "Fechar", variant: "primary", onClick: close }));
+}
+
+/** Os sites que abrem sem perguntar. Entram pela própria pergunta; daqui eles saem. */
+function linksSection(): HTMLElement {
+  const list = el("div", { attrs: { tabindex: "-1" } });
+  const render = (): void => {
+    const { trustedSites } = settings().links;
+    const rows = trustedSites.map((site) =>
+      el("div", { class: "settings-row" }, [
+        el("span", { class: "settings-site", text: site }),
+        button({
+          label: "Voltar a perguntar",
+          variant: "soft",
+          size: "sm",
+          attrs: { "aria-label": `Voltar a perguntar antes de abrir ${site}` },
+          onClick: () => forget(site),
+        }),
+      ]),
+    );
+    const none = el("p", { class: "settings-note", text: "Nenhum site abre sem perguntar." });
+    replaceChildren(list, rows.length > 0 ? rows : [none]);
+  };
+  const forget = (site: string): void => {
+    const { trustedSites } = settings().links;
+    const position = trustedSites.indexOf(site);
+    void changeSettings({ links: { trustedSites: trustedSites.filter((one) => one !== site) } });
+    render();
+    // O botão acionado saiu com a linha: o foco passa para o da vizinha.
+    const buttons = [...list.querySelectorAll("button")];
+    (buttons[Math.min(position, buttons.length - 1)] ?? list).focus();
+  };
+  render();
+  return section("Links", LINKS_NOTE, [list]);
 }
 
 /** O que o app guarda sobre a leitura: desligar também apaga. */

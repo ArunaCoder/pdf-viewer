@@ -11,9 +11,8 @@
 //!   abertos com o programa padrão, que o app esvazia do que ninguém editou.
 //! - **Nenhum executável entregue ao sistema**, e nenhum anexo de tipo arriscado sem a
 //!   confirmação do usuário no pedido ([`pdf_attachments::kind::open_verdict`]).
-//! - **Nenhum link fora de `http`, `https` e `mailto`** — um `file:` ou um protocolo
-//!   registrado por outro programa (`ms-msdt:`, `search-ms:`) é o vetor clássico de PDF
-//!   malicioso.
+//! - **Nenhum link fora de `http`, `https` e `mailto`**, e nenhum sem a pessoa ver antes para
+//!   onde ele leva, numa pergunta que é feita daqui ([`crate::links`]).
 //!
 //! # Comando novo
 //!

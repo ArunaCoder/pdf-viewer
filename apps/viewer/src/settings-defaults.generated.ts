@@ -11,6 +11,9 @@ export const DEFAULT_SETTINGS: Settings = {
   attachments: {
     notice: true,
   },
+  links: {
+    trustedSites: [],
+  },
   privacy: {
     rememberDocuments: true,
     restoreTabs: true,

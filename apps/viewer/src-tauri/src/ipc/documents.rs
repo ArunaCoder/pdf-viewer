@@ -4,20 +4,18 @@ use std::path::{Path, PathBuf};
 
 use pdf_attachments::file_name::safe_file_name;
 use tauri::ipc::Response;
-use tauri::{AppHandle, Runtime, Url};
+use tauri::{AppHandle, Runtime};
 use tauri_plugin_opener::OpenerExt as _;
 
 use super::dto::{DocumentInfo, RecentDto, RecentStateDto, Reopened, SavedFile, Session};
 use super::{blocking, file_dialog, state_of};
 use crate::documents::{DocumentId, OpenDocument, Source};
 use crate::error::{IpcError, IpcErrorCode};
+use crate::links;
 use crate::reading::ReadingView;
 use crate::recent::RecentId;
 use crate::saving::copy_unchanged;
 use crate::session::Tabs;
-
-/// Os esquemas de link que o app entrega ao sistema.
-const OPENABLE_SCHEMES: &[&str] = &["http", "https", "mailto"];
 
 /// O seletor nativo de PDFs, com seleção múltipla. Só pede: cada arquivo escolhido chega ao
 /// webview quando abre, pelo mesmo caminho do que é arrastado para a janela.
@@ -233,48 +231,24 @@ pub async fn show_in_folder<R: Runtime>(document_id: DocumentId, app: AppHandle<
         };
         app.opener()
             .reveal_item_in_dir(path)
-            .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("revealing {}: {error}", path.display())))
+            .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("revealing a file: {error}")))
     })
     .await
 }
 
-/// Abre um link do documento no programa do sistema, se o esquema for um dos que o app
-/// entrega (vide o `//!` de `ipc`).
+/// Abre um link do documento no programa do sistema, depois de a pessoa ver para onde ele leva
+/// (vide [`links`]). `label` é o texto do link na página.
 #[tauri::command]
-pub async fn open_external_link<R: Runtime>(url: String, app: AppHandle<R>) -> Result<(), IpcError> {
-    blocking(move || {
-        let parsed = checked_link(&url)?;
-        app.opener()
-            .open_url(parsed.as_str(), None::<&str>)
-            .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("opening a link: {error}")))
-    })
-    .await
-}
-
-/// O link, se for de esquema que o app abre fora dele.
-fn checked_link(url: &str) -> Result<Url, IpcError> {
-    let unsupported = || {
-        IpcError::new(
-            IpcErrorCode::UnsupportedLink,
-            "the link scheme is not opened outside the app",
-        )
-    };
-    let parsed = Url::parse(url.trim()).map_err(|_| unsupported())?;
-    if OPENABLE_SCHEMES.contains(&parsed.scheme()) {
-        Ok(parsed)
-    } else {
-        Err(unsupported())
-    }
+pub async fn open_external_link<R: Runtime>(url: String, label: String, app: AppHandle<R>) -> Result<(), IpcError> {
+    blocking(move || links::follow(&app, &state_of(&app), &url, &label)).await
 }
 
 #[cfg(test)]
 mod tests {
-    use std::assert_matches;
     use std::error::Error;
     use std::fs;
 
-    use super::{checked_link, file_state};
-    use crate::error::IpcErrorCode;
+    use super::file_state;
     use crate::ipc::dto::RecentStateDto;
 
     #[test]
@@ -290,27 +264,5 @@ mod tests {
             RecentStateDto::Missing
         );
         Ok(())
-    }
-
-    #[test]
-    fn only_web_and_mail_links_leave_the_app() {
-        for url in [
-            "https://example.com/a?b=1",
-            "http://example.com",
-            "mailto:ana@example.com",
-            "  HTTPS://EXAMPLE.COM ",
-        ] {
-            assert!(checked_link(url).is_ok(), "{url} abre");
-        }
-        for url in [
-            "file:///C:/Windows/System32/calc.exe",
-            "ms-msdt:/id PCWDiagnostic",
-            "search-ms:query=x",
-            "javascript:alert(1)",
-            "\\\\servidor\\share\\x.exe",
-            "",
-        ] {
-            assert_matches!(checked_link(url), Err(error) if error.code == IpcErrorCode::UnsupportedLink, "{url} não abre");
-        }
     }
 }

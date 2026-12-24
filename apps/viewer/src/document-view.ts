@@ -23,6 +23,7 @@ import {
   type ReadingView,
   toFailure,
 } from "./ipc";
+import { linkText } from "./link-text";
 import { linkEventBus, Navigation } from "./navigation";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import {
@@ -272,7 +273,7 @@ export class DocumentView {
       this.sidebar = new Sidebar(pdf, {
         goToPage: (page) => this.goToPage(page),
         goToDestination: (dest) => void this.linkService.goToDestination(dest as string),
-        openLink: (url) => void this.openLink(url),
+        openLink: (url, label) => void this.openLink(url, label),
         // O visualizador solta os dados da página, se não a estiver mostrando.
         thumbnailRendered: (pageNumber, pdfPage) =>
           this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
@@ -517,15 +518,20 @@ export class DocumentView {
         if (url === null || url.origin === window.location.origin) return;
         event.preventDefault();
         event.stopPropagation();
-        void this.openLink(anchor.href);
+        void this.openPageLink(anchor);
       },
       true,
     );
   }
 
-  private async openLink(url: string): Promise<void> {
+  private async openPageLink(link: HTMLAnchorElement): Promise<void> {
+    const { href } = link;
+    await this.openLink(href, this.pdf ? await linkText(this.pdf, link) : "");
+  }
+
+  private async openLink(url: string, label: string): Promise<void> {
     try {
-      await openExternalLink(url);
+      await openExternalLink(url, label);
     } catch (error) {
       toast("warning", toFailure(error).message);
     }

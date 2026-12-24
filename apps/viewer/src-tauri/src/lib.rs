@@ -26,6 +26,7 @@ mod failure;
 mod file_version;
 mod fs_ops;
 mod ipc;
+mod links;
 mod logger;
 mod memory;
 mod navigation;

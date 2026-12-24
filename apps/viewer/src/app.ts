@@ -22,6 +22,7 @@ import {
   onCloseRequested,
   onDocumentsOpened,
   onDocumentsOpening,
+  onSettingsChanged,
   openRecent,
   pickDocuments,
   type RecentEntry,
@@ -33,6 +34,7 @@ import {
   startSession,
   toFailure,
 } from "./ipc";
+import { installLinkHint } from "./link-hint";
 import { OpeningNotice } from "./opening-notice";
 import { viewerLib } from "./pdfjs";
 import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
@@ -150,6 +152,7 @@ export class App {
     );
     this.stage.append(this.welcome);
     mountToasts();
+    installLinkHint();
     setFocusHome(() => this.active?.focus());
     window.addEventListener("keydown", (event) => this.onKey(event));
     // Como a pessoa anda pela janela: o estilo mostra o contorno do documento só a quem usa
@@ -177,6 +180,7 @@ export class App {
     });
     await onCloseRequested(() => void this.closer.run());
     await onDocumentsOpened((outcome) => void restored.then(() => this.receive(outcome)));
+    await onSettingsChanged(receiveSettings);
     await onDocumentsOpening((names) => void restored.then(() => this.opening.update(names)));
     this.restore(await startSession());
     ready();

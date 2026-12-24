@@ -89,7 +89,9 @@ test("sobre um link: abrir pelo Rust, copiar o endereço ou ir ao destino", asyn
   await choose(app, "Abrir link");
   await expect
     .poll(() => app.calls("open_external_link"))
-    .toEqual([{ command: "open_external_link", args: { url: "https://exemplo.com.br/edital" } }]);
+    .toEqual([
+      { command: "open_external_link", args: { url: "https://exemplo.com.br/edital", label: "" } },
+    ]);
 
   await rightClick(links.nth(1));
   await choose(app, "Copiar endereço");
