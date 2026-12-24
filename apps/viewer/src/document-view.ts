@@ -490,7 +490,8 @@ export class DocumentView {
    * Devolve `false`, sem sair do lugar, quando o texto não indica página nenhuma.
    */
   goToLabel(text: string): boolean {
-    const page = pageFromText(text, this.pageLabels, this.state.pages);
+    const { page: here, pages } = this.state;
+    const page = pageFromText(text, this.pageLabels, pages, here);
     if (page === null) return false;
     this.goToPage(page);
     return true;
