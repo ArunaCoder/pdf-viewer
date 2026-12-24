@@ -66,7 +66,7 @@ pub fn run() {
         Ok(app) => app.run(|app, event| {
             if matches!(event, RunEvent::Exit) {
                 let copies = app.state::<AppState>().opened_copies.clone();
-                copies.clean(&copies.receipts());
+                copies.clean(&copies.settled_receipts());
                 fs_ops::discard_unfinished();
             }
         }),

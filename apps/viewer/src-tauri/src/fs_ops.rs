@@ -49,6 +49,7 @@ const COMPARE_BUFFER_BYTES: usize = 256 * 1024;
 
 /// O começo do nome dos temporários, que diz a quem achar um de quem ele é.
 const TEMPORARY_PREFIX: &str = ".violeta-";
+const TEMPORARY_EXTENSION: &str = "tmp";
 
 /// Quantos nomes de temporário tentar: os ocupados são restos de um processo que caiu.
 const MAX_TEMPORARY_NAMES: u32 = 1000;
@@ -200,7 +201,10 @@ impl Temporary {
             // Curto, e sem o nome do destino: o que já está no limite do disco não tem como
             // crescer.
             let serial = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path = dir.join(format!("{TEMPORARY_PREFIX}{:x}-{serial:x}.tmp", std::process::id()));
+            let path = dir.join(format!(
+                "{TEMPORARY_PREFIX}{:x}-{serial:x}.{TEMPORARY_EXTENSION}",
+                std::process::id()
+            ));
             match options.open(&path) {
                 Ok(file) => {
                     unfinished().insert(path.clone());
@@ -248,6 +252,26 @@ fn unfinished() -> MutexGuard<'static, BTreeSet<PathBuf>> {
 pub fn discard_unfinished() {
     for path in unfinished().iter() {
         discard(path);
+    }
+}
+
+/// Apaga de `dir`, uma pasta que é só do app, os temporários que um processo interrompido deixou.
+/// Melhor esforço.
+pub fn discard_leftovers(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+        let is_ours = path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(TEMPORARY_PREFIX));
+        if is_ours
+            && path
+                .extension()
+                .is_some_and(|extension| extension == TEMPORARY_EXTENSION)
+        {
+            discard(&path);
+        }
     }
 }
 
