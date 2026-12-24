@@ -58,7 +58,10 @@ export interface ViewState {
   rotation: number;
   scrollMode: number;
   spreadMode: number;
+  /** A barra lateral foi pedida; na janela estreita, a gaveta aberta toma o lugar dela. */
   sidebarOpen: boolean;
+  /** A barra lateral está à vista. */
+  sidebarShown: boolean;
   drawerOpen: boolean;
   nightMode: boolean;
   attachmentCount: number | null;
@@ -111,6 +114,8 @@ export class DocumentView {
   /** Acaba com a aba: o que ainda perguntava algo sobre o documento desiste. */
   private readonly lifetime = new AbortController();
   private readonly foreground = new Foreground();
+  /** A janela é estreita demais para a barra lateral e a gaveta ao mesmo tempo. */
+  private readonly onePanel = window.matchMedia("(max-width: 1100px)");
   /** Tira da tela o aviso de que há anexos. */
   private dismissNotice: (() => void) | null = null;
 
@@ -145,6 +150,7 @@ export class DocumentView {
       scrollMode: viewerLib.ScrollMode.VERTICAL,
       spreadMode: viewerLib.SpreadMode.NONE,
       sidebarOpen: window.innerWidth >= 1100,
+      sidebarShown: false,
       drawerOpen: false,
       nightMode: false,
       attachmentCount: null,
@@ -205,6 +211,8 @@ export class DocumentView {
     });
     this.wireEvents();
     this.applyLayout();
+    const { signal } = this.lifetime;
+    this.onePanel.addEventListener("change", () => this.applyLayout(), { signal });
   }
 
   // ── Carga ─────────────────────────────────────────────────────────────────
@@ -252,7 +260,7 @@ export class DocumentView {
           this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
       });
       this.sidebarSlot.append(this.sidebar.root);
-      this.sidebar.setOpen(this.state.sidebarOpen);
+      this.sidebar.setOpen(this.state.sidebarShown);
       this.host.changed(this);
       void this.loadAttachments();
       void this.loadPageLabels(pdf);
@@ -553,18 +561,18 @@ export class DocumentView {
   }
 
   setSidebar(open: boolean): void {
-    if (!open && this.sidebarSlot.contains(document.activeElement)) this.focus();
     this.state.sidebarOpen = open;
-    this.applyLayout();
-    void this.syncSidebar();
+    // Onde só cabe um painel, pedir a barra lateral fecha a gaveta.
+    if (open && this.onePanel.matches) this.setDrawer(false);
+    else this.applyLayout();
   }
 
   /** A barra entra antes de deslizar para a vista e sai do layout depois de deslizar para fora. */
   private async syncSidebar(): Promise<void> {
-    if (!this.state.sidebarOpen) {
+    if (!this.state.sidebarShown) {
       await Promise.allSettled(this.root.getAnimations().map(({ finished }) => finished));
     }
-    this.sidebar?.setOpen(this.state.sidebarOpen);
+    this.sidebar?.setOpen(this.state.sidebarShown);
   }
 
   setDrawer(open: boolean): void {
@@ -589,8 +597,15 @@ export class DocumentView {
   }
 
   private applyLayout(): void {
-    this.root.classList.toggle("sidebar-open", this.state.sidebarOpen);
-    this.root.classList.toggle("drawer-open", this.state.drawerOpen);
+    const { sidebarOpen, drawerOpen } = this.state;
+    const shown = sidebarOpen && !(drawerOpen && this.onePanel.matches);
+    if (!shown && this.sidebarSlot.contains(document.activeElement)) this.focus();
+    this.root.classList.toggle("sidebar-open", shown);
+    this.root.classList.toggle("drawer-open", drawerOpen);
+    if (shown !== this.state.sidebarShown) {
+      this.state.sidebarShown = shown;
+      void this.syncSidebar();
+    }
     this.root.classList.toggle("night", this.state.nightMode);
     this.host.changed(this);
   }

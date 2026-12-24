@@ -103,7 +103,7 @@ export class Toolbar {
     this.sidebarButton = button({
       icon: "sidebar",
       command: "sidebar",
-      onClick: () => this.view?.setSidebar(!this.view.state.sidebarOpen),
+      onClick: () => this.view?.setSidebar(!this.view.state.sidebarShown),
     });
     this.backButton = button({
       icon: "arrow-left",
@@ -504,8 +504,8 @@ export class Toolbar {
     this.zoomText.textContent = formatZoom(state.scale);
     this.zoomButton.setAttribute("aria-label", `Zoom: ${formatZoom(state.scale)}`);
     this.zoomButton.title = "Zoom";
-    this.sidebarButton.classList.toggle("active", state.sidebarOpen);
-    this.sidebarButton.setAttribute("aria-expanded", String(state.sidebarOpen));
+    this.sidebarButton.classList.toggle("active", state.sidebarShown);
+    this.sidebarButton.setAttribute("aria-expanded", String(state.sidebarShown));
     this.renderSave();
     this.renderSearch(view);
     this.renderAttachments(view);

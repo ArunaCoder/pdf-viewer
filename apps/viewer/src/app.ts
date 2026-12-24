@@ -500,7 +500,7 @@ export class App {
       fitWidth: (view) => view.setScale("page-width"),
       rotateRight: (view) => view.rotate(90),
       rotateLeft: (view) => view.rotate(-90),
-      sidebar: (view) => view.setSidebar(!view.state.sidebarOpen),
+      sidebar: (view) => view.setSidebar(!view.state.sidebarShown),
       attachments: (view) => view.setDrawer(!view.state.drawerOpen),
     };
 

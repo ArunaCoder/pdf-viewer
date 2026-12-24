@@ -65,6 +65,38 @@ for (const width of [1360, 1000, 720]) {
   });
 }
 
+test("na janela estreita, a barra lateral e a gaveta se revezam", async ({ app }) => {
+  await app.launch(ONE_DOCUMENT);
+  const { page } = app;
+  const toggle = page.getByRole("button", { name: "Painel lateral" });
+  const drawer = app.workspace.locator(".drawer");
+  const tabs = app.workspace.getByRole("tab", { name: "Páginas" });
+  await page.keyboard.press("Control+Shift+A");
+  await expect(tabs, "na larga, os dois").toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+  await tabs.focus();
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await expect(drawer).toBeVisible();
+  await expect(tabs).toBeHidden();
+  await expect(toggle, "o botão diz o que se vê").toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).not.toHaveClass(/active/);
+  await expect(app.workspace.locator(".viewer-container")).toBeFocused();
+
+  await page.keyboard.press("F4");
+  await expect(tabs).toBeVisible();
+  await expect(drawer).toBeHidden();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Control+Shift+A");
+  await expect(drawer).toBeVisible();
+  await expect(tabs).toBeHidden();
+  await toggle.click();
+  await expect(tabs).toBeVisible();
+  await toggle.click();
+  await expect(tabs).toBeHidden();
+  await expect(drawer, "fechar a barra lateral não traz a gaveta").toBeHidden();
+});
+
 test("fechar a gaveta devolve o foco ao documento", async ({ app }) => {
   await app.launch(ONE_DOCUMENT);
   await app.page.keyboard.press("Control+Shift+A");

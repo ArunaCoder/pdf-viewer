@@ -23,6 +23,7 @@ function viewWith(changes: Partial<ViewState> = {}) {
     scrollMode: 0,
     spreadMode: 0,
     sidebarOpen: true,
+    sidebarShown: true,
     drawerOpen: false,
     nightMode: false,
     attachmentCount: 0,
