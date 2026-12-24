@@ -64,6 +64,23 @@ test("o aviso oferece dar um nome, e o nome vai para a lista na ordem das págin
   });
 });
 
+test("a barra que se abre já com o foco num campo não anda para o lado", async ({ app }) => {
+  await app.launch({ documents: [file()], settings: { reading: { sidebar: false } } });
+  await app.page.evaluate(() => {
+    const moves: number[] = [];
+    Object.assign(window, { moves });
+    const slot = document.querySelector(".workspace.active .sidebar-slot");
+    slot?.addEventListener("scroll", () => moves.push(slot.scrollLeft));
+  });
+  await app.page.keyboard.press("Control+b");
+  await app.page.getByRole("button", { name: "Dar nome" }).click();
+  await expect(nameField(app)).toBeFocused();
+  await expect
+    .poll(() => section(app).evaluate((node) => node.closest(".sidebar-slot")?.clientWidth))
+    .toBeGreaterThan(200);
+  expect(await app.page.evaluate(() => Reflect.get(window, "moves") as number[])).toEqual([]);
+});
+
 test("o marcador leva à página, com volta, e o teclado fica com o documento", async ({ app }) => {
   await app.launch({ documents: [file({ bookmarks: [{ page: 9, name: "Assinaturas" }] })] });
   await openOutline(app);
