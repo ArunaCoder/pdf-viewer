@@ -715,6 +715,21 @@ pub struct SavedFile {
 
 /// Um anexo gravado, com o que o usuário precisa saber dele.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// O que veio do pedido de fechar a janela.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CloseOutcome {
+    Closed,
+    /// Uma gravação terminou enquanto se esperava: dá para pedir de novo.
+    Retry,
+    /// Uma gravação terminou mal, e a janela fica para a pessoa ler o aviso dela.
+    Failed,
+    /// Isto ainda está sendo gravado.
+    Writing {
+        names: Vec<String>,
+    },
+}
+
 pub struct SavedAttachment {
     pub path: String,
     /// Se o arquivo leva a marca de "veio da internet", que liga as proteções do Windows.
@@ -748,9 +763,10 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        AttachmentDto, AttachmentListing, DocumentInfo, DocumentPreviewDto, FootnoteKindDto, IntegrityDto, KindDto,
-        MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto,
-        RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch, Session, UnreadableDto, UnreadableReasonDto,
+        AttachmentDto, AttachmentListing, CloseOutcome, DocumentInfo, DocumentPreviewDto, FootnoteKindDto,
+        IntegrityDto, KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto,
+        PageScopeDto, RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch, Session, UnreadableDto,
+        UnreadableReasonDto,
     };
     use crate::error::{IpcError, IpcErrorCode};
 
@@ -843,6 +859,22 @@ mod tests {
             path: "C:\\x.zip".to_owned(),
             marked: false,
             integrity: IntegrityDto::Damaged,
+    #[test]
+    fn close_outcome_wire_form() -> TestResult {
+        let writing = CloseOutcome::Writing {
+            names: vec!["contrato.pdf".to_owned()],
+        };
+        for (outcome, expected) in [
+            (CloseOutcome::Closed, r#"{"state":"closed"}"#),
+            (CloseOutcome::Retry, r#"{"state":"retry"}"#),
+            (CloseOutcome::Failed, r#"{"state":"failed"}"#),
+            (writing, r#"{"state":"writing","names":["contrato.pdf"]}"#),
+        ] {
+            assert_eq!(serde_json::to_value(&outcome)?, json(expected)?);
+        }
+        Ok(())
+    }
+
         };
         assert_eq!(
             serde_json::to_value(&saved)?,

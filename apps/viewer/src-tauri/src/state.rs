@@ -219,7 +219,8 @@ fn next(queue: &Mutex<VecDeque<Request>>) -> Option<Request> {
     queue.lock().unwrap_or_else(PoisonError::into_inner).pop_front()
 }
 
-fn display_name(path: &Path) -> String {
+/// O nome do arquivo ou da pasta, para a pessoa reconhecer.
+pub fn display_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),

@@ -117,6 +117,7 @@ function installFakeRust(setup: MockSetup): void {
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
     save_document: () => ({ path: "C:\\Documentos\\original.pdf" }),
     save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
+    close_window: () => ({ state: "closed" }),
     list_signatures: ({ documentId }) => setup.signatures[Number(documentId)] ?? [],
     save_attachment: () => ({
       path: "C:\\Documentos\\anexo.xml",

@@ -416,7 +416,18 @@ export const listSignatures = (documentId: number, password: string | null): Pro
 
 export const acknowledgeClose = (): Promise<void> => call("acknowledge_close");
 
-export const closeWindow = (): Promise<void> => call("close_window");
+/** O que veio do pedido de fechar a janela. */
+export type CloseOutcome =
+  | { state: "closed" }
+  /** Uma gravação terminou enquanto se esperava: dá para pedir de novo. */
+  | { state: "retry" }
+  /** Uma gravação terminou mal, e a janela fica para a pessoa ler o aviso dela. */
+  | { state: "failed" }
+  | { state: "writing"; names: string[] };
+
+/** Fecha a janela; o que estiver sendo gravado só é interrompido com `interrupt`. */
+export const closeWindow = (interrupt: boolean): Promise<CloseOutcome> =>
+  call("close_window", { interrupt });
 
 export const showInFolder = (documentId: number): Promise<void> =>
   call("show_in_folder", { documentId });

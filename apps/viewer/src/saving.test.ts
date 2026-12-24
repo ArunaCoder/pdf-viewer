@@ -13,10 +13,15 @@ const rust = vi.hoisted(() => ({
 }));
 const ask = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => vi.fn());
+const showProgress = vi.hoisted(() => vi.fn());
 
 vi.mock("./ipc", async (original) => ({ ...(await original<object>()), ...rust }));
 vi.mock("./dialogs", () => ({ ask }));
-vi.mock("./ui", () => ({ toast, withProgress: (_: string, work: unknown) => work }));
+vi.mock("./ui", () => ({
+  toast,
+  showProgress,
+  withProgress: (_: string, work: unknown) => work,
+}));
 
 /** Imita o `annotationStorage`: avisa só da primeira alteração desde a última limpeza. */
 class FakePdf implements EditablePdf {
@@ -99,6 +104,7 @@ beforeEach(() => {
   rust.saveDocument.mockResolvedValue({ path: "C:\\Documentos\\a.pdf" });
   rust.saveEditedCopy.mockResolvedValue(saved);
   rust.saveDocumentCopy.mockResolvedValue(saved);
+  rust.closeWindow.mockResolvedValue({ state: "closed" });
 });
 
 describe("o que está por salvar", () => {
@@ -434,5 +440,85 @@ describe("fechar a janela", () => {
       "discard",
     ]);
     expect(rust.closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  describe("com um arquivo sendo gravado", () => {
+    const writing = { state: "writing", names: ["contrato.pdf"] };
+    const ended = vi.fn();
+
+    beforeEach(() => showProgress.mockReturnValue({ update: vi.fn(), end: ended }));
+
+    function closerOf(...tabs: ReturnType<typeof setup>[]): WindowCloser<ReturnType<typeof setup>> {
+      return new WindowCloser(
+        () => tabs,
+        () => tabs[0] ?? null,
+        () => undefined,
+      );
+    }
+
+    it("a gravação que termina logo não vira pergunta", async () => {
+      rust.closeWindow.mockResolvedValueOnce({ state: "retry" });
+      await closerOf(setup()).run();
+      expect(rust.closeWindow.mock.calls).toEqual([[false], [false]]);
+      expect(ask).not.toHaveBeenCalled();
+    });
+
+    it("o que se altera enquanto se espera por ela também é perguntado", async () => {
+      const tab = setup();
+      rust.closeWindow.mockImplementationOnce(async () => {
+        tab.pdf.fill("nome", "Ana");
+        return { state: "retry" };
+      });
+      ask.mockResolvedValue(null);
+      await closerOf(tab).run();
+      expect(ask).toHaveBeenCalledTimes(1);
+      expect(rust.closeWindow).toHaveBeenCalledTimes(1);
+    });
+
+    it("a que falhou deixa a janela aberta, com o aviso dela", async () => {
+      rust.closeWindow.mockResolvedValue({ state: "failed" });
+      await closerOf(setup()).run();
+      expect(rust.closeWindow.mock.calls).toEqual([[false]]);
+      expect(ask).not.toHaveBeenCalled();
+    });
+
+    it("a demorada diz o que grava, e a pessoa escolhe esperar, interromper ou ficar", async () => {
+      rust.closeWindow
+        .mockResolvedValueOnce(writing)
+        .mockResolvedValueOnce(writing)
+        .mockResolvedValueOnce({ state: "retry" });
+      ask.mockResolvedValueOnce("wait");
+      const closer = closerOf(setup());
+      await closer.run();
+      expect(ask.mock.calls[0]?.[0].subtitle).toBe("contrato.pdf");
+      expect(ask, "quem escolheu esperar não é perguntado de novo").toHaveBeenCalledTimes(1);
+      expect(showProgress.mock.calls[0]?.[0]).toContain("contrato.pdf");
+      expect(ended).toHaveBeenCalled();
+      expect(rust.closeWindow.mock.calls).toEqual([[false], [false], [false], [false]]);
+
+      rust.closeWindow.mockClear();
+      rust.closeWindow.mockResolvedValueOnce(writing);
+      ask.mockResolvedValueOnce("interrupt");
+      await closer.run();
+      expect(rust.closeWindow.mock.calls).toEqual([[false], [true]]);
+
+      rust.closeWindow.mockClear();
+      rust.closeWindow.mockResolvedValueOnce(writing);
+      ask.mockResolvedValueOnce(null);
+      await closer.run();
+      expect(rust.closeWindow.mock.calls).toEqual([[false]]);
+    });
+
+    it("insistir em fechar enquanto se espera pergunta outra vez", async () => {
+      const closer = closerOf(setup());
+      rust.closeWindow.mockResolvedValueOnce(writing).mockImplementationOnce(async () => {
+        await closer.run();
+        return writing;
+      });
+      ask.mockResolvedValueOnce("wait").mockResolvedValueOnce("interrupt");
+      await closer.run();
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(rust.closeWindow.mock.calls).toEqual([[false], [false], [true]]);
+    });
   });
 });

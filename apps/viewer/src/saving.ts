@@ -20,7 +20,7 @@ import {
   setUnsaved,
   toFailure,
 } from "./ipc";
-import { toast, withProgress } from "./ui";
+import { type Progress, showProgress, toast, withProgress } from "./ui";
 
 /** O que se usa do `PDFDocumentProxy`, para os testes o imitarem. */
 export interface EditablePdf {
@@ -409,6 +409,10 @@ export interface ClosableView {
  */
 export class WindowCloser<View extends ClosableView> {
   private closing = false;
+  /** A pessoa pediu para fechar outra vez, com o fechamento já em curso. */
+  private insisted = false;
+  /** O andamento na tela, depois que a pessoa escolheu esperar pelo que está sendo gravado. */
+  private waiting: Progress | null = null;
 
   constructor(
     private readonly views: () => readonly View[],
@@ -419,23 +423,67 @@ export class WindowCloser<View extends ClosableView> {
   async run(): Promise<void> {
     // Antes de qualquer pergunta: é o que diz ao Rust que o webview está atendendo.
     await acknowledgeClose();
-    if (this.closing) return;
+    if (this.closing) {
+      this.insisted = true;
+      return;
+    }
     this.closing = true;
+    // O que a pessoa já decidiu perder, e em que estado do documento: o que ela alterar
+    // depois, enquanto outro é gravado, é outra pergunta.
+    const decided = new Map<View, number>();
     try {
-      // O que a pessoa já decidiu perder, e em que estado do documento: o que ela alterar
-      // depois, enquanto outro é gravado, é outra pergunta.
-      const decided = new Map<View, number>();
-      for (let view = this.pending(decided); view; view = this.pending(decided)) {
-        if (view !== this.active()) this.activate(view);
-        if (!(await view.saver.confirmClose())) return;
-        decided.set(view, view.saver.revision);
-      }
-      await closeWindow();
+      let again = true;
+      while (again) again = (await this.resolveUnsaved(decided)) && (await this.closeOrWait());
     } catch (error) {
       toast("error", toFailure(error).message);
     } finally {
+      this.waiting?.end();
+      this.waiting = null;
       this.closing = false;
     }
+  }
+
+  /** Se a pessoa resolveu todos os documentos com alteração por salvar. */
+  private async resolveUnsaved(decided: Map<View, number>): Promise<boolean> {
+    for (let view = this.pending(decided); view; view = this.pending(decided)) {
+      if (view !== this.active()) this.activate(view);
+      if (!(await view.saver.confirmClose())) return false;
+      decided.set(view, view.saver.revision);
+    }
+    return true;
+  }
+
+  /**
+   * Fecha a janela. Devolve se é preciso tentar de novo: com algo sendo gravado, o Rust espera
+   * um pouco e diz como ficou, e nesse meio-tempo a pessoa pode ter alterado um documento.
+   */
+  private async closeOrWait(): Promise<boolean> {
+    const outcome = await closeWindow(false);
+    if (outcome.state === "retry") return true;
+    if (outcome.state !== "writing") return false;
+    if (this.waiting && !this.insisted) return true;
+    this.insisted = false;
+    this.waiting?.end();
+    const answer = await this.askAboutWriting(outcome.names);
+    if (answer === "interrupt") await closeWindow(true);
+    if (answer !== "wait") return false;
+    this.waiting = showProgress(
+      `Gravando ${outcome.names.join(", ")}. A janela fecha quando terminar.`,
+    );
+    return true;
+  }
+
+  private askAboutWriting(names: string[]): Promise<"interrupt" | "wait" | null> {
+    return ask({
+      title: "Ainda há arquivos sendo gravados",
+      subtitle: names.join(", "),
+      icon: "save",
+      text: ["Fechar agora interrompe a gravação, e o que ainda não terminou não fica no disco."],
+      choices: [
+        { label: "Fechar agora", value: "interrupt" },
+        { label: "Esperar e fechar", value: "wait", primary: true },
+      ],
+    });
   }
 
   /**

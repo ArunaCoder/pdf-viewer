@@ -486,6 +486,23 @@ test("fechar a janela pergunta por documento alterado, e cancelar deixa tudo abe
   expect(saved?.headers).toEqual({ "document-id": "3" });
 });
 
+test("fechar a janela durante uma gravação diz o que falta gravar", async ({ app }) => {
+  await app.launch({
+    documents: [form("um.pdf")],
+    responses: {
+      close_window: { state: "writing", names: ["anexos na pasta Notas", "copia.pdf"] },
+    },
+  });
+  await app.page.evaluate(() => window.emitFromRust("close-requested", null));
+  const pending = question(app.page, "Ainda há arquivos sendo gravados");
+  await expect(pending.getByText("anexos na pasta Notas, copia.pdf")).toBeVisible();
+  await expect(pending.getByRole("button", { name: "Esperar e fechar" })).toBeFocused();
+  await pending.getByRole("button", { name: "Fechar agora" }).click();
+  await expect
+    .poll(async () => (await app.calls("close_window")).map(({ args }) => args))
+    .toEqual([{ interrupt: false }, { interrupt: true }]);
+});
+
 test("um link para o endereço do próprio app não recarrega a janela", async ({ app, baseURL }) => {
   const url = `${baseURL}/`;
   await app.launch({ documents: [linkedForm("convite.pdf", url)] });

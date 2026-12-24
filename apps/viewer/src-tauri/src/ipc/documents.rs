@@ -13,6 +13,7 @@ use crate::documents::{DocumentId, OpenDocument, Source};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::recent::RecentId;
 use crate::saving::copy_unchanged;
+use crate::state::display_name;
 
 /// Os esquemas de link que o app entrega ao sistema.
 const OPENABLE_SCHEMES: &[&str] = &["http", "https", "mailto"];
@@ -159,12 +160,14 @@ pub async fn save_document_copy<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Option<SavedFile>, IpcError> {
     blocking(move || {
-        let documents = state_of(&app).documents;
-        let document = documents.get(document_id)?;
+        let state = state_of(&app);
+        let document = state.documents.get(document_id)?;
         let Some(path) = pick_copy_path(&app, &document) else {
             return Ok(None);
         };
-        copy_unchanged(&documents, document_id, &path)?;
+        let writing = state.closing.writing(display_name(&path));
+        copy_unchanged(&state.documents, document_id, &path)?;
+        writing.done();
         Ok(Some(SavedFile {
             path: path.display().to_string(),
         }))
