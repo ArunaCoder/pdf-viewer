@@ -23,6 +23,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - **conferência** contra o tamanho e o MD5 que o PDF declara, com aviso quando o anexo está danificado ou incompleto;
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
 - **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
+- **Extrair páginas** para um PDF novo, pelos números do próprio documento, e **juntar PDFs** na ordem escolhida. O original nunca muda; antes de gravar, o app diz o que o arquivo novo perde (assinaturas, sumário, senha), e a restrição do autor é respeitada.
 - **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
 - Propriedades do documento, leitura noturna, tela cheia; tema claro, escuro ou o do Windows.
 - Configurações: tema, zoom, rolagem e painel com que os documentos abrem, aviso de anexos, sites liberados e o que o app guarda sobre a leitura.
@@ -31,7 +32,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 
 | Para | Teclas |
 |---|---|
-| Arquivo | `Ctrl+O` abrir · `Ctrl+S` salvar · `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `F5` recarregar do disco · `Ctrl+D` propriedades |
+| Arquivo | `Ctrl+O` abrir · `Ctrl+S` salvar · `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `Ctrl+Shift+E` extrair páginas · `Ctrl+Shift+J` juntar PDFs · `F5` recarregar do disco · `Ctrl+D` propriedades |
 | Abas | `Ctrl+Tab` ou `Ctrl+PageDown` próxima · `Ctrl+Shift+Tab` ou `Ctrl+PageUp` anterior · `Alt+1` a `Alt+8` a daquele lugar · `Alt+9` última · `Ctrl+Shift+PageUp` e `Ctrl+Shift+PageDown` mudar de lugar · `Ctrl+W` ou `Ctrl+F4` fechar · `Ctrl+Shift+T` reabrir a fechada |
 | Páginas | `Ctrl+G` ir para a página · `N` ou `J` próxima · `P` ou `K` anterior · `Home` primeira · `End` última · `Alt+←` voltar · `Alt+→` avançar (também nos botões laterais do mouse) |
 | Leitura | `PageDown` ou `Espaço` desce uma tela · `PageUp` ou `Shift+Espaço` sobe · `↓` `↑` `→` `←` rolam |
@@ -47,12 +48,12 @@ Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menu
 
 ```text
 crates/pdf-attachments/   núcleo puro (sem Tauri, sem disco): lê, classifica e extrai anexos, e lê as assinaturas
-  src/                    índice, travessia, datas PDF, nome seguro, tipo de arquivo, decodificação, portfólio
+  src/                    leitor de custo limitado, índice, travessia, datas PDF, nome seguro, tipo de arquivo, decodificação, portfólio
   tests/                  PDFs montados em memória para cada caso, mais um acervo de outros produtores em corpus/
   examples/sample_pdf.rs  gera um PDF de amostra com anexos de todos os tipos
 crates/office-preview/    núcleo puro: lê .docx e .odt como entrada hostil e devolve blocos com tipo
 apps/viewer/              o app
-  src/                    webview TypeScript (pdf.js), design system em styles/
+  src/                    webview TypeScript (pdf.js, que também monta os PDFs novos), design system em styles/
   e2e/                    testes de interface: o webview compilado no navegador, com o Rust simulado
   src-tauri/              casca Rust: comandos IPC, documentos, preferências, recentes, escrita segura
 ```

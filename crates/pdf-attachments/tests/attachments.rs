@@ -16,10 +16,14 @@ use pdf_attachments::{
 use support::{FileParams, PdfBuilder, TestResult, literal, save, utf16};
 
 /// O veredito de cada anexo, na ordem da lista.
-fn verdicts(index: &AttachmentIndex) -> Result<Vec<Integrity>, ExtractError> {
+fn verdicts(index: &AttachmentIndex, source: &[u8]) -> Result<Vec<Integrity>, ExtractError> {
     index
         .attachments()
-        .map(|attachment| Ok(index.extract(attachment.id, ExtractLimits::default())?.integrity))
+        .map(|attachment| {
+            Ok(index
+                .extract(source, attachment.id, ExtractLimits::default())?
+                .integrity)
+        })
         .collect()
 }
 
@@ -66,7 +70,8 @@ fn the_name_tree_attachments_are_listed_with_their_metadata() -> TestResult {
         },
     );
     pdf.attach("relatório.pdf", b"%PDF-1.4 fake", &FileParams::default());
-    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+    let bytes = pdf.build()?;
+    let index = AttachmentIndex::open(&bytes, None)?;
 
     let listed: Vec<_> = index.attachments().collect();
     let [planilha, relatorio] = listed.as_slice() else {
@@ -93,7 +98,7 @@ fn the_name_tree_attachments_are_listed_with_their_metadata() -> TestResult {
     assert_eq!(relatorio.name, "relatório.pdf", "o `/UF` em UTF-16 vence o `/F`");
     assert_eq!(relatorio.kind(), FileKind::Pdf);
 
-    let extracted = index.extract(planilha.id, ExtractLimits::default())?;
+    let extracted = index.extract(&bytes, planilha.id, ExtractLimits::default())?;
     assert_eq!(extracted.bytes, csv);
     assert_eq!(extracted.integrity, Integrity::ChecksumMatches);
     Ok(())
@@ -115,7 +120,7 @@ fn compressed_attachments_are_extracted_decompressed() -> TestResult {
     assert!(bytes.len() < content.len(), "o stream foi gravado comprimido");
 
     let index = AttachmentIndex::open(&bytes, None)?;
-    let extracted = index.extract(first(&index)?, ExtractLimits::default())?;
+    let extracted = index.extract(&bytes, first(&index)?, ExtractLimits::default())?;
     assert_eq!(extracted.bytes, content.as_bytes());
     assert_eq!(extracted.integrity, Integrity::NotDeclared);
     Ok(())
@@ -291,10 +296,11 @@ fn a_wrong_size_or_checksum_is_reported_without_failing_the_extraction() -> Test
             ..FileParams::default()
         },
     );
-    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+    let bytes = pdf.build()?;
+    let index = AttachmentIndex::open(&bytes, None)?;
 
     assert_eq!(
-        verdicts(&index)?,
+        verdicts(&index, &bytes)?,
         [
             Integrity::SizeMismatch { declared: 9, actual: 5 },
             Integrity::ChecksumMismatch
@@ -326,10 +332,11 @@ fn the_checksum_decides_when_there_is_one() -> TestResult {
     doc.get_object_mut(stream)?.as_stream_mut()?.dict.set("Params", params);
     let spec = pdf.filespec(dictionary! { "UF" => utf16("hexadecimal.txt") }, Some(stream));
     pdf.add_to_tree("hexadecimal.txt", spec);
-    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+    let bytes = pdf.build()?;
+    let index = AttachmentIndex::open(&bytes, None)?;
 
     assert_eq!(
-        verdicts(&index)?,
+        verdicts(&index, &bytes)?,
         [
             Integrity::ChecksumMatches,
             Integrity::NotDeclared,
@@ -376,8 +383,10 @@ fn a_dangling_stream_key_does_not_hide_the_good_one() -> TestResult {
         None,
     );
     pdf.add_to_tree("nota.txt", spec);
-    let index = AttachmentIndex::open(&pdf.build()?, None)?;
-    assert_eq!(index.extract(first(&index)?, ExtractLimits::default())?.bytes, b"certo");
+    let bytes = pdf.build()?;
+    let index = AttachmentIndex::open(&bytes, None)?;
+    let extracted = index.extract(&bytes, first(&index)?, ExtractLimits::default())?;
+    assert_eq!(extracted.bytes, b"certo");
     assert!(index.unreadable().is_empty());
     Ok(())
 }
@@ -551,9 +560,10 @@ fn a_text_cited_by_every_attachment_does_not_multiply_in_memory() -> TestResult 
 }
 
 /// Sem `/Length`, o conteúdo vai até o `endstream` seguinte: vários streams que dividem o
-/// mesmo fim repetem os bytes uns dos outros.
+/// mesmo fim repetem os bytes uns dos outros. O índice guarda onde cada um está, e não os
+/// bytes, e por isso todos cabem nele.
 #[test]
-fn streams_that_share_an_end_do_not_multiply_in_memory() -> TestResult {
+fn streams_that_share_an_end_are_all_listed() -> TestResult {
     const STREAMS: usize = 300;
     const SHARED_BYTES: usize = 256 * 1024;
 
@@ -583,21 +593,12 @@ fn streams_that_share_an_end_do_not_multiply_in_memory() -> TestResult {
     )?;
     let index = AttachmentIndex::open(pdf.as_bytes(), None)?;
 
-    let mut content_bytes = 0;
+    assert_eq!(index.attachments().len(), STREAMS);
+    assert!(!index.is_incomplete());
     for attachment in index.attachments() {
-        content_bytes += index.extract(attachment.id, ExtractLimits::default())?.bytes.len();
+        let content = index.extract(pdf.as_bytes(), attachment.id, ExtractLimits::default())?;
+        assert!(content.bytes.len() > SHARED_BYTES, "{}", attachment.name);
     }
-    assert!(
-        content_bytes <= INDEX_SLACK_BYTES + 2 * pdf.len(),
-        "{} anexos com {content_bytes} bytes, num PDF de {}",
-        index.attachments().len(),
-        pdf.len()
-    );
-    assert!(
-        index.attachments().len() > 10,
-        "o que coube no orçamento continua na lista"
-    );
-    assert!(index.is_incomplete(), "e o que ficou de fora é dito");
     Ok(())
 }
 
@@ -690,9 +691,10 @@ fn only_the_real_size_counts_against_the_limit() -> TestResult {
             ..FileParams::default()
         },
     );
-    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+    let bytes = pdf.build()?;
+    let index = AttachmentIndex::open(&bytes, None)?;
     let id = first(&index)?;
-    let extracted = index.extract(id, ExtractLimits { max_bytes: 1_000 })?;
+    let extracted = index.extract(&bytes, id, ExtractLimits { max_bytes: 1_000 })?;
     assert_eq!(extracted.bytes, content, "o tamanho declarado é só um número");
     assert_eq!(
         extracted.integrity,
@@ -701,7 +703,7 @@ fn only_the_real_size_counts_against_the_limit() -> TestResult {
             actual: u64::try_from(content.len())?
         }
     );
-    let result = index.extract(id, ExtractLimits { max_bytes: 5 });
+    let result = index.extract(&bytes, id, ExtractLimits { max_bytes: 5 });
     assert_matches!(result, Err(ExtractError::TooLarge { limit: 5 }));
     Ok(())
 }
@@ -722,15 +724,16 @@ fn a_decompression_bomb_is_stopped_at_the_limit() -> TestResult {
     assert!(bytes.len() < 100 * 1024, "8 MiB de zeros cabem em poucos KB");
 
     let index = AttachmentIndex::open(&bytes, None)?;
-    let result = index.extract(first(&index)?, ExtractLimits { max_bytes: 1024 * 1024 });
+    let result = index.extract(&bytes, first(&index)?, ExtractLimits { max_bytes: 1024 * 1024 });
     assert_matches!(result, Err(ExtractError::TooLarge { .. }));
     Ok(())
 }
 
 #[test]
 fn an_id_from_elsewhere_is_an_unknown_attachment() -> TestResult {
-    let index = AttachmentIndex::open(&PdfBuilder::with_pages(1).build()?, None)?;
-    let result = index.extract(AttachmentId::new(7), ExtractLimits::default());
+    let bytes = PdfBuilder::with_pages(1).build()?;
+    let index = AttachmentIndex::open(&bytes, None)?;
+    let result = index.extract(&bytes, AttachmentId::new(7), ExtractLimits::default());
     assert_matches!(result, Err(ExtractError::UnknownAttachment(id)) if id == AttachmentId::new(7));
     Ok(())
 }
@@ -739,7 +742,7 @@ fn an_id_from_elsewhere_is_an_unknown_attachment() -> TestResult {
 fn bytes_that_are_not_a_pdf_are_malformed() {
     assert_matches!(
         AttachmentIndex::open(b"PK\x03\x04 isto e um zip", None),
-        Err(OpenError::Malformed(_))
+        Err(OpenError::Malformed)
     );
 }
 
@@ -777,20 +780,16 @@ fn a_user_password_is_required_and_checked() -> TestResult {
     let index = AttachmentIndex::open(&bytes, Some("abre-te"))?;
     let attachment = index.get(first(&index)?).ok_or("anexo listado")?;
     assert_eq!(attachment.name, "segredo.txt", "o nome cifrado foi decifrado");
-    assert_eq!(
-        index.extract(attachment.id, ExtractLimits::default())?.bytes,
-        b"conteudo sigiloso"
-    );
+    let extracted = index.extract(&bytes, attachment.id, ExtractLimits::default())?;
+    assert_eq!(extracted.bytes, b"conteudo sigiloso");
     Ok(())
 }
 
 #[test]
 fn an_empty_user_password_opens_without_asking() -> TestResult {
-    let index = AttachmentIndex::open(&encrypted_pdf("")?, None)?;
-    let attachment = index.get(first(&index)?).ok_or("anexo listado")?;
-    assert_eq!(
-        index.extract(attachment.id, ExtractLimits::default())?.bytes,
-        b"conteudo sigiloso"
-    );
+    let bytes = encrypted_pdf("")?;
+    let index = AttachmentIndex::open(&bytes, None)?;
+    let extracted = index.extract(&bytes, first(&index)?, ExtractLimits::default())?;
+    assert_eq!(extracted.bytes, b"conteudo sigiloso");
     Ok(())
 }

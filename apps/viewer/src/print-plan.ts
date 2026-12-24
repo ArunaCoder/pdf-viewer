@@ -2,7 +2,7 @@
 // nela e com que resolução é desenhada. É só conta, sem pdf.js nem DOM; quem desenha e
 // chama a impressora é o `print.ts`.
 
-import { nearest, pagesFromText } from "./page-labels";
+import { labelOf, nearest, pagesFromText } from "./page-labels";
 
 export interface Size {
   /** Em pontos do PDF, 72 por polegada, como todas as medidas daqui. */
@@ -92,6 +92,25 @@ export function selectPages(choice: PageChoice, numbering: Numbering): number[] 
   return pages.filter((page) => page % 2 === rest);
 }
 
+/** As páginas, em ordem, juntas em faixas. */
+function runsOf(pages: number[]): Bounds[] {
+  const runs: Bounds[] = [];
+  for (const page of pages) {
+    const run = runs.at(-1);
+    if (run && page === run[1] + 1) run[1] = page;
+    else runs.push([page, page]);
+  }
+  return runs;
+}
+
+/** As páginas do jeito que se digita um intervalo, com os números do documento: `iii-2, 7`. */
+export function pageListText(pages: number[], labels: string[] | null): string {
+  const number = (page: number): string => labelOf(labels, page) ?? String(page);
+  return runsOf(pages)
+    .map(([from, to]) => (from === to ? number(from) : `${number(from)}-${number(to)}`))
+    .join(", ");
+}
+
 /** Acima disto, enumerar as faixas não ajuda quem lê. */
 const MAX_LISTED = 5;
 
@@ -103,12 +122,7 @@ export function describePositions(pages: number[]): string {
   const [first] = pages;
   const last = pages.at(-1);
   if (first === undefined || last === undefined) return "";
-  const runs: Bounds[] = [];
-  for (const page of pages) {
-    const run = runs.at(-1);
-    if (run && page === run[1] + 1) run[1] = page;
-    else runs.push([page, page]);
-  }
+  const runs = runsOf(pages);
   if (runs.length > MAX_LISTED) return `entre a ${first}ª e a ${last}ª`;
   const parts = runs.map(([from, to]) => (from === to ? `a ${from}ª` : `da ${from}ª à ${to}ª`));
   return [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(" e ");

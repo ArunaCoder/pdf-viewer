@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pdf_attachments::file_name::SafeFileName;
-use pdf_attachments::kind::{OpenVerdict, open_verdict};
+use pdf_attachments::kind::{FileKind, OpenVerdict, open_verdict};
 use pdf_attachments::{Attachment, AttachmentId, AttachmentIndex, ExtractLimits, Extracted, Integrity};
 use tauri::ipc::Response;
 use tauri::{AppHandle, Runtime};
@@ -15,7 +15,7 @@ use super::dto::{
     AttachmentListing, DocumentInfo, DocumentPreviewDto, IntegrityDto, OpenFailure, SavedAttachment, SavedBatch,
 };
 use super::{blocking, file_dialog, state_of};
-use crate::documents::{DocumentId, MAX_DOCUMENT_BYTES, OpenDocument, display_name};
+use crate::documents::{DocumentId, OpenDocument, display_name};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::fs_ops::{Downloaded, write_downloaded, write_new};
 use crate::state::AppState;
@@ -45,7 +45,12 @@ pub async fn list_attachments<R: Runtime>(
     .await
 }
 
-/// Os bytes do anexo para a prévia dentro do app.
+/// Quanto de um anexo de texto vai para a prévia. Ela mostra 400 mil caracteres
+/// (`MAX_PREVIEW_CHARS`, em `attachments.ts`), e isto passa deles em qualquer codificação,
+/// que é como o webview sabe que há mais.
+const MAX_TEXT_PREVIEW_BYTES: usize = 1_600_000;
+
+/// Os bytes do anexo para a prévia dentro do app; de um texto longo, só o começo.
 #[tauri::command]
 pub async fn attachment_bytes<R: Runtime>(
     document_id: DocumentId,
@@ -54,10 +59,28 @@ pub async fn attachment_bytes<R: Runtime>(
 ) -> Result<Response, IpcError> {
     blocking(move || {
         let document = state_of(&app).documents.get(document_id)?;
-        let (_, extracted) = extract(&document, attachment_id, MAX_PREVIEW_BYTES)?;
-        Ok(Response::new(extracted.bytes))
+        let (attachment, extracted) = extract(&document, attachment_id, MAX_PREVIEW_BYTES)?;
+        let mut bytes = extracted.bytes;
+        if attachment.kind() == FileKind::Text {
+            cut_text(&mut bytes, MAX_TEXT_PREVIEW_BYTES);
+        }
+        Ok(Response::new(bytes))
     })
     .await
+}
+
+/// Corta o texto em `limit` bytes sem partir um caractere: o webview toma por Windows-1252 o
+/// que não é UTF-8 até o fim.
+fn cut_text(bytes: &mut Vec<u8>, limit: usize) {
+    if bytes.len() <= limit {
+        return;
+    }
+    bytes.truncate(limit);
+    let whole = match std::str::from_utf8(bytes) {
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        _ => bytes.len(),
+    };
+    bytes.truncate(whole);
 }
 
 /// A prévia de leitura do anexo `.docx` ou `.odt`.
@@ -92,6 +115,9 @@ pub async fn verify_attachment<R: Runtime>(
 ) -> Result<IntegrityDto, IpcError> {
     blocking(move || {
         let document = state_of(&app).documents.get(document_id)?;
+        if let Some(integrity) = document.checked(AttachmentId::new(attachment_id)) {
+            return Ok(integrity.into());
+        }
         let (_, extracted) = extract(&document, attachment_id, ExtractLimits::default().max_bytes)?;
         Ok(extracted.integrity.into())
     })
@@ -115,7 +141,9 @@ pub fn open_as_document(
     attachment: AttachmentId,
 ) -> Result<DocumentInfo, IpcError> {
     let document = state.documents.get(parent)?;
-    let (attachment, extracted) = extract(&document, attachment.get(), MAX_DOCUMENT_BYTES)?;
+    // O teto de extrair, e não o de um arquivo aberto do disco: aqui os bytes ainda não
+    // existem, e quem diz quantos são é o PDF.
+    let (attachment, extracted) = extract(&document, attachment.get(), ExtractLimits::default().max_bytes)?;
     let opened = state
         .documents
         .open_attachment(attachment.name, parent, attachment.id, extracted.bytes)?;
@@ -152,7 +180,7 @@ pub async fn save_attachment<R: Runtime>(
             return Ok(None);
         };
         let writing = state.closing.writing(display_name(&path));
-        let extracted = index.extract(attachment.id, ExtractLimits::default())?;
+        let extracted = index.extract(document.opened_bytes(), attachment.id, ExtractLimits::default())?;
         warn_on_integrity(attachment, extracted.integrity);
         let saved =
             write_downloaded(&path, &extracted.bytes).map_err(|error| IpcError::io("saving the attachment", &error))?;
@@ -187,7 +215,7 @@ pub async fn save_all_attachments<R: Runtime>(
         let writing = state
             .closing
             .writing(format!("anexos na pasta {}", display_name(&folder)));
-        let batch = save_all_into(&index, &folder, include_blocked);
+        let batch = save_all_into(&index, document.opened_bytes(), &folder, include_blocked);
         if batch.failed.is_empty() {
             writing.done();
         }
@@ -196,8 +224,9 @@ pub async fn save_all_attachments<R: Runtime>(
     .await
 }
 
-/// Grava cada anexo de `index` em `folder`; a falha de um não interrompe os outros.
-fn save_all_into(index: &AttachmentIndex, folder: &Path, include_blocked: bool) -> SavedBatch {
+/// Grava em `folder` cada anexo que `index` achou em `source`; a falha de um não interrompe
+/// os outros.
+fn save_all_into(index: &AttachmentIndex, source: &[u8], folder: &Path, include_blocked: bool) -> SavedBatch {
     let mut used = HashSet::new();
     let mut batch = SavedBatch {
         folder: folder.display().to_string(),
@@ -213,7 +242,11 @@ fn save_all_into(index: &AttachmentIndex, folder: &Path, include_blocked: bool) 
             batch.skipped += 1;
             continue;
         }
-        match save_one_into(index, attachment, folder, &used) {
+        let written = index
+            .extract(source, attachment.id, ExtractLimits::default())
+            .map_err(IpcError::from)
+            .and_then(|extracted| save_one_into(attachment, &extracted, folder, &used));
+        match written {
             Ok((file, integrity)) => {
                 let name = file
                     .path
@@ -238,12 +271,11 @@ fn save_all_into(index: &AttachmentIndex, folder: &Path, include_blocked: bool) 
 
 /// Grava um anexo em `folder` com um nome que não esteja em `used` nem na pasta.
 fn save_one_into(
-    index: &AttachmentIndex,
     attachment: &Attachment,
+    extracted: &Extracted,
     folder: &Path,
     used: &HashSet<String>,
 ) -> Result<(Downloaded, Integrity), IpcError> {
-    let extracted = index.extract(attachment.id, ExtractLimits::default())?;
     warn_on_integrity(attachment, extracted.integrity);
     let file = write_new(folder, &attachment.file_name(), &extracted.bytes, used)
         .map_err(|error| IpcError::io("saving an attachment", &error))?;
@@ -271,7 +303,7 @@ pub async fn open_attachment_externally<R: Runtime>(
         let name = attachment.file_name();
         authorize_open(&name, confirmed)?;
         let writing = state.closing.writing(name.as_str());
-        let extracted = index.extract(attachment.id, ExtractLimits::default())?;
+        let extracted = index.extract(document.opened_bytes(), attachment.id, ExtractLimits::default())?;
         warn_on_integrity(attachment, extracted.integrity);
         let path = state
             .opened_copies
@@ -330,7 +362,7 @@ fn find(index: &AttachmentIndex, attachment_id: u32) -> Result<&Attachment, IpcE
 fn extract(document: &OpenDocument, attachment_id: u32, max_bytes: u64) -> Result<(Attachment, Extracted), IpcError> {
     let index = read_index(document)?;
     let attachment = find(&index, attachment_id)?.clone();
-    let extracted = index.extract(attachment.id, ExtractLimits { max_bytes })?;
+    let extracted = document.extract(&index, attachment.id, ExtractLimits { max_bytes })?;
     Ok((attachment, extracted))
 }
 
@@ -352,10 +384,11 @@ pub mod tests {
     use std::path::Path;
 
     use lopdf::{Document, Object, Stream, StringFormat, dictionary};
-    use pdf_attachments::AttachmentIndex;
     use pdf_attachments::file_name::safe_file_name;
+    use pdf_attachments::{AttachmentId, AttachmentIndex};
 
-    use super::{authorize_open, save_all_into};
+    use super::{authorize_open, cut_text, extract, save_all_into};
+    use crate::documents::Documents;
     use crate::error::IpcErrorCode;
 
     type TestResult = Result<(), Box<dyn Error>>;
@@ -401,6 +434,35 @@ pub mod tests {
     }
 
     #[test]
+    fn a_long_text_is_cut_between_characters() {
+        let cut = |text: &[u8], limit| {
+            let mut bytes = text.to_vec();
+            cut_text(&mut bytes, limit);
+            bytes
+        };
+        assert_eq!(cut("ação".as_bytes(), 6), "ação".as_bytes(), "o que cabe fica inteiro");
+        assert_eq!(cut("ação".as_bytes(), 4), "aç".as_bytes());
+        assert_eq!(
+            cut(b"a\xe7\xe3o longo", 3),
+            b"a\xe7\xe3",
+            "em Windows-1252 todo corte é inteiro"
+        );
+    }
+
+    #[test]
+    fn an_extracted_attachment_is_already_checked() -> TestResult {
+        let pdf = pdf_with(&[("nota.xml", b"<nota/>")])?;
+        let documents = Documents::default();
+        let document = documents.open_attachment("a.pdf".to_owned(), 0, AttachmentId::new(0), pdf)?;
+        let id = AttachmentId::new(0);
+        assert_eq!(document.checked(id), None);
+        document.attachments(None)?;
+        let (_, extracted) = extract(&document, 0, 1024)?;
+        assert_eq!(document.checked(id), Some(extracted.integrity));
+        Ok(())
+    }
+
+    #[test]
     fn what_runs_code_is_refused_even_when_confirmed() {
         let code = |name: &str, confirmed| {
             authorize_open(&safe_file_name(name), confirmed)
@@ -418,12 +480,10 @@ pub mod tests {
 
     #[test]
     fn saving_all_can_leave_the_blocked_ones_out() -> TestResult {
-        let index = AttachmentIndex::open(
-            &pdf_with(&[("nota.xml", b"1"), ("atalho.lnk", b"2"), ("fotos.zip", b"3")])?,
-            None,
-        )?;
+        let pdf = pdf_with(&[("nota.xml", b"1"), ("atalho.lnk", b"2"), ("fotos.zip", b"3")])?;
+        let index = AttachmentIndex::open(&pdf, None)?;
         let folder = tempfile::tempdir()?;
-        let batch = save_all_into(&index, folder.path(), false);
+        let batch = save_all_into(&index, &pdf, folder.path(), false);
         assert_eq!((batch.saved, batch.skipped), (2, 1));
         assert_eq!(saved_in(folder.path())?, ["fotos.zip", "nota.xml"]);
         Ok(())
@@ -434,15 +494,13 @@ pub mod tests {
         let mut damaged = Stream::new(dictionary! {}, b"conteudo que se repete ".repeat(200));
         damaged.compress()?;
         damaged.content.truncate(damaged.content.len() / 2);
-        let index = AttachmentIndex::open(
-            &pdf_with_streams(vec![
-                ("inteiro.txt", Stream::new(dictionary! {}, b"1".to_vec())),
-                ("cortado.txt", damaged),
-            ])?,
-            None,
-        )?;
+        let pdf = pdf_with_streams(vec![
+            ("inteiro.txt", Stream::new(dictionary! {}, b"1".to_vec())),
+            ("cortado.txt", damaged),
+        ])?;
+        let index = AttachmentIndex::open(&pdf, None)?;
         let folder = tempfile::tempdir()?;
-        let batch = save_all_into(&index, folder.path(), true);
+        let batch = save_all_into(&index, &pdf, folder.path(), true);
         assert_eq!(batch.saved, 2, "o que se recuperou é gravado");
         assert_eq!(batch.suspect, ["cortado.txt"]);
         Ok(())
@@ -450,21 +508,19 @@ pub mod tests {
 
     #[test]
     fn saving_all_keeps_hostile_names_inside_the_folder_and_apart() -> TestResult {
-        let index = AttachmentIndex::open(
-            &pdf_with(&[
-                ("..\\..\\fuga.txt", b"1"),
-                ("nota.xml", b"2"),
-                ("NOTA.xml", b"3"),
-                ("CON", b"4"),
-            ])?,
-            None,
-        )?;
+        let pdf = pdf_with(&[
+            ("..\\..\\fuga.txt", b"1"),
+            ("nota.xml", b"2"),
+            ("NOTA.xml", b"3"),
+            ("CON", b"4"),
+        ])?;
+        let index = AttachmentIndex::open(&pdf, None)?;
         let parent = tempfile::tempdir()?;
         let folder = parent.path().join("destino");
         fs::create_dir(&folder)?;
         fs::write(folder.join("nota.xml"), b"do usuario")?;
 
-        let batch = save_all_into(&index, &folder, true);
+        let batch = save_all_into(&index, &pdf, &folder, true);
         assert_eq!((batch.saved, batch.skipped, batch.unmarked), (4, 0, 0));
         assert!(batch.failed.is_empty() && batch.suspect.is_empty());
 

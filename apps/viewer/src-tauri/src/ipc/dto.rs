@@ -14,6 +14,7 @@ use pdf_attachments::kind::{FileKind, OpenVerdict, Risk};
 use pdf_attachments::{Attachment, AttachmentId, AttachmentIndex, Integrity, Origin, Unreadable, UnreadableReason};
 use serde::Serialize;
 
+use crate::assembly::FileId;
 use crate::documents::{DocumentId, Entry, OpenDocument, Source, display_name};
 use crate::error::IpcError;
 use crate::reading::ReadingView;
@@ -817,6 +818,23 @@ pub enum CloseOutcome {
     },
 }
 
+/// Um PDF que a pessoa escolheu para juntar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChosenFile {
+    pub id: FileId,
+    pub name: String,
+    /// Zero quando o arquivo não responde.
+    pub size: u64,
+}
+
+/// Um arquivo novo que se acabou de gravar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NewFileDto {
+    pub path: String,
+    /// Com que abri-lo numa aba.
+    pub id: FileId,
+}
+
 /// Um anexo gravado, com o que o usuário precisa saber dele.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedAttachment {
@@ -853,10 +871,10 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        AboutDto, AttachmentDto, AttachmentListing, CloseOutcome, DocumentInfo, DocumentPreviewDto, FileOnDisk,
-        FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome,
-        OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto, Reopened, ReopenedTab, RiskDto,
-        SavedAttachment, SavedBatch, SavedFile, Session, UnreadableDto, UnreadableReasonDto,
+        AboutDto, AttachmentDto, AttachmentListing, ChosenFile, CloseOutcome, DocumentInfo, DocumentPreviewDto,
+        FileOnDisk, FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, NewFileDto, OmissionDto,
+        OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto, Reopened,
+        ReopenedTab, RiskDto, SavedAttachment, SavedBatch, SavedFile, Session, UnreadableDto, UnreadableReasonDto,
     };
     use crate::documents::Entry;
     use crate::error::{IpcError, IpcErrorCode};
@@ -956,6 +974,25 @@ mod tests {
                     "openPanel":true,"initialId":2}"#
             )?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn assembly_wire_forms() -> TestResult {
+        let chosen = ChosenFile {
+            id: 3,
+            name: "a.pdf".to_owned(),
+            size: 9,
+        };
+        assert_eq!(
+            serde_json::to_value(&chosen)?,
+            json(r#"{"id":3,"name":"a.pdf","size":9}"#)?
+        );
+        let new = NewFileDto {
+            path: "C:\\a.pdf".to_owned(),
+            id: 4,
+        };
+        assert_eq!(serde_json::to_value(&new)?, json(r#"{"path":"C:\\a.pdf","id":4}"#)?);
         Ok(())
     }
 

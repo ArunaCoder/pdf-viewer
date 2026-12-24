@@ -20,6 +20,8 @@ export const COMMANDS = {
   save: { label: "Salvar", scope: "document", keys: ["ctrl+s"] },
   saveCopy: { label: "Salvar cópia…", scope: "document", keys: ["ctrl+shift+s"] },
   print: { label: "Imprimir…", scope: "document", keys: ["ctrl+p", "ctrl+shift+p"] },
+  extractPages: { label: "Extrair páginas…", scope: "document", keys: ["ctrl+shift+e"] },
+  joinFiles: { label: "Juntar PDFs…", scope: "app", keys: ["ctrl+shift+j"] },
   reload: { label: "Recarregar do disco", scope: "document", keys: ["f5"] },
   properties: { label: "Propriedades", scope: "document", keys: ["ctrl+d"] },
 

@@ -51,6 +51,8 @@ pub enum IpcErrorCode {
     NotAPdf,
     /// O PDF passa do tamanho que o visualizador carrega na memória.
     DocumentTooLarge,
+    /// O PDF cabe sozinho, mas não ao lado do que já está aberto.
+    TooMuchOpen,
     /// O PDF pede senha para ler os anexos.
     PasswordRequired,
     /// A senha não abre o PDF.
@@ -88,6 +90,8 @@ pub enum IpcErrorCode {
     OriginalSetAside,
     /// O conteúdo a gravar não é um acréscimo ao documento que foi aberto.
     EditMismatch,
+    /// O arquivo novo tomaria o lugar de um de onde ele saiu, ou de um que está aberto.
+    OverwritesSource,
     /// O item da lista de recentes não existe mais.
     UnknownRecent,
     /// Falha interna do app — trava envenenada, tarefa que não terminou.
@@ -203,9 +207,10 @@ impl From<OpenError> for IpcError {
             OpenError::PasswordRequired => IpcErrorCode::PasswordRequired,
             OpenError::WrongPassword => IpcErrorCode::WrongPassword,
             OpenError::UnsupportedEncryption => IpcErrorCode::UnsupportedEncryption,
-            OpenError::Malformed(_) | OpenError::MissingCatalog | OpenError::UnreadableSignatures => {
-                IpcErrorCode::MalformedPdf
-            }
+            OpenError::Malformed
+            | OpenError::MissingCatalog
+            | OpenError::TooCostly
+            | OpenError::UnreadableSignatures => IpcErrorCode::MalformedPdf,
         };
         Self::new(code, error.to_string())
     }

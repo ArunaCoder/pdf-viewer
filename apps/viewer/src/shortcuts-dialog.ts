@@ -6,7 +6,10 @@ import { el } from "./dom";
 import { button, modal } from "./ui";
 
 export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: CommandId[]]> = [
-  ["Arquivo", ["open", "save", "saveCopy", "print", "reload", "properties"]],
+  [
+    "Arquivo",
+    ["open", "save", "saveCopy", "print", "extractPages", "joinFiles", "reload", "properties"],
+  ],
   [
     "Abas",
     [

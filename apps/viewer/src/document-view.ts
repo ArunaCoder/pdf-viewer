@@ -3,12 +3,14 @@
 // O pdf.js desenha e busca; o Rust lê os anexos. Os dois leem os mesmos bytes, e por isso
 // a senha que o usuário dá ao pdf.js é repassada ao Rust quando o painel pede a lista.
 
+import type { OpenPdf } from "./assembly";
 import { AttachmentsPanel } from "./attachments";
 import { copyDocumentText } from "./copy";
 import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
 import { el } from "./dom";
+import { showExtraction } from "./extract-dialog";
 import { FileNotice } from "./file-notice";
 import { Foreground } from "./foreground";
 import { type FormArea, formArea } from "./form-isolation";
@@ -32,10 +34,10 @@ import { watchPageFailures } from "./page-failures";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import { isInternalLink } from "./page-link";
 import {
-  ASSET_OPTIONS,
   createL10n,
   type EventBus,
   IMAGE_RESOURCES_PATH,
+  OPEN_OPTIONS,
   type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
   type PDFLinkService,
@@ -294,7 +296,7 @@ export class DocumentView {
         data: new Uint8Array(bytes),
         // A senha que a pessoa já deu abre o documento de novo sem perguntar.
         ...(this.password === null ? {} : { password: this.password }),
-        ...ASSET_OPTIONS,
+        ...OPEN_OPTIONS,
       });
       this.loadingTask = task;
       task.onPassword = (update: (password: string) => void, reason: number) => {
@@ -304,6 +306,7 @@ export class DocumentView {
         void this.askPassword(retry).then((password) => {
           if (this.destroyed) return;
           if (password === null) {
+            toast("info", `${this.info.name} foi fechado: a senha não foi informada.`);
             this.host.close(this);
             return;
           }
@@ -775,6 +778,17 @@ export class DocumentView {
     const { page, rotation } = this.state;
     const { pdf, info, pageLabels: labels } = this;
     await printDocument({ pdf, name: info.name, page, labels, rotation });
+  }
+
+  /** O documento carregado, para tirar páginas dele; `null` antes de ele carregar. */
+  get openPdf(): OpenPdf | null {
+    const { pdf, info, password, pageLabels: labels } = this;
+    return pdf && { pdf, info, password, page: this.state.page, labels };
+  }
+
+  extractPages(): void {
+    const { openPdf } = this;
+    if (openPdf) void showExtraction(openPdf);
   }
 
   focus(): void {

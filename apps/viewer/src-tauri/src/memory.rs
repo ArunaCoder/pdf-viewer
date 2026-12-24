@@ -428,11 +428,7 @@ mod tests {
 
         let second = app.start()?;
         second.open_in_background(&app.page, vec![app.dir.path().join("b.pdf")]);
-        // O leitor põe o documento à frente e só então o tira da lista dos que estão abrindo.
-        while !second.start_session()?.opening.is_empty() {
-            second.page_left();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        second.wait_for_readers();
         let session = second.start_session()?;
         assert_eq!(session.documents.len(), 2, "a aba dele já estava lá");
         assert_eq!(session.tabs.active, session.documents.get(1).map(|info| info.id));
