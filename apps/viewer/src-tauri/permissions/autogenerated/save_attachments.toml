@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-attachments"
+description = "Enables the save_attachments command without any pre-configured scope."
+commands.allow = ["save_attachments"]
+
+[[permission]]
+identifier = "deny-save-attachments"
+description = "Denies the save_attachments command without any pre-configured scope."
+commands.deny = ["save_attachments"]

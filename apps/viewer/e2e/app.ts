@@ -7,6 +7,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 import type {
   Attachment,
   AttachmentListing,
+  Bookmark,
   ChosenFile,
   DocumentInfo,
   ReadingView,
@@ -32,6 +33,8 @@ export interface FakeDocument {
   checks?: SignatureCheck[];
   /** Se pode haver outras assinaturas, que o Rust não conseguiu ler. */
   lostSignatures?: boolean;
+  /** Os marcadores que a pessoa já tinha feito nele. */
+  bookmarks?: Bookmark[];
   /** Documento que veio de um anexo, sem arquivo próprio em disco. */
   fromAttachment?: boolean;
   /** Ainda não abriu quando a página sobe; chega com `deliver`. */
@@ -47,6 +50,8 @@ export interface FakeRecent {
   name: string;
   folder: string;
   state?: RecentState;
+  /** Quantos marcadores a pessoa fez nele. */
+  bookmarks?: number;
 }
 
 export interface LaunchOptions {
@@ -56,6 +61,8 @@ export interface LaunchOptions {
   toJoin?: Array<{ name: string; bytes: Buffer }>;
   /** As preferências guardadas; as outras ficam no padrão. */
   settings?: SettingsChange;
+  /** A imagem que a pessoa escolhe no seletor; sem ela, a pessoa desiste. */
+  image?: Buffer;
   /** A aba da última vez que estava à frente, pelo nome do documento. */
   front?: string;
   /** A última sessão não terminou bem: os documentos `waiting` ficam para oferecer. */
@@ -89,7 +96,10 @@ interface MockSetup {
   listings: Record<number, AttachmentListing>;
   signatures: Record<number, VerifiedListing>;
   emptyListing: AttachmentListing;
-  recent: Array<RecentEntry & { state: RecentState }>;
+  bookmarks: Record<number, Bookmark[]>;
+  /** Os documentos que vieram de um arquivo, e não de um anexo. */
+  files: number[];
+  recent: Array<RecentEntry & { state: RecentState; bookmarks: number }>;
   toJoin: ChosenFile[];
   responses: Record<string, unknown>;
   failures: Record<string, string>;
@@ -145,6 +155,15 @@ function installFakeRust(setup: MockSetup): void {
   window.recoverRust = (command) => {
     delete setup.failures[command];
   };
+  /** Os documentos abertos quando se apagou o histórico: só voltam a ser lembrados reabertos. */
+  const forgotten = new Set<number>();
+  const forget = (): void => {
+    recent = [];
+    setup.bookmarks = {};
+    for (const { id } of [...setup.session.documents, ...setup.offered]) forgotten.add(id);
+  };
+  const remembers = (id: number): boolean =>
+    settings.privacy.rememberDocuments && !forgotten.has(id) && setup.files.includes(id);
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     start_session: () => ({
       ...setup.session,
@@ -171,7 +190,7 @@ function installFakeRust(setup: MockSetup): void {
         : { documents: [], active: null },
     update_settings: ({ changes }) => {
       updateSettings(changes as SettingsChange);
-      if (!settings.privacy.rememberDocuments) recent = [];
+      if (!settings.privacy.rememberDocuments) forget();
       return null;
     },
     open_default_apps: () => null,
@@ -197,7 +216,7 @@ function installFakeRust(setup: MockSetup): void {
       return null;
     },
     clear_recent: () => {
-      recent = [];
+      forget();
       return null;
     },
     document_bytes: async ({ documentId }) => {
@@ -207,6 +226,21 @@ function installFakeRust(setup: MockSetup): void {
     list_attachments: ({ documentId }) => setup.listings[Number(documentId)] ?? setup.emptyListing,
     attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
     verify_attachment: () => ({ status: "not_declared" }),
+    list_bookmarks: ({ documentId }) => ({
+      bookmarks: setup.bookmarks[Number(documentId)] ?? [],
+      kept: remembers(Number(documentId)),
+    }),
+    set_bookmarks: ({ documentId, bookmarks }) => {
+      if (!remembers(Number(documentId))) return false;
+      setup.bookmarks[Number(documentId)] = bookmarks as Bookmark[];
+      return true;
+    },
+    count_bookmarks: ({ recentId }) =>
+      recent
+        .filter(({ id }) => recentId === null || id === recentId)
+        .reduce((sum, { bookmarks }) => sum + bookmarks, 0) +
+      (recentId === null ? Object.values(setup.bookmarks).flat().length : 0),
+    pick_image: async () => (await fetch("/__image")).arrayBuffer(),
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
     save_document: () => ({ path: "C:\\Documentos\\original.pdf", original: true }),
     save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
@@ -378,6 +412,7 @@ export class ViewerApp {
     responses = {},
     failures = {},
     delays = {},
+    image = Buffer.alloc(0),
     waitForPage = documents.some(({ later, waiting }) => !later && !(interrupted && waiting)),
   }: LaunchOptions = {}): Promise<void> {
     this.infos = documents.map(({ name, bytes, fromAttachment, waiting, view }, index) => ({
@@ -409,6 +444,7 @@ export class ViewerApp {
     );
     await this.serve("__document", (id) => documents[id - 1]);
     await this.serve("__chosen", (id) => toJoin[id]);
+    await this.page.route("**/__image", (route) => route.fulfill({ body: image }));
     await this.page.addInitScript(installFakeRust, {
       session: {
         documents: opened,
@@ -424,11 +460,16 @@ export class ViewerApp {
       listings,
       signatures,
       emptyListing: listing(),
-      recent: recent.map(({ name, folder, state = "available" }, index) => ({
+      files: this.infos.filter(({ path }) => path !== null).map(({ id }) => id),
+      bookmarks: Object.fromEntries(
+        documents.map(({ bookmarks: found }, index) => [index + 1, found ?? []]),
+      ),
+      recent: recent.map(({ name, folder, state = "available", bookmarks = 0 }, index) => ({
         id: index + 1,
         name,
         folder,
         state,
+        bookmarks,
       })),
       toJoin: toJoin.map(({ name, bytes }, id) => ({ id, name, size: bytes.length })),
       responses,

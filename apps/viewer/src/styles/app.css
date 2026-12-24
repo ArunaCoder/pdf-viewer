@@ -9,7 +9,11 @@
 @import "./shell.css";
 @import "./toolbar.css";
 @import "./viewer.css";
+@import "./annotations.css";
 @import "./sidebar.css";
+@import "./bookmarks.css";
+@import "./comments.css";
+@import "./find.css";
 @import "./attachments.css";
 @import "./welcome.css";
 @import "./startup.css";

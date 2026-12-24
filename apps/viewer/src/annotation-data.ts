@@ -14,6 +14,12 @@ export const COMMENT_ICONS = [
   "Paragraph",
 ] as const;
 
+/** As cores em que o pdf.js desenha a anotação que não declara a sua. */
+export const DEFAULT_COLORS: Record<"highlight" | "ink", readonly number[]> = {
+  highlight: [255, 255, 0],
+  ink: [0, 0, 0],
+};
+
 const byLowerCase = new Map<string, string>(
   COMMENT_ICONS.map((name) => [name.toLowerCase(), name]),
 );

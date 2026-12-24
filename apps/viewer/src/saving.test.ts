@@ -34,13 +34,11 @@ class FakePdf implements EditablePdf {
   };
 
   constructor() {
-    const values = this.values;
-    this.annotationStorage = {
-      get size() {
-        return values.size;
-      },
-      resetModified: () => this.reset(),
-    };
+    this.annotationStorage = { resetModified: () => this.reset() };
+  }
+
+  get size(): number {
+    return this.values.size;
   }
 
   fill(field: string, value: string): void {
@@ -71,9 +69,15 @@ class FakePdf implements EditablePdf {
 
 function setup(path: string | null = "C:\\Documentos\\a.pdf", signed: SignedState = "unsigned") {
   const info: DocumentInfo = { id: 7, name: "a.pdf", size: 10, path, parentId: null, view: null };
-  const host = { changed: vi.fn(), written: vi.fn(), signed: () => Promise.resolve(signed) };
-  const saver = new DocumentSaver(info, host);
   const pdf = new FakePdf();
+  const host = {
+    changed: vi.fn(),
+    written: vi.fn(),
+    signed: () => Promise.resolve(signed),
+    finishEditing: vi.fn((): Promise<void> | null => null),
+    untouched: () => pdf.size === 0,
+  };
+  const saver = new DocumentSaver(info, host);
   saver.attach(pdf);
   return { info, host, saver, pdf };
 }
@@ -522,5 +526,51 @@ describe("fechar a janela", () => {
       expect(ask).toHaveBeenCalledTimes(2);
       expect(rust.closeWindow.mock.calls).toEqual([[false], [false], [true]]);
     });
+  });
+});
+
+describe("o que ainda se escreve ao salvar", () => {
+  it("entra no documento antes de o arquivo ser gerado e antes da pergunta de fechar", async () => {
+    const { saver, pdf, host } = setup();
+    host.finishEditing.mockImplementation(() =>
+      Promise.resolve().then(() => pdf.fill("comentário", "conferir")),
+    );
+    pdf.fill("nome", "Ana");
+    expect(await saver.save()).toBe("saved");
+    expect(text(rust.saveDocument.mock.lastCall?.[1])).toBe("Ana,conferir");
+
+    const other = setup();
+    other.host.finishEditing.mockImplementation(() =>
+      Promise.resolve().then(() => other.pdf.fill("comentário", "conferir")),
+    );
+    ask.mockResolvedValue("discard");
+    expect(await other.saver.confirmClose()).toBe(true);
+    expect(ask, "o que estava por entrar seria perdido sem a pergunta").toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("desfazer e carregar o que já estava no arquivo", () => {
+  it("desfazer tudo devolve o documento ao que era; depois de gravar, é outra alteração", async () => {
+    const { saver, pdf } = setup();
+    pdf.fill("realce", "x");
+    pdf.undoAll();
+    saver.undone();
+    expect(saver.modified).toBe(false);
+
+    pdf.fill("realce", "x");
+    await saver.save();
+    expect(saver.modified).toBe(false);
+    pdf.undoAll();
+    saver.undone();
+    expect(saver.modified).toBe(true);
+  });
+
+  it("carregar uma anotação para editar não conta, e a alteração seguinte conta", () => {
+    const { saver, pdf, host } = setup();
+    saver.quietly(() => pdf.fill("do arquivo", "x"));
+    expect(saver.modified).toBe(false);
+    expect(host.changed).not.toHaveBeenCalled();
+    pdf.fill("nova", "y");
+    expect(saver.modified).toBe(true);
   });
 });

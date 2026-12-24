@@ -12,7 +12,6 @@ import {
   type Piece,
   passwordProblem,
   readFacts,
-  wasEdited,
 } from "./assembly";
 import { assembleAndSave, ExplainedFailure, notesBox } from "./assembly-dialog";
 import {
@@ -55,7 +54,7 @@ function openSource(open: OpenPdf): Source {
     name: open.info.name,
     size: open.info.size ?? 0,
     origin: { kind: "document", id: open.info.id },
-    note: wasEdited(open) ? "com o que você preencheu" : null,
+    note: open.isEdited() ? "com o que você preencheu ou anotou" : null,
     piece: () => currentPiece(open),
     facts: () => factsOf(open.pdf),
   };

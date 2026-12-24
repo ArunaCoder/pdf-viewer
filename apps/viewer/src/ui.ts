@@ -4,6 +4,7 @@
 import { ariaShortcut, COMMANDS, type CommandId, commandName, shortcutText } from "./commands";
 import { el, type Props } from "./dom";
 import { type IconName, icon } from "./icons";
+import { isLetter, Typeahead } from "./typeahead";
 
 // ── Foco ────────────────────────────────────────────────────────────────────
 
@@ -310,6 +311,8 @@ export type MenuEntry =
   | {
       label: string;
       icon?: IconName;
+      /** Uma cor no lugar do ícone, quando o item é escolhê-la. */
+      swatch?: string;
       shortcut?: string;
       checked?: boolean;
       /** `choice`: uma entre várias; `toggle`: liga e desliga sozinha. */
@@ -344,8 +347,6 @@ interface OpenMenu {
 
 let openMenu: OpenMenu | null = null;
 
-/** Quanto se espera a próxima letra antes de recomeçar a busca pela inicial. */
-const TYPEAHEAD_MS = 600;
 const MENU_GAP = 6;
 const MENU_MARGIN = 8;
 
@@ -435,25 +436,16 @@ function menuItems(menu: HTMLElement): HTMLButtonElement[] {
 
 /** O teclado que anda no menu. */
 function menuKeys(menu: HTMLElement): (event: KeyboardEvent) => void {
-  let typed = "";
-  let timer = 0;
+  const typeahead = new Typeahead();
   const focusAt = (index: number): void => {
     const items = menuItems(menu);
     items[(index + items.length) % items.length]?.focus();
   };
-  const typeahead = (letter: string): void => {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      typed = "";
-    }, TYPEAHEAD_MS);
-    typed += letter;
-    const items = menuItems(menu);
-    const labels = items.map((item) => plain(item.querySelector(".menu-label")?.textContent ?? ""));
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
-    items[typeaheadIndex(labels, current, plain(typed))]?.focus();
-  };
   return (event) => {
-    const current = menuItems(menu).indexOf(document.activeElement as HTMLButtonElement);
+    const items = menuItems(menu);
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const labels = (): string[] =>
+      items.map((item) => item.querySelector(".menu-label")?.textContent ?? "");
     switch (event.key) {
       case "ArrowDown":
         focusAt(current + 1);
@@ -470,28 +462,9 @@ function menuKeys(menu: HTMLElement): (event: KeyboardEvent) => void {
         focusAt(-1);
         break;
       default:
-        if (event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey) break;
-        typeahead(event.key);
+        if (isLetter(event)) items[typeahead.next(event.key, labels(), current)]?.focus();
     }
   };
-}
-
-/** Sem acento e em minúsculas: "p" acha "Página". */
-function plain(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
-
-/**
- * O item que o texto digitado escolhe, a partir de `current`: o próximo que começa com ele.
- * Repetir a mesma letra anda entre os que começam com ela. `-1` quando nenhum começa.
- */
-export function typeaheadIndex(labels: string[], current: number, typed: string): number {
-  const repeated = typed.length > 1 && [...typed].every((letter) => letter === typed[0]);
-  const query = repeated ? (typed[0] ?? "") : typed;
-  // Com uma letra, o próximo; com a palavra crescendo, o atual ainda serve.
-  const from = query.length === 1 ? current + 1 : Math.max(current, 0);
-  const order = labels.map((_, offset) => (from + offset) % labels.length);
-  return order.find((index) => labels[index]?.startsWith(query)) ?? -1;
 }
 
 type Choose = (entry: MenuAction, event: MouseEvent) => void;
@@ -522,6 +495,13 @@ function menuGroups(entries: MenuEntry[], choose: Choose): HTMLElement[] {
   return rows;
 }
 
+function menuMark({ icon: name, swatch }: MenuAction): Element {
+  if (name) return icon(name, 16);
+  const mark = el("span", { class: swatch === undefined ? "menu-gap" : "menu-swatch" });
+  if (swatch !== undefined) mark.style.setProperty("--swatch", swatch);
+  return mark;
+}
+
 function menuItem(entry: MenuAction, choose: Choose): HTMLButtonElement {
   const attrs: Record<string, string> = { type: "button", role: "menuitem", tabindex: "-1" };
   if (entry.checked !== undefined) {
@@ -538,7 +518,7 @@ function menuItem(entry: MenuAction, choose: Choose): HTMLButtonElement {
     },
     [
       el("span", { class: "menu-check" }, [entry.checked ? icon("check", 15) : null]),
-      entry.icon ? icon(entry.icon, 16) : el("span", { class: "menu-gap" }),
+      menuMark(entry),
       el("span", { class: "menu-label", text: entry.label }),
       entry.shortcut ? el("kbd", { class: "menu-shortcut", text: entry.shortcut }) : null,
     ],

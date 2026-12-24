@@ -21,6 +21,28 @@ export type FormField = { name: string; rect: Rect } & (
   | { kind: "signature" }
 );
 
+/** Uma anotação feita noutro leitor. */
+export interface MarkSpec {
+  subtype: "Highlight" | "StrikeOut" | "Text" | "FreeText" | "Square" | "Ink";
+  rect: Rect;
+  text?: string;
+  author?: string;
+  /** A data do PDF: `D:20260302100000-03'00'`. */
+  date?: string;
+  /** De 0 a 1. */
+  color?: [number, number, number];
+  /** Como as respostas a citam. */
+  key?: string;
+  /** A `key` da anotação da mesma página que esta responde. */
+  replyTo?: string;
+  /** O parecer que a resposta dá: "Accepted", "Rejected"… */
+  state?: string;
+  /** Os bits de `/F`; 2 esconde. */
+  flags?: number;
+  /** Malformada: os pontos que dizem a forma dela faltam, ou a lista deles está vazia. */
+  shape?: "missing" | "empty";
+}
+
 export interface PageSpec {
   /** Em pontos; A4 retrato quando ausente. */
   size?: [width: number, height: number];
@@ -29,6 +51,8 @@ export interface PageSpec {
   fields?: FormField[];
   /** Comentários (nota adesiva) ancorados na página; `icon` e `date` como o PDF os escreve. */
   notes?: Array<{ rect: Rect; text: string; icon?: string; date?: string }>;
+  /** Anotações de vários tipos, com respostas. */
+  marks?: MarkSpec[];
   /** Clipes de arquivo desenhados na página. */
   clips?: Array<{ rect: Rect; name: string }>;
   /** A árvore cita a página, mas ela não está no arquivo: ninguém consegue lê-la. */
@@ -41,8 +65,10 @@ export interface PageSpec {
 
 export interface OutlineEntry {
   title: string;
-  /** A página a que o item leva, ou `url`, o endereço de fora. */
+  /** Sem página nem `url`, o endereço de fora, o item é só um título. */
   page?: number;
+  /** A altura do destino na página, na régua do PDF; sem ela, a página inteira. */
+  top?: number;
   url?: string;
   children?: OutlineEntry[];
 }
@@ -50,9 +76,19 @@ export interface OutlineEntry {
 export interface PdfSpec {
   pages: PageSpec[];
   outline?: OutlineEntry[];
+  /** O que o documento pede para mostrar ao abrir, por exemplo `UseOutlines`. */
+  pageMode?: string;
+  /** A disposição das páginas que ele pede, por exemplo `TwoPageLeft`. */
+  pageLayout?: string;
+  /** O que ele pede para fazer ao abrir: ir a uma página, ou a ação já escrita. */
+  openAction?: { page: number } | string;
   /** O dicionário `/PageLabels` já escrito, por exemplo `<< /Nums [0 << /S /r >>] >>`. */
   pageLabels?: string;
   title?: string;
+  /** Os metadados XMP, como eles vão no arquivo. */
+  xmp?: string;
+  /** Mais entradas do catálogo, já escritas, por exemplo `/Lang (pt-BR)`. */
+  catalog?: string;
   /** Os nomes dos arquivos anexados ao documento. */
   attachments?: string[];
   /** Traz uma camada que o próprio documento manda esconder. */
@@ -163,12 +199,59 @@ function documentEntries(table: ObjectTable, spec: PdfSpec): string[] {
     const layer = table.add("<< /Type /OCG /Name (Rascunho) >>");
     parts.push(`/OCProperties << /OCGs [${layer} 0 R] /D << /OFF [${layer} 0 R] >> >>`);
   }
+  if (spec.xmp) {
+    parts.push(`/Metadata ${table.add(stream(spec.xmp, "/Type /Metadata /Subtype /XML"))} 0 R`);
+  }
+  if (spec.catalog) parts.push(spec.catalog);
+  return parts;
+}
+
+/** O que `spec` põe no catálogo sobre como o documento se abre. */
+function openingEntries(spec: PdfSpec, pageIds: number[]): string[] {
+  const parts: string[] = [];
+  if (spec.pageMode) parts.push(`/PageMode /${spec.pageMode}`);
+  if (spec.pageLayout) parts.push(`/PageLayout /${spec.pageLayout}`);
+  if (typeof spec.openAction === "string") parts.push(`/OpenAction ${spec.openAction}`);
+  else if (spec.openAction) {
+    parts.push(`/OpenAction [${pageIds[spec.openAction.page - 1]} 0 R /XYZ null null 4]`);
+  }
   return parts;
 }
 
 function clipBody(table: ObjectTable, clip: { rect: Rect; name: string }): string {
   const spec = embeddedFile(table, clip.name);
   return `<< /Type /Annot /Subtype /FileAttachment /Name /Paperclip /Rect ${rectangle(clip.rect)} /FS ${spec} 0 R >>`;
+}
+
+function markIds(table: ObjectTable, marks: MarkSpec[]): number[] {
+  const ids = marks.map(() => table.reserve());
+  marks.forEach((mark, index) => {
+    const parent = marks.findIndex(({ key }) => key !== undefined && key === mark.replyTo);
+    const reply = parent < 0 ? "" : `/IRT ${ids[parent]} 0 R /RT /R`;
+    table.set(ids[index] ?? 0, `<< ${markBody(mark)} ${reply} >>`);
+  });
+  return ids;
+}
+
+function markBody(mark: MarkSpec): string {
+  const { text = "", author = "Ana", date = "D:20260302100000-03'00'", flags = 4 } = mark;
+  const { x, y, width, height } = mark.rect;
+  const [left, right, top] = [x, x + width, y + height];
+  const parts = [
+    `/Type /Annot /Subtype /${mark.subtype} /Rect ${rectangle(mark.rect)} /F ${flags}`,
+    `/T ${literal(author)} /Contents ${literal(text)} /M (${date}) /DA (/F1 12 Tf 0 g)`,
+  ];
+  if (mark.color) parts.push(`/C [${mark.color.join(" ")}]`);
+  const { subtype, shape } = mark;
+  if (!shape && (subtype === "Highlight" || subtype === "StrikeOut")) {
+    parts.push(`/QuadPoints [${[left, top, right, top, left, y, right, y].join(" ")}]`);
+  }
+  if (subtype === "Ink" && shape !== "missing") {
+    const points = shape === "empty" ? [] : [x, y, right, top, right, y];
+    parts.push(`/InkList [[${points.join(" ")}]]`);
+  }
+  if (mark.state) parts.push(`/StateModel (Review) /State (${mark.state})`);
+  return parts.join(" ");
 }
 
 function outlineLevel(
@@ -179,13 +262,12 @@ function outlineLevel(
 ): { first: number; last: number } {
   const ids = entries.map(() => table.reserve());
   entries.forEach((entry, index) => {
-    const parts = [
-      `/Title ${literal(entry.title)}`,
-      `/Parent ${parent} 0 R`,
-      entry.url === undefined
-        ? `/Dest [${pageIds[(entry.page ?? 1) - 1]} 0 R /Fit]`
-        : `/A << /S /URI /URI ${literal(entry.url)} >>`,
-    ];
+    const parts = [`/Title ${literal(entry.title)}`, `/Parent ${parent} 0 R`];
+    if (entry.page !== undefined) {
+      const kind = entry.top === undefined ? "/Fit" : `/XYZ 0 ${entry.top} null`;
+      parts.push(`/Dest [${pageIds[entry.page - 1]} 0 R ${kind}]`);
+    }
+    if (entry.url !== undefined) parts.push(`/A << /S /URI /URI ${literal(entry.url)} >>`);
     if (index > 0) parts.push(`/Prev ${ids[index - 1]} 0 R`);
     if (index < ids.length - 1) parts.push(`/Next ${ids[index + 1]} 0 R`);
     const own = ids[index] ?? 0;
@@ -252,6 +334,7 @@ export function buildPdf(spec: PdfSpec): Buffer {
       ...fields,
       ...(page.links ?? []).map((link) => table.add(linkBody(link, pageIds))),
       ...(page.clips ?? []).map((clip) => table.add(clipBody(table, clip))),
+      ...markIds(table, page.marks ?? []),
       ...(page.notes ?? []).map((note) =>
         table.add(
           `<< /Type /Annot /Subtype /Text /Name /${note.icon ?? "Note"} /T (Ana) /M (${note.date ?? "D:20260302100000-03'00'"}) /Rect ${rectangle(note.rect)} /Contents ${literal(note.text)} >>`,
@@ -265,7 +348,11 @@ export function buildPdf(spec: PdfSpec): Buffer {
   });
   const kids = pageIds.map((id, index) => `${spec.pages[index]?.missing ? 9999 : id} 0 R`);
   table.set(tree, `<< /Type /Pages /Count ${pageIds.length} /Kids [${kids.join(" ")}] >>`);
-  const parts = [`/Type /Catalog /Pages ${tree} 0 R`, ...documentEntries(table, spec)];
+  const parts = [
+    `/Type /Catalog /Pages ${tree} 0 R`,
+    ...documentEntries(table, spec),
+    ...openingEntries(spec, pageIds),
+  ];
   if (spec.outline && spec.outline.length > 0) {
     const outline = table.reserve();
     const { first, last } = outlineLevel(table, spec.outline, outline, pageIds);

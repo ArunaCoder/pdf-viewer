@@ -17,11 +17,15 @@ export class ViewportFit {
   private timer = 0;
   private hidden = true;
 
-  /** `scaleValue` é o zoom escolhido na aba, aplicado ou à espera de ela aparecer. */
+  /**
+   * `scaleValue` é o zoom escolhido na aba, aplicado ou à espera de ela aparecer. `busy` diz se
+   * redesenhar as páginas agora atrapalha a pessoa: o ajuste espera.
+   */
   constructor(
     private readonly container: HTMLElement,
     private readonly viewer: PDFViewer,
     private readonly scaleValue: () => string,
+    private readonly busy: () => boolean,
     /** A aba apareceu, já com o zoom certo, ou saiu da tela. */
     private readonly turned: (visible: boolean) => void,
   ) {
@@ -54,6 +58,10 @@ export class ViewportFit {
       this.turned(true);
       return;
     }
+    this.refitSoon();
+  }
+
+  private refitSoon(): void {
     this.timer ||= window.setTimeout(() => {
       this.timer = 0;
       this.refit();
@@ -62,6 +70,10 @@ export class ViewportFit {
 
   private refit(): void {
     if (this.container.clientWidth === 0 || this.viewer.pagesCount === 0) return;
+    if (this.busy()) {
+      this.refitSoon();
+      return;
+    }
     const value = this.scaleValue();
     if (isFit(value) || this.viewer.currentScaleValue !== value) this.apply();
     // Com zoom fixo nada muda de tamanho, mas podem ter entrado páginas na área visível.

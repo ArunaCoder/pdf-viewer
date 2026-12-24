@@ -1,14 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  button,
-  closeMenu,
-  type MenuEntry,
-  showMenu,
-  toast,
-  typeaheadIndex,
-  withProgress,
-} from "./ui";
+import { button, closeMenu, type MenuEntry, showMenu, toast, withProgress } from "./ui";
 
 // O happy-dom não tem a Popover API; a camada em que o aviso aparece é conferida no navegador.
 HTMLElement.prototype.showPopover = () => undefined;
@@ -16,25 +8,6 @@ HTMLElement.prototype.showPopover = () => undefined;
 beforeEach(() => {
   closeMenu();
   for (const node of document.querySelectorAll(".toast")) node.remove();
-});
-
-describe("busca pela inicial no menu", () => {
-  const labels = ["abrir pdf…", "propriedades", "pares a esquerda", "tela cheia"];
-
-  it("a mesma letra anda entre os que começam com ela", () => {
-    expect(typeaheadIndex(labels, 0, "p")).toBe(1);
-    expect(typeaheadIndex(labels, 1, "p")).toBe(2);
-    expect(typeaheadIndex(labels, 2, "pp")).toBe(1);
-  });
-
-  it("a palavra crescendo continua no item em que já está", () => {
-    expect(typeaheadIndex(labels, 1, "pr")).toBe(1);
-    expect(typeaheadIndex(labels, 1, "pa")).toBe(2);
-  });
-
-  it("sem nenhum que comece assim, não escolhe", () => {
-    expect(typeaheadIndex(labels, 0, "z")).toBe(-1);
-  });
 });
 
 describe("menu", () => {

@@ -20,6 +20,7 @@
 
 mod about;
 mod assembly;
+mod bookmarks;
 mod closing;
 mod default_app;
 mod diagnostics;
@@ -28,6 +29,7 @@ mod error;
 mod failure;
 mod file_version;
 mod fs_ops;
+mod image_file;
 mod ipc;
 mod links;
 mod logger;

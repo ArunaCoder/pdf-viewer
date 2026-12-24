@@ -5,7 +5,18 @@
 import type { Settings } from "./settings";
 
 export const DEFAULT_SETTINGS: Settings = {
+  annotation: {
+    author: "",
+    drawingColor: "#d41111",
+    drawingOpacity: 100,
+    drawingSize: 3,
+    highlightColor: "#ffec5c",
+    highlightSize: 12,
+    textColor: "#000000",
+    textSize: 14,
+  },
   appearance: {
+    sidebarWidth: 248,
     theme: "system",
   },
   attachments: {
@@ -30,3 +41,6 @@ export const DEFAULT_SETTINGS: Settings = {
     check: true,
   },
 };
+
+/** A faixa que a largura da barra lateral aceita, em pixels. */
+export const SIDEBAR_WIDTH = { min: 200, max: 420 };

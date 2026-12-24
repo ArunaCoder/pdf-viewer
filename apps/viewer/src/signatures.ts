@@ -82,6 +82,11 @@ export class SignatureNotice {
     this.icon.replaceChildren(icon(LEVEL_ICONS[level], 18));
   }
 
+  /** O que se sabe das assinaturas agora, conferidas ou não; `null` se não há nenhuma. */
+  get summary(): string | null {
+    return this.text.textContent || null;
+  }
+
   private nameButton(label: string): void {
     const text = this.details.querySelector("span");
     if (text) text.textContent = label;

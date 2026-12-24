@@ -11,6 +11,7 @@ use super::dto::{DocumentInfo, RecentDto, RecentStateDto, Reopened, SavedFile, S
 use super::{blocking, file_dialog, state_of};
 use crate::documents::{DocumentId, OpenDocument, Source, display_name};
 use crate::error::{IpcError, IpcErrorCode};
+use crate::image_file;
 use crate::links;
 use crate::reading::ReadingView;
 use crate::recent::RecentId;
@@ -81,16 +82,10 @@ pub async fn open_recent<R: Runtime>(recent_id: RecentId, app: AppHandle<R>) -> 
     blocking(move || state_of(&app).open_path(&app, &recent_path(&app, recent_id)?)).await
 }
 
-/// Tira um item da lista de recentes.
+/// Tira um item da lista de recentes, e com ele o que o app guarda desse documento.
 #[tauri::command]
 pub async fn remove_recent<R: Runtime>(recent_id: RecentId, app: AppHandle<R>) -> Result<(), IpcError> {
-    blocking(move || {
-        state_of(&app)
-            .recent()?
-            .remove(recent_id)
-            .map_err(|error| IpcError::io("saving the recent files list", &error))
-    })
-    .await
+    blocking(move || state_of(&app).forget_recent(recent_id)).await
 }
 
 /// Esvazia a lista de recentes, e com ela tudo o que o app guarda sobre a leitura.
@@ -128,6 +123,23 @@ pub async fn document_bytes<R: Runtime>(document_id: DocumentId, app: AppHandle<
         let document = state.documents.get(document_id)?;
         state.session()?.loading(document_id);
         Ok(Response::new(document.bytes.to_vec()))
+    })
+    .await
+}
+
+/// O seletor nativo da imagem a pôr na página, e os bytes dela, conferidos; nenhum byte se a
+/// pessoa desistir.
+#[tauri::command]
+pub async fn pick_image<R: Runtime>(app: AppHandle<R>) -> Result<Response, IpcError> {
+    blocking(move || {
+        let picked = file_dialog(&app, "Inserir imagem")
+            .add_filter("Imagens", image_file::EXTENSIONS)
+            .blocking_pick_file();
+        let bytes = match picked.and_then(|path| path.into_path().ok()) {
+            Some(path) => image_file::read_image(&path)?,
+            None => Vec::new(),
+        };
+        Ok(Response::new(bytes))
     })
     .await
 }

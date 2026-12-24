@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { FindState } from "./document-find";
 import type { ViewState } from "./document-view";
 import { Toolbar, type ToolbarActions, type ToolbarView } from "./toolbar";
 import { closeMenu } from "./ui";
@@ -11,6 +12,14 @@ vi.mock("./pdfjs", () => ({
     SpreadMode: { NONE: 0, ODD: 1, EVEN: 2 },
   },
 }));
+
+const NO_SEARCH: FindState = {
+  query: "",
+  status: "idle",
+  current: 0,
+  total: 0,
+  searching: false,
+};
 
 function viewWith(changes: Partial<ViewState> = {}) {
   const state: ViewState = {
@@ -32,20 +41,31 @@ function viewWith(changes: Partial<ViewState> = {}) {
     canSave: false,
     signed: false,
     canGoBack: false,
+    annotating: false,
+    bookmarked: false,
     canGoForward: false,
     pageLabel: null,
     hasText: null,
-    find: { query: "", status: "idle", current: 0, total: 0 },
+    sidebarSection: "pages",
+    find: NO_SEARCH,
     ...changes,
   };
   return {
     state,
     info: { id: 1, name: "livro.pdf", path: "C:\\livro.pdf", size: 10, parentId: null, view: null },
-    findOptions: { caseSensitive: false, entireWord: false },
+    findOptions: {
+      caseSensitive: false,
+      matchDiacritics: false,
+      entireWord: false,
+      highlightAll: true,
+    },
     clearFind: vi.fn(),
     find: vi.fn(),
     focus: vi.fn(),
+    focusMatches: vi.fn(),
     goBack: vi.fn(),
+    toggleAnnotations: vi.fn(),
+    toggleBookmark: vi.fn(),
     goForward: vi.fn(),
     goToLabel: vi.fn((text: string) => text === "iv"),
     nextPage: vi.fn(),
@@ -53,12 +73,14 @@ function viewWith(changes: Partial<ViewState> = {}) {
     properties: vi.fn(),
     rotate: vi.fn(),
     setDrawer: vi.fn(),
+    setFindOption: vi.fn(),
     setNightMode: vi.fn(),
     setScale: vi.fn(),
     setScrollMode: vi.fn(),
     setSidebar: vi.fn(),
     setSpreadMode: vi.fn(),
     showSignatures: vi.fn(),
+    toggleMatches: vi.fn(),
     zoomIn: vi.fn(),
     zoomOut: vi.fn(),
   };
@@ -163,6 +185,61 @@ describe("busca", () => {
     toolbar.focusSearch();
     expect(status(toolbar.root)?.textContent).toBe("");
   });
+
+  it("o leitor de tela ouve a posição, e só com a contagem fechada", () => {
+    const find: FindState = {
+      query: "limite",
+      status: "found",
+      current: 1,
+      total: 7,
+      searching: true,
+    };
+    const view = viewWith({ find });
+    const { toolbar } = mount(view);
+    const spoken = () => toolbar.root.querySelector(".visually-hidden")?.textContent;
+    expect(spoken(), "a cada página procurada, a contagem ainda muda").toBe("");
+    find.searching = false;
+    toolbar.render();
+    expect(spoken()).toBe("Ocorrência 1 de 7");
+    find.current = 2;
+    toolbar.render();
+    expect(spoken()).toBe("Ocorrência 2 de 7");
+  });
+
+  it("as opções do pdf.js estão no menu, ligadas como a aba as tem", () => {
+    const view = viewWith();
+    const { named } = mount(view);
+    named("Opções de busca").click();
+    const items = [...document.querySelectorAll<HTMLButtonElement>(".menu .menu-item")];
+    expect(
+      items.map((item) => [
+        item.querySelector(".menu-label")?.textContent,
+        item.getAttribute("aria-checked"),
+      ]),
+    ).toEqual([
+      ["Diferenciar maiúsculas", "false"],
+      ["Diferenciar acentos", "false"],
+      ["Palavras inteiras", "false"],
+      ["Destacar todas", "true"],
+    ]);
+    items[1]?.click();
+    expect(view.setFindOption).toHaveBeenCalledWith("matchDiacritics", true);
+  });
+
+  it("o botão da lista diz se ela está à vista", () => {
+    const view = viewWith();
+    const { toolbar, named } = mount(view);
+    const list = named("Lista de ocorrências");
+    list.click();
+    expect(view.toggleMatches).toHaveBeenCalledOnce();
+    expect(list.getAttribute("aria-pressed")).toBe("false");
+    view.state.sidebarSection = "matches";
+    toolbar.render();
+    expect(list.getAttribute("aria-pressed")).toBe("true");
+    view.state.sidebarShown = false;
+    toolbar.render();
+    expect(list.getAttribute("aria-pressed"), "com a barra fechada, não").toBe("false");
+  });
 });
 
 it("imprimir está na barra e no menu, e só age com o documento lido", () => {
@@ -225,7 +302,14 @@ it("buscar o trecho escolhido na página é como digitá-lo", () => {
 it("cada aba mostra a busca dela", () => {
   const { toolbar, find } = mount(viewWith());
   const field = find<HTMLInputElement>(".search-input");
-  toolbar.bind(viewWith({ find: { query: "limite ", status: "found", current: 1, total: 2 } }));
+  const search: FindState = {
+    ...NO_SEARCH,
+    query: "limite ",
+    status: "found",
+    current: 1,
+    total: 2,
+  };
+  toolbar.bind(viewWith({ find: search }));
   expect([field.value, find(".search-count").textContent]).toEqual(["limite ", "1 de 2"]);
   toolbar.bind(viewWith());
   expect([field.value, find(".search-count").textContent]).toEqual(["", ""]);

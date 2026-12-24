@@ -3,10 +3,16 @@
 // O pdf.js desenha e busca; o Rust lê os anexos. Os dois leem os mesmos bytes, e por isso
 // a senha que o usuário dá ao pdf.js é repassada ao Rust quando o painel pede a lista.
 
+import { AnnotationBar } from "./annotation-bar";
+import { HIGHLIGHT_COLORS } from "./annotation-style";
+import { Annotator } from "./annotations";
 import type { OpenPdf } from "./assembly";
 import { AttachmentsPanel } from "./attachments";
+import { Bookmarks } from "./bookmarks";
+import { CommentSource } from "./comment-source";
+import { CommentsPanel } from "./comments-panel";
 import { copyDocumentText } from "./copy";
-import { askPassword, showProperties } from "./dialogs";
+import { askPassword } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
 import { el } from "./dom";
@@ -30,10 +36,13 @@ import {
   verifySignatures,
 } from "./ipc";
 import { linkText } from "./link-text";
+import { MarkSpotlight } from "./mark-spotlight";
 import { linkEventBus, Navigation } from "./navigation";
+import { NO_WISHES, openingWishes } from "./opening-wishes";
 import { watchPageFailures } from "./page-failures";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import { isInternalLink } from "./page-link";
+import { heightInArea } from "./page-point";
 import {
   createL10n,
   type EventBus,
@@ -47,11 +56,13 @@ import {
   viewerLib,
 } from "./pdfjs";
 import { printDocument } from "./print";
+import { showProperties } from "./properties";
 import { ReadingMemory } from "./reading-memory";
 import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
 import { settings } from "./settings";
-import { Sidebar } from "./sidebar";
+import { Sidebar, type SidebarHost } from "./sidebar";
+import { MATCHES } from "./sidebar-sections";
 import type { SignatureReading } from "./signature-notes";
 import { SignatureNotice, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
@@ -75,6 +86,8 @@ export interface ViewState {
   sidebarOpen: boolean;
   /** A barra lateral está à vista. */
   sidebarShown: boolean;
+  /** O `id` da seção que a barra lateral mostra, ou mostraria se estivesse aberta. */
+  sidebarSection: string | null;
   drawerOpen: boolean;
   nightMode: boolean;
   attachmentCount: number | null;
@@ -83,6 +96,10 @@ export interface ViewState {
   modified: boolean;
   /** Se há o que salvar: alteração por salvar, ou que só está numa cópia. */
   canSave: boolean;
+  /** A barra de anotação está aberta. */
+  annotating: boolean;
+  /** A página em leitura tem um marcador da pessoa. */
+  bookmarked: boolean;
   /** O documento tem assinatura digital que o app conseguiu ler. */
   signed: boolean;
   /** `false` quando o documento parece digitalizado; `null` enquanto não se sabe. */
@@ -103,6 +120,7 @@ export class DocumentView {
   readonly state: ViewState;
   readonly findOptions: FindOptions;
   readonly saver: DocumentSaver;
+  readonly annotator: Annotator;
   private readonly container: HTMLDivElement;
   private readonly area: FormArea;
   private readonly eventBus: EventBus;
@@ -114,9 +132,16 @@ export class DocumentView {
   private readonly gestures: Gestures;
   private readonly memory: ReadingMemory;
   private readonly l10n = createL10n();
-  private readonly panel: AttachmentsPanel;
+  readonly panel: AttachmentsPanel;
   private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
+  private readonly annotationBar: AnnotationBar;
+  private readonly spotlight: MarkSpotlight;
+  private readonly bookmarks: Bookmarks;
+  /** Existe a partir da primeira vez em que a seção aparece. */
+  private comments: CommentsPanel | null = null;
+  /** Onde o pdf.js diz ao leitor de tela o que acabou de entrar na página. */
+  private readonly announcer = el("div", { class: "offscreen", attrs: { role: "status" } });
   private readonly signatureNotice = new SignatureNotice(() => void this.showSignatures());
   private signatures: Promise<SignatureReading> = Promise.resolve({
     signatures: [],
@@ -132,6 +157,8 @@ export class DocumentView {
   private loading: Promise<void> | null = null;
   /** Se a pessoa quer o painel lateral, que numa janela estreita começa fechado mesmo assim. */
   private sidebarWanted: boolean;
+  /** Se já se sabe como o painel de anexos fica: a pessoa mexeu nele, agora ou da última vez. */
+  private drawerSettled: boolean;
   /** Se o Rust ainda espera saber que o documento apareceu. */
   private unannounced = true;
   private destroyed = false;
@@ -154,16 +181,21 @@ export class DocumentView {
     });
     this.search = new DocumentFind(this.eventBus, this.linkService, {
       visible: () => this.foreground.active,
-      changed: () => this.host.changed(this),
+      changed: () => {
+        this.sidebar?.searchChanged();
+        this.host.changed(this);
+      },
       firstMatch: () => {
         this.setHasText(true);
         this.navigation.leave();
       },
+      searched: () => this.sidebar?.searchChanged(),
     });
     this.findOptions = this.search.options;
     const { reading } = settings();
     const { view } = info;
     this.sidebarWanted = view?.sidebar ?? reading.sidebar;
+    this.drawerSettled = view !== null;
     this.state = {
       loaded: false,
       page: 1,
@@ -178,12 +210,15 @@ export class DocumentView {
       spreadMode: SPREAD_MODES[view?.spreadMode ?? reading.spreadMode],
       sidebarOpen: this.sidebarWanted && window.innerWidth >= 1100,
       sidebarShown: false,
-      drawerOpen: false,
+      sidebarSection: null,
+      drawerOpen: view?.drawer ?? false,
       nightMode: reading.nightMode,
       attachmentCount: null,
       attachmentsFailed: false,
       modified: false,
       canSave: false,
+      annotating: false,
+      bookmarked: false,
       signed: false,
       hasText: null,
       find: this.search.state,
@@ -196,6 +231,8 @@ export class DocumentView {
       },
       written: () => this.loadSignatures(),
       signed: () => this.signedState(),
+      finishEditing: () => this.annotator.finish(),
+      untouched: () => this.annotator.isPristine(),
     });
     const viewerElement = el("div", { class: "pdfViewer" });
     this.container = el(
@@ -209,6 +246,18 @@ export class DocumentView {
         text: `Abrindo ${info.name}${info.size === null ? "" : ` · ${formatBytes(info.size)}`}`,
       }),
     ]);
+    // A barra nasce antes de haver quem a atenda: o `Annotator` precisa do visualizador, e ele
+    // da página em que a barra está.
+    this.annotationBar = new AnnotationBar({
+      use: (tool) => this.annotator.use(tool),
+      setStyle: (change) => this.annotator.setStyle(change),
+      keepStyle: () => this.annotator.keepStyle(),
+      insertImage: () => this.annotator.insertImage(),
+      undo: () => this.annotator.undo(),
+      redo: () => this.annotator.redo(),
+      remove: () => this.annotator.remove(),
+      close: () => this.closeAnnotations(),
+    });
     this.panel = new AttachmentsPanel(
       { documentId: info.id, openDocument: (opened) => host.openDocument(opened) },
       () => this.setDrawer(false),
@@ -216,11 +265,18 @@ export class DocumentView {
     this.area = formArea([this.container, this.loadingNote]);
     this.root = el("section", { class: "workspace", dataset: { doc: String(info.id) } }, [
       this.sidebarSlot,
-      el("div", { class: "viewer-wrap" }, [this.signatureNotice.root, this.area.root]),
+      el("div", { class: "viewer-wrap" }, [
+        this.signatureNotice.root,
+        this.annotationBar.root,
+        this.area.root,
+        this.announcer,
+      ]),
+      this.panel.announcement,
       this.panel.root,
     ]);
 
-    this.viewer = new viewerLib.PDFViewer({
+    // O `viewerAlert` falta nos tipos do pdf.js, e o literal passado direto seria recusado.
+    const options = {
       container: this.container,
       viewer: viewerElement,
       eventBus: this.eventBus,
@@ -228,13 +284,38 @@ export class DocumentView {
       findController: this.search.controller,
       imageResourcesPath: IMAGE_RESOURCES_PATH,
       l10n: this.l10n,
-    });
+      viewerAlert: this.announcer,
+      annotationEditorHighlightColors: HIGHLIGHT_COLORS,
+    };
+    this.viewer = new viewerLib.PDFViewer(options);
+    this.annotator = new Annotator(
+      this.eventBus,
+      this.viewer,
+      this.container,
+      {
+        name: info.name,
+        changed: () => this.renderAnnotations(),
+        touched: () => {
+          this.saver.touch();
+          this.comments?.changed();
+        },
+        undone: () => {
+          this.saver.undone();
+          this.comments?.changed();
+        },
+        quietly: (work) => this.saver.quietly(work),
+        focusDocument: () => this.focus(),
+      },
+      this.lifetime.signal,
+    );
     this.linkService.setViewer(this.viewer);
     void this.l10n.translate(this.container);
+    void this.l10n.translate(this.announcer);
     this.fit = new ViewportFit(
       this.container,
       this.viewer,
       () => this.state.scaleValue,
+      () => this.annotator.isBusy,
       (visible) => (visible ? this.memory.resume() : this.leftScreen()),
     );
     this.gestures = new Gestures(this.container, this.viewer);
@@ -242,6 +323,19 @@ export class DocumentView {
       this.state.canGoBack = this.navigation.canGoBack;
       this.state.canGoForward = this.navigation.canGoForward;
       this.host.changed(this);
+    });
+    this.spotlight = new MarkSpotlight(this.viewer, this.navigation, this.container);
+    this.bookmarks = new Bookmarks({
+      documentId: info.id,
+      attached: info.path === null,
+      pages: () => this.state.pages,
+      pageName: (page) => this.pageName(page),
+      goToPage: (page) => this.goToPage(page),
+      reveal: () => {
+        this.setSidebar(true);
+        this.sidebar?.sections.show("outline");
+      },
+      changed: () => this.renderBookmarked(),
     });
     this.memory = new ReadingMemory(info, this.viewer, this.navigation, () => this.readingView());
     this.wireEvents();
@@ -281,14 +375,18 @@ export class DocumentView {
         });
       };
       const pdf = await task.promise;
+      const wishes = this.info.view ? NO_WISHES : await openingWishes(pdf);
       if (this.destroyed) {
         void pdf.loadingTask.destroy();
         return;
       }
       this.pdf = pdf;
       this.saver.attach(pdf);
+      if (wishes.page !== null) this.memory.startAt(wishes.page);
+      this.state.spreadMode = wishes.spreadMode ?? this.state.spreadMode;
       watchPageFailures(pdf, this.viewer, this.eventBus);
       this.viewer.setDocument(pdf);
+      void this.annotator.attach(pdf);
       // A primeira página ilegível falha aqui, depois de o documento já ter sido aceito.
       this.viewer.pagesPromise?.catch((error: unknown) => {
         if (!this.destroyed) this.showLoadError(error);
@@ -297,17 +395,42 @@ export class DocumentView {
       this.state.pages = pdf.numPages;
       this.state.loaded = true;
       this.loadingNote.remove();
-      this.sidebar = new Sidebar(pdf, {
+      const host: SidebarHost = {
         goToPage: (page) => this.goToPage(page),
-        goToDestination: (dest) => void this.linkService.goToDestination(dest as string),
+        goToDestination: (dest) => this.linkService.goToDestination(dest as string),
         openLink: (url, label) => void this.openLink(url, label),
+        heightOf: (point) => heightInArea(this.container, this.viewer, point),
+        search: this.search,
+        hasText: () => this.state.hasText,
+        pageName: (page) => this.pageName(page),
+        goToMatch: (index) => this.goToMatch(index),
+        sectionChanged: (id) => {
+          this.state.sidebarSection = id;
+          this.host.changed(this);
+        },
         // O visualizador solta os dados da página, se não a estiver mostrando.
         thumbnailRendered: (pageNumber, pdfPage) =>
           this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
+      };
+      this.sidebar = new Sidebar(pdf, host, this.bookmarks.root);
+      this.sidebar.sections.add({
+        id: "comments",
+        label: "Comentários",
+        icon: "comment",
+        create: (panel) => {
+          this.comments = new CommentsPanel(new CommentSource(pdf, this.annotator), {
+            pageName: (page) => this.pageName(page),
+            show: (mark) => this.spotlight.show(mark),
+          });
+          panel.append(this.comments.root);
+          return this.comments;
+        },
       });
       this.sidebarSlot.append(this.sidebar.root);
+      if (this.search.state.status !== "idle") this.sidebar.searchStarted();
       this.sidebar.setOpen(this.state.sidebarShown);
       this.host.changed(this);
+      void this.bookmarks.load();
       if (this.container.clientWidth === 0) this.announce();
       else void this.viewer.onePageRendered.then(() => this.announce());
       void this.loadAttachments();
@@ -344,6 +467,8 @@ export class DocumentView {
     this.pageLabels = labels;
     this.viewer.setPageLabels(labels);
     this.sidebar?.setLabels(labels);
+    this.bookmarks.renamePages();
+    this.comments?.renamePages();
     this.state.pageLabel = labelOf(labels, this.state.page);
     this.host.changed(this);
   }
@@ -361,6 +486,7 @@ export class DocumentView {
   /** O leitor de tela, que não vê a página, fica sabendo que não há texto nela. */
   private setHasText(found: boolean): void {
     this.state.hasText = found;
+    this.sidebar?.searchChanged();
     if (found) this.container.removeAttribute("aria-description");
     else {
       this.container.setAttribute(
@@ -377,8 +503,12 @@ export class DocumentView {
       this.panel.setListing(listing);
       this.state.attachmentCount = listing.attachments.length;
       this.state.attachmentsFailed = listing.incomplete && listing.attachments.length === 0;
-      if (listing.attachments.length > 0 && settings().attachments.notice) {
-        const count = listing.attachments.length;
+      const count = listing.attachments.length;
+      if (listing.openPanel && count > 0 && !this.drawerSettled) {
+        this.setDrawer(true);
+        this.panel.announceOpening();
+      }
+      if (count > 0 && !this.state.drawerOpen && settings().attachments.notice) {
         this.dismissNotice = toast(
           "info",
           `${this.info.name} tem ${count === 1 ? "1 anexo" : `${count} anexos`}.`,
@@ -504,6 +634,7 @@ export class DocumentView {
       scrollMode: modeName(SCROLL_MODES, scrollMode),
       spreadMode: modeName(SPREAD_MODES, spreadMode),
       sidebar: this.sidebarWanted,
+      drawer: this.state.drawerOpen,
     };
   }
 
@@ -526,8 +657,10 @@ export class DocumentView {
       this.state.page = pageNumber;
       this.state.pageLabel = labelOf(this.pageLabels, pageNumber);
       this.sidebar?.markCurrent(pageNumber);
+      this.bookmarks.setPage(pageNumber);
       this.host.changed(this);
     });
+    bus.on("updateviewarea", () => this.sidebar?.readingMoved());
     bus.on("scalechanging", ({ scale, presetValue }: { scale: number; presetValue?: string }) => {
       this.state.scale = scale;
       this.state.scaleValue = presetValue ?? String(scale);
@@ -607,6 +740,7 @@ export class DocumentView {
   /** A aba veio para a frente ou saiu dela. */
   setShown(shown: boolean): void {
     this.root.classList.toggle("active", shown);
+    this.annotator.setActive(shown);
     this.foreground.set(shown);
     if (shown) this.search.resume();
   }
@@ -675,11 +809,99 @@ export class DocumentView {
   }
 
   find(query: string, options: { again: boolean; previous: boolean }): void {
-    this.search.run(query, options);
+    this.withSearch(() => this.search.run(query, options));
   }
 
   clearFind(): void {
-    this.search.clear();
+    this.withSearch(() => this.search.clear());
+  }
+
+  setFindOption(name: keyof FindOptions, value: boolean): void {
+    this.search.setOption(name, value);
+  }
+
+  /** Faz `change` na busca, e a barra lateral mostra as ocorrências enquanto houver uma. */
+  private withSearch(change: () => void): void {
+    const before = this.search.state.status === "idle";
+    change();
+    const after = this.search.state.status === "idle";
+    if (after && !before) this.sidebar?.searchCleared();
+    // No documento digitalizado não há o que listar, e a barra diz isso.
+    else if (before && !after && this.state.hasText !== false) this.sidebar?.searchStarted();
+  }
+
+  private goToMatch(index: number): void {
+    const match = this.search.results.at(index);
+    if (match && match.page + 1 !== this.state.page) this.navigation.leave();
+    this.search.goTo(index);
+  }
+
+  /** Abre a barra lateral na lista de ocorrências, ou a fecha, se é a lista que está à vista. */
+  toggleMatches(): void {
+    const shown = this.state.sidebarShown && this.state.sidebarSection === MATCHES;
+    if (!shown) this.sidebar?.sections.show(MATCHES);
+    this.setSidebar(!shown);
+  }
+
+  /** Leva o foco à lista de ocorrências, se houver alguma. */
+  focusMatches(): void {
+    if (this.search.results.total === 0) return;
+    if (!this.state.sidebarShown) this.setSidebar(true);
+    this.sidebar?.focusMatches();
+  }
+
+  /** O número que o documento dá à página ou, na falta dele, o da posição. */
+  private pageName(page: number): string {
+    return labelOf(this.pageLabels, page) ?? String(page);
+  }
+
+  // ── Marcadores ────────────────────────────────────────────────────────────
+
+  /** Marca a página em leitura ou tira o marcador dela. */
+  toggleBookmark(): void {
+    if (this.state.loaded) void this.bookmarks.toggle();
+  }
+
+  /** O que o app lembrava da leitura foi apagado. */
+  async historyChanged(): Promise<void> {
+    await this.bookmarks.historyChanged();
+  }
+
+  private renderBookmarked(): void {
+    // Ao nascer, a lista avisa antes de a aba a ter.
+    const bookmarked = this.bookmarks?.has(this.state.page) === true;
+    if (bookmarked === this.state.bookmarked) return;
+    this.state.bookmarked = bookmarked;
+    this.host.changed(this);
+  }
+
+  // ── Anotações ─────────────────────────────────────────────────────────────
+
+  /** Abre a barra de anotação ou a fecha; aberta pelo teclado, o foco vai para ela. */
+  toggleAnnotations({ byKeyboard = false } = {}): void {
+    if (this.state.annotating) {
+      this.closeAnnotations();
+      return;
+    }
+    void this.annotator.toggle();
+    if (byKeyboard && this.state.annotating) this.annotationBar.focus();
+  }
+
+  private closeAnnotations(): void {
+    this.focus();
+    this.annotator.close();
+  }
+
+  /** O atalho de realçar: a seleção, se houver, ou a ferramenta para fazê-la. */
+  highlight(): void {
+    if (this.annotator.hasTextSelection) void this.annotator.highlight();
+    else void this.annotator.use("highlight");
+  }
+
+  private renderAnnotations(): void {
+    this.state.annotating = this.annotator.state.tool !== null;
+    this.annotationBar.render(this.annotator.state, { textless: this.state.hasText === false });
+    this.host.changed(this);
   }
 
   /** Copia o texto do documento inteiro, inclusive o das páginas ainda não desenhadas. */
@@ -710,6 +932,8 @@ export class DocumentView {
     // Com a gaveta aberta, o convite para abri-la sobra.
     if (open) this.dismissNotice?.();
     this.state.drawerOpen = open;
+    this.drawerSettled = true;
+    this.memory.changed();
     this.applyLayout();
   }
 
@@ -740,8 +964,13 @@ export class DocumentView {
   }
 
   async properties(): Promise<void> {
-    const { name, path, size } = this.info;
-    if (this.pdf && size !== null) await showProperties(this.pdf, name, path, size);
+    const { pdf, info } = this;
+    const { name, path, size } = info;
+    if (!pdf || size === null) return;
+    const password = this.password !== null;
+    // Depois da leitura, a faixa já diz o que se sabe: o que se leu, ou o que se conferiu.
+    const signatures = this.signatures.then(() => this.signatureNotice.summary);
+    await showProperties({ pdf, name, path, size, password, signatures });
   }
 
   /** Seleciona o documento inteiro, com as páginas ainda não desenhadas, e nada da casca. */
@@ -752,20 +981,26 @@ export class DocumentView {
 
   async print(): Promise<void> {
     if (!this.pdf) return;
+    await this.annotator.finish();
     const { page, rotation } = this.state;
     const { pdf, info, pageLabels: labels } = this;
     await printDocument({ pdf, name: info.name, page, labels, rotation });
   }
 
-  /** O documento carregado, para tirar páginas dele; `null` antes de ele carregar. */
-  get openPdf(): OpenPdf | null {
-    const { pdf, info, password, pageLabels: labels } = this;
-    return pdf && { pdf, info, password, page: this.state.page, labels };
+  /**
+   * O documento carregado, para tirar páginas dele, já com o que se estava escrevendo ou
+   * desenhando; `null` antes de ele carregar.
+   */
+  async openPdf(): Promise<OpenPdf | null> {
+    await this.annotator.finish();
+    const { pdf, info, password, saver, pageLabels: labels } = this;
+    const { page } = this.state;
+    return pdf && { pdf, info, password, page, labels, isEdited: () => saver.differsFromFile };
   }
 
-  extractPages(): void {
-    const { openPdf } = this;
-    if (openPdf) void showExtraction(openPdf);
+  async extractPages(): Promise<void> {
+    const open = await this.openPdf();
+    if (open) await showExtraction(open);
   }
 
   focus(): void {
@@ -788,7 +1023,10 @@ export class DocumentView {
     this.area.destroy();
     this.fit.destroy();
     this.gestures.destroy();
+    this.bookmarks.destroy();
+    this.spotlight.destroy();
     this.sidebar?.destroy();
+    this.panel.destroy();
     this.viewer.cleanup();
     this.viewer.setDocument(null);
     this.linkService.setDocument(null);

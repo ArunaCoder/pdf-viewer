@@ -15,6 +15,7 @@ use pdf_attachments::{Attachment, AttachmentId, AttachmentIndex, Integrity, Orig
 use serde::Serialize;
 
 use crate::assembly::FileId;
+use crate::bookmarks::BookmarkList;
 use crate::documents::{DocumentId, Entry, OpenDocument, Source, display_name};
 use crate::error::IpcError;
 use crate::reading::ReadingView;
@@ -111,6 +112,14 @@ pub struct Session {
 pub struct Reopened {
     pub documents: Vec<DocumentInfo>,
     pub active: Option<DocumentId>,
+}
+
+/// Os marcadores que a pessoa pôs num documento.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DocumentBookmarks {
+    pub bookmarks: BookmarkList,
+    /// Se eles ficam guardados; se não, duram o que a aba durar.
+    pub kept: bool,
 }
 
 /// Onde o anexo está preso.
@@ -553,6 +562,7 @@ pub enum InlineDto {
     Note { index: usize },
     PageNumber,
     PageCount,
+    LinkTarget { address: String },
     Omitted { kind: OmissionDto },
 }
 
@@ -568,6 +578,7 @@ impl From<Inline> for InlineDto {
             Inline::Note(index) => Self::Note { index },
             Inline::PageNumber => Self::PageNumber,
             Inline::PageCount => Self::PageCount,
+            Inline::LinkTarget(address) => Self::LinkTarget { address },
             Inline::Omitted(omission) => Self::Omitted { kind: omission.into() },
         }
     }
@@ -849,13 +860,13 @@ mod tests {
         Align, Block, Cell, Footnote, FootnoteKind, Format, Image, ImageType, Inline, Marker, MarkerGap, Marks, Notes,
         Omission, PageRegion, PageScope, Paragraph, Preview, Role, Row, Table,
     };
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::{
-        AboutDto, AttachmentDto, AttachmentListing, ChosenFile, CloseOutcome, DocumentInfo, DocumentPreviewDto,
-        FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, NewFileDto, OmissionDto, OpenFailure,
-        OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto, Reopened, RiskDto,
-        SavedAttachment, SavedBatch, SavedFile, Session, TabsAfterUpdate, UnreadableDto, UnreadableReasonDto,
+        AboutDto, AttachmentDto, AttachmentListing, ChosenFile, CloseOutcome, DocumentBookmarks, DocumentInfo,
+        DocumentPreviewDto, FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, NewFileDto, OmissionDto,
+        OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto, Reopened,
+        RiskDto, SavedAttachment, SavedBatch, SavedFile, Session, TabsAfterUpdate, UnreadableDto, UnreadableReasonDto,
         UpdateDto,
     };
     use crate::documents::Entry;
@@ -892,6 +903,17 @@ mod tests {
         let info = DocumentInfo::from((3, Entry::Waiting(path)));
         assert_eq!((info.id, info.name.as_str(), info.size), (3, "a.pdf", None));
         assert_eq!(info.path.as_deref(), Some("pasta/a.pdf"));
+    }
+
+    #[test]
+    fn document_bookmarks_wire_form() -> TestResult {
+        let wire = json!({ "bookmarks": [{ "page": 2, "name": "Prazo" }], "kept": true });
+        let found = DocumentBookmarks {
+            bookmarks: serde_json::from_value(json!([{ "page": 2, "name": "Prazo" }]))?,
+            kept: true,
+        };
+        assert_eq!(serde_json::to_value(found)?, wire);
+        Ok(())
     }
 
     #[test]
@@ -1204,6 +1226,7 @@ mod tests {
                         Inline::Break,
                         Inline::Image(0),
                         Inline::Note(0),
+                        Inline::LinkTarget("https://a.br".to_owned()),
                         Inline::Omitted(Omission::Equation),
                     ],
                 ),
@@ -1243,7 +1266,8 @@ mod tests {
                 "blocks":[
                     {"type":"paragraph","role":{"kind":"heading","level":2},"marker":{"kind":"unknown"},"align":"center",
                      "inlines":[{"type":"text","text":"a","marks":["bold","italic"]},{"type":"break"},{"type":"image","index":0},
-                                {"type":"note","index":0},{"type":"omitted","kind":"equation"}]},
+                                {"type":"note","index":0},{"type":"link_target","address":"https://a.br"},
+                                {"type":"omitted","kind":"equation"}]},
                     {"type":"table","rows":[{"cells":[{"colSpan":2,"rowSpan":1,"blocks":[
                         {"type":"paragraph","role":{"kind":"list_item","level":1},
                          "marker":{"kind":"label","text":"1.","gap":"tab"},"align":"center","inlines":[]}]}]}]},

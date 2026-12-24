@@ -187,11 +187,12 @@ pub async fn save_attachment<R: Runtime>(
     .await
 }
 
-/// Salva os anexos numa pasta, sem sobrescrever nada que já esteja nela. Com
-/// `include_blocked` falso, os que o app se recusa a abrir ficam de fora.
+/// Salva os anexos `attachment_ids` — todos, sem ela — numa pasta, sem sobrescrever nada que
+/// já esteja nela. Com `include_blocked` falso, os que o app se recusa a abrir ficam de fora.
 #[tauri::command]
-pub async fn save_all_attachments<R: Runtime>(
+pub async fn save_attachments<R: Runtime>(
     document_id: DocumentId,
+    attachment_ids: Option<Vec<u32>>,
     include_blocked: bool,
     app: AppHandle<R>,
 ) -> Result<Option<SavedBatch>, IpcError> {
@@ -199,7 +200,8 @@ pub async fn save_all_attachments<R: Runtime>(
         let state = state_of(&app);
         let document = state.documents.get(document_id)?;
         let index = read_index(&document)?;
-        let Some(folder) = file_dialog(&app, "Salvar todos os anexos na pasta")
+        let chosen = choose(&index, attachment_ids.as_deref())?;
+        let Some(folder) = file_dialog(&app, "Salvar os anexos na pasta")
             .blocking_pick_folder()
             .and_then(|path| path.into_path().ok())
         else {
@@ -208,7 +210,7 @@ pub async fn save_all_attachments<R: Runtime>(
         let writing = state
             .closing
             .writing(format!("anexos na pasta {}", display_name(&folder)));
-        let batch = save_all_into(&index, document.opened_bytes(), &folder, include_blocked);
+        let batch = save_into(&index, document.opened_bytes(), &chosen, &folder, include_blocked);
         if batch.failed.is_empty() {
             writing.done();
         }
@@ -217,9 +219,31 @@ pub async fn save_all_attachments<R: Runtime>(
     .await
 }
 
-/// Grava em `folder` cada anexo que `index` achou em `source`; a falha de um não interrompe
-/// os outros.
-fn save_all_into(index: &AttachmentIndex, source: &[u8], folder: &Path, include_blocked: bool) -> SavedBatch {
+/// Os anexos `ids` — todos, sem ela —, cada um uma vez e na ordem do documento. Pedir um que
+/// não existe é erro do pedido, e nada é gravado.
+fn choose<'a>(index: &'a AttachmentIndex, ids: Option<&[u32]>) -> Result<Vec<&'a Attachment>, IpcError> {
+    let Some(ids) = ids else {
+        return Ok(index.attachments().collect());
+    };
+    let wanted = ids
+        .iter()
+        .map(|&id| find(index, id).map(|attachment| attachment.id))
+        .collect::<Result<HashSet<_>, _>>()?;
+    Ok(index
+        .attachments()
+        .filter(|attachment| wanted.contains(&attachment.id))
+        .collect())
+}
+
+/// Grava em `folder` cada anexo de `chosen`, dos que `index` achou em `source`; a falha de um
+/// não interrompe os outros.
+fn save_into(
+    index: &AttachmentIndex,
+    source: &[u8],
+    chosen: &[&Attachment],
+    folder: &Path,
+    include_blocked: bool,
+) -> SavedBatch {
     let mut used = HashSet::new();
     let mut batch = SavedBatch {
         folder: folder.display().to_string(),
@@ -229,7 +253,7 @@ fn save_all_into(index: &AttachmentIndex, source: &[u8], folder: &Path, include_
         unmarked: 0,
         failed: Vec::new(),
     };
-    for attachment in index.attachments() {
+    for &attachment in chosen {
         let verdict = attachment.open_verdict();
         if !include_blocked && verdict == OpenVerdict::Blocked {
             batch.skipped += 1;
@@ -380,7 +404,7 @@ mod tests {
     use pdf_attachments::file_name::safe_file_name;
     use pdf_attachments::{AttachmentId, AttachmentIndex};
 
-    use super::{authorize_open, cut_text, extract, save_all_into};
+    use super::{authorize_open, choose, cut_text, extract, save_into};
     use crate::documents::Documents;
     use crate::error::IpcErrorCode;
 
@@ -476,9 +500,34 @@ mod tests {
         let pdf = pdf_with(&[("nota.xml", b"1"), ("atalho.lnk", b"2"), ("fotos.zip", b"3")])?;
         let index = AttachmentIndex::open(&pdf, None)?;
         let folder = tempfile::tempdir()?;
-        let batch = save_all_into(&index, &pdf, folder.path(), false);
+        let batch = save_into(&index, &pdf, &choose(&index, None)?, folder.path(), false);
         assert_eq!((batch.saved, batch.skipped), (2, 1));
         assert_eq!(saved_in(folder.path())?, ["fotos.zip", "nota.xml"]);
+        Ok(())
+    }
+
+    #[test]
+    fn saving_a_selection_writes_only_what_was_chosen() -> TestResult {
+        let pdf = pdf_with(&[("a.txt", b"1"), ("b.txt", b"2"), ("c.txt", b"3")])?;
+        let index = AttachmentIndex::open(&pdf, None)?;
+        let ids: Vec<u32> = index
+            .attachments()
+            .filter(|attachment| attachment.name != "b.txt")
+            .map(|attachment| attachment.id.get())
+            .collect();
+        let [first, last] = ids[..] else {
+            return Err("eram três anexos".into());
+        };
+        let chosen = choose(&index, Some(&[last, first, last]))?;
+        let names: Vec<&str> = chosen.iter().map(|attachment| attachment.name.as_str()).collect();
+        assert_eq!(names, ["a.txt", "c.txt"], "uma vez cada um, na ordem do documento");
+        let folder = tempfile::tempdir()?;
+        assert_eq!(save_into(&index, &pdf, &chosen, folder.path(), true).saved, 2);
+        assert_eq!(saved_in(folder.path())?, ["a.txt", "c.txt"]);
+
+        let unknown = choose(&index, Some(&[first, 99])).err().map(|error| error.code);
+        assert_eq!(unknown, Some(IpcErrorCode::UnknownAttachment));
+        assert!(choose(&index, Some(&[]))?.is_empty(), "nenhum é nenhum, e não todos");
         Ok(())
     }
 
@@ -493,7 +542,7 @@ mod tests {
         ])?;
         let index = AttachmentIndex::open(&pdf, None)?;
         let folder = tempfile::tempdir()?;
-        let batch = save_all_into(&index, &pdf, folder.path(), true);
+        let batch = save_into(&index, &pdf, &choose(&index, None)?, folder.path(), true);
         assert_eq!(batch.saved, 2, "o que se recuperou é gravado");
         assert_eq!(batch.suspect, ["cortado.txt"]);
         Ok(())
@@ -513,7 +562,7 @@ mod tests {
         fs::create_dir(&folder)?;
         fs::write(folder.join("nota.xml"), b"do usuario")?;
 
-        let batch = save_all_into(&index, &pdf, &folder, true);
+        let batch = save_into(&index, &pdf, &choose(&index, None)?, &folder, true);
         assert_eq!((batch.saved, batch.skipped, batch.unmarked), (4, 0, 0));
         assert!(batch.failed.is_empty() && batch.suspect.is_empty());
 

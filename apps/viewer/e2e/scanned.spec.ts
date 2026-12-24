@@ -14,7 +14,7 @@ test("um documento com capa em imagem não passa por digitalizado", async ({ app
   const pages = Array.from({ length: 30 }, (_, index) => ({ lines: index < 2 ? [] : ["texto"] }));
   await app.launch({ documents: [{ name: "misto.pdf", bytes: buildPdf({ pages }) }] });
   await goToPage(app, 3);
-  await expect(app.workspace.getByText("texto").first()).toBeVisible();
+  await expect(area(app).getByText("texto").first()).toBeVisible();
   await app.page.waitForTimeout(300);
   await expect(area(app)).not.toHaveAttribute("aria-description", SCANNED);
 });

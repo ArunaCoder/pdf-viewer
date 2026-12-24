@@ -24,6 +24,7 @@ const view = (fields: Partial<ReadingView> = {}): ReadingView => ({
   scrollMode: "vertical",
   spreadMode: "none",
   sidebar: true,
+  drawer: false,
   ...fields,
 });
 
