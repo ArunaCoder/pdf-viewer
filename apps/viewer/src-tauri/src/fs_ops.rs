@@ -11,8 +11,8 @@
 //! pelo próprio usuário — e o PDF é justamente um meio de levar arquivo para dentro da
 //! máquina sem passar pelo filtro de anexo do cliente de e-mail.
 //!
-//! O arquivo já nasce marcado: a marca é gravada antes do conteúdo e antes de ele ganhar o
-//! nome final, e em nenhum instante há na pasta um anexo inteiro sem ela. Volume sem fluxos
+//! O arquivo já nasce marcado: a marca é gravada antes do conteúdo ou, na substituição, antes
+//! de ele ganhar o nome final, e em nenhum instante o anexo está pronto sem ela. Volume sem fluxos
 //! alternativos (FAT32, exFAT, pendrive) não a aceita; quem grava recebe a notícia e decide —
 //! salvar num pendrive é escolha do usuário, e abrir sem a marca não é.
 
@@ -43,7 +43,29 @@ pub struct Downloaded {
 ///
 /// A falha de criar, escrever ou renomear o temporário; o temporário não fica para trás.
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    replace_with(path, bytes, |_| ())
+    replace_with(path, bytes, |_| Ok(()))
+}
+
+/// Como [`write_replacing`], com uma última palavra de `before_swap` — que recebe o
+/// temporário já escrito — antes de o arquivo que havia ser trocado. O erro dela desiste da
+/// troca.
+///
+/// # Errors
+///
+/// A falha de criar, escrever ou renomear o temporário e a de `before_swap`; o temporário
+/// não fica para trás.
+pub fn replace_with<E: From<io::Error>>(
+    path: &Path,
+    bytes: &[u8],
+    before_swap: impl FnOnce(&Path) -> Result<(), E>,
+) -> Result<(), E> {
+    let temporary = temporary_sibling(path)?;
+    create_with(&temporary, bytes, |_| ())?;
+    let swapped = before_swap(&temporary).and_then(|()| Ok(rename(&temporary, path)?));
+    if swapped.is_err() {
+        discard(&temporary);
+    }
+    swapped
 }
 
 /// Grava em `path` os bytes de um anexo, marcados como vindos da internet; no mais, como
@@ -54,7 +76,11 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// As de [`write_replacing`]. A marca que o volume não aceita não é erro: vai em
 /// [`Downloaded::is_marked`].
 pub fn write_downloaded(path: &Path, bytes: &[u8]) -> io::Result<Downloaded> {
-    let is_marked = replace_with(path, bytes, mark)?;
+    let mut is_marked = false;
+    replace_with(path, bytes, |temporary| -> io::Result<()> {
+        is_marked = mark_from_internet(temporary);
+        Ok(())
+    })?;
     Ok(Downloaded {
         path: path.to_path_buf(),
         is_marked,
@@ -78,30 +104,13 @@ pub fn write_new(dir: &Path, name: &SafeFileName, bytes: &[u8], reserved: &HashS
             reserved.contains(&taken.to_lowercase()) || fs::symlink_metadata(dir.join(taken)).is_ok()
         });
         let path = dir.join(candidate.as_str());
-        match create_with(&path, bytes, mark) {
+        match create_with(&path, bytes, mark_from_internet) {
             Ok(is_marked) => return Ok(Downloaded { path, is_marked }),
             // Criado por outro entre a consulta e a criação: consulta de novo.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempts < 8 => attempts += 1,
             Err(error) => return Err(error),
         }
     }
-}
-
-/// Marca `path` como vindo da internet (vide o `//!` do módulo). Melhor esforço.
-pub fn mark_from_internet(path: &Path) {
-    mark(path);
-}
-
-/// Cria um temporário ao lado de `path` com `bytes` (vide [`create_with`]) e o renomeia por
-/// cima dele.
-fn replace_with<T>(path: &Path, bytes: &[u8], prepare: impl FnOnce(&Path) -> T) -> io::Result<T> {
-    let temporary = temporary_sibling(path)?;
-    let prepared = create_with(&temporary, bytes, prepare)?;
-    if let Err(error) = rename(&temporary, path) {
-        discard(&temporary);
-        return Err(error);
-    }
-    Ok(prepared)
 }
 
 /// Cria o arquivo `path`, que não pode existir, e grava `bytes` nele. `prepare` roda entre as
@@ -118,9 +127,13 @@ fn create_with<T>(path: &Path, bytes: &[u8], prepare: impl FnOnce(&Path) -> T) -
     written.map(|()| prepared)
 }
 
-/// Grava a marca em `path` e diz se ela ficou.
-fn mark(path: &Path) -> bool {
-    match fs::write(mark_path(path), ZONE_IDENTIFIER) {
+/// Marca `path` como vindo da internet (vide o `//!` do módulo) e diz se a marca ficou.
+pub fn mark_from_internet(path: &Path) -> bool {
+    write_mark(path, ZONE_IDENTIFIER)
+}
+
+fn write_mark(path: &Path, mark: &[u8]) -> bool {
+    match fs::write(mark_stream(path), mark) {
         Ok(()) => true,
         Err(error) => {
             log::warn!("could not mark {} as downloaded: {error}", path.display());
@@ -130,7 +143,7 @@ fn mark(path: &Path) -> bool {
 }
 
 /// O fluxo alternativo da marca de `path`.
-fn mark_path(path: &Path) -> PathBuf {
+fn mark_stream(path: &Path) -> PathBuf {
     let mut stream = path.as_os_str().to_owned();
     stream.push(":Zone.Identifier");
     stream.into()
@@ -143,8 +156,8 @@ fn mark_path(path: &Path) -> PathBuf {
 /// lado, que se renomeia à parte.
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)?;
-    if cfg!(not(windows)) && mark_path(from).exists() {
-        fs::rename(mark_path(from), mark_path(to))?;
+    if cfg!(not(windows)) && mark_stream(from).exists() {
+        fs::rename(mark_stream(from), mark_stream(to))?;
     }
     Ok(())
 }
@@ -154,7 +167,7 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
 fn discard(path: &Path) {
     let _ = fs::remove_file(path);
     if cfg!(not(windows)) {
-        let _ = fs::remove_file(mark_path(path));
+        let _ = fs::remove_file(mark_stream(path));
     }
 }
 
@@ -182,7 +195,7 @@ mod tests {
 
     use pdf_attachments::file_name::safe_file_name;
 
-    use super::{mark_from_internet, mark_path, write_downloaded, write_new, write_replacing};
+    use super::{mark_from_internet, mark_stream, replace_with, write_downloaded, write_new, write_replacing};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -226,7 +239,7 @@ mod tests {
             "o (3) já é do lote"
         );
         assert_eq!(fs::read(&second.path)?, b"dois");
-        assert!(first.is_marked && fs::read_to_string(mark_path(&first.path))?.contains("ZoneId=3"));
+        assert!(first.is_marked && fs::read_to_string(mark_stream(&first.path))?.contains("ZoneId=3"));
         Ok(())
     }
 
@@ -239,10 +252,27 @@ mod tests {
         assert!(downloaded.is_marked);
         assert_eq!(fs::read(&path)?, b"novo");
         assert!(
-            fs::read_to_string(mark_path(&path))?.contains("ZoneId=3"),
+            fs::read_to_string(mark_stream(&path))?.contains("ZoneId=3"),
             "a marca acompanha o arquivo até o nome final"
         );
         assert_eq!(names_in(dir.path())?, ["macro.xlsm"], "nenhum temporário fica");
+        Ok(())
+    }
+
+    #[test]
+    fn the_last_step_can_give_up_the_swap() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("contrato.pdf");
+        fs::write(&path, b"antigo")?;
+        let mut seen = Vec::new();
+        let refused = replace_with(&path, b"novo", |temporary| {
+            seen = fs::read(temporary)?;
+            Err(io::Error::other("changed on disk"))
+        });
+        assert!(refused.is_err());
+        assert_eq!(seen, b"novo", "ela recebe o temporário já escrito");
+        assert_eq!(fs::read(&path)?, b"antigo", "o arquivo que havia fica como estava");
+        assert_eq!(names_in(dir.path())?, ["contrato.pdf"], "e o temporário some");
         Ok(())
     }
 
@@ -256,7 +286,7 @@ mod tests {
             write_downloaded(&occupied, b"novo").is_err(),
             "uma pasta não é substituída"
         );
-        assert!(!mark_path(&occupied).exists() || cfg!(windows));
+        assert!(!mark_stream(&occupied).exists() || cfg!(windows));
         assert_eq!(names_in(dir.path())?, ["pasta.zip"]);
         Ok(())
     }
@@ -266,10 +296,10 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("macro.xlsm");
         fs::write(&path, b"x")?;
-        mark_from_internet(&path);
+        assert!(mark_from_internet(&path));
         // O diretório temporário do Windows é NTFS; sem fluxo alternativo o teste não teria
         // o que medir, e a leitura falharia acusando isso.
-        assert!(fs::read_to_string(mark_path(&path))?.contains("ZoneId=3"));
+        assert!(fs::read_to_string(mark_stream(&path))?.contains("ZoneId=3"));
         assert_eq!(fs::read(&path)?, b"x", "o conteúdo principal não muda");
         Ok(())
     }

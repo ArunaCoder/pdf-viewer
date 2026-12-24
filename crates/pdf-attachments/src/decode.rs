@@ -15,6 +15,8 @@ use flate2::{Decompress, FlushDecompress, Status};
 use lopdf::filters::png;
 use lopdf::{DecompressError, Dictionary, Document, Object, Stream, dictionary};
 
+use crate::collect::resolve_array;
+
 /// O máximo de filtros empilhados num stream. Um anexo real tem um ou dois, e cada camada a
 /// mais é uma descompressão inteira que o autor do PDF pede ao leitor.
 const MAX_FILTERS: usize = 8;
@@ -171,11 +173,10 @@ fn content_until_endstream(source: &[u8], start: usize) -> Option<&[u8]> {
 /// referência. O `/Crypt` não entra: ele descreve a cifra, e o documento já está decifrado.
 fn layers(document: &Document, dict: &Dictionary) -> Vec<Layer> {
     let params = resolve(document, dict.get(b"DecodeParms").ok());
-    let filters = match resolve(document, dict.get(b"Filter").ok()) {
-        Some(Object::Array(filters)) => filters.as_slice(),
-        Some(single) => std::slice::from_ref(single),
-        None => &[],
-    };
+    let filter = dict.get(b"Filter").ok();
+    let filters = resolve_array(document, filter)
+        .or_else(|| resolve(document, filter).map(std::slice::from_ref))
+        .unwrap_or_default();
     filters
         .iter()
         .enumerate()
