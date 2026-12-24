@@ -197,6 +197,13 @@ export class Toolbar {
     this.searchInput.select();
   }
 
+  /** Busca `text` no documento, como se tivesse sido digitado. */
+  search(text: string): void {
+    this.focusSearch();
+    this.searchInput.value = text;
+    this.view?.find(text, { again: false, previous: false });
+  }
+
   findNext(previous: boolean): void {
     if (this.searchInput.value.trim().length === 0) {
       this.focusSearch();

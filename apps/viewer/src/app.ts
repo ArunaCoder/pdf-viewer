@@ -5,6 +5,7 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { copyText, installContextMenu } from "./context-menu";
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
 import { icon } from "./icons";
@@ -23,11 +24,12 @@ import {
   takePendingDocuments,
   toFailure,
 } from "./ipc";
+import { installSelectAll } from "./select-all";
 import { comboOf } from "./shortcuts";
 import { cycleIndex, indexAfterClose, insertionIndex } from "./tab-order";
 import { applyTheme, currentTheme } from "./theme";
 import { Toolbar } from "./toolbar";
-import { button, toast } from "./ui";
+import { button, type MenuEntry, toast } from "./ui";
 
 const APP_NAME = "Violeta PDF";
 
@@ -99,6 +101,12 @@ export class App {
     );
     this.stage.append(this.welcome);
     window.addEventListener("keydown", (event) => this.onKey(event));
+    installContextMenu({
+      activeView: () => this.active,
+      tabEntries: (id) => this.tabEntries(id),
+      search: (text) => this.toolbar.search(text),
+    });
+    installSelectAll(() => this.active?.selectAll());
     await this.listenForDrops();
     await onDocumentsOpened((outcome) => this.receive(outcome));
     this.receive(await takePendingDocuments());
@@ -158,6 +166,52 @@ export class App {
     }
   }
 
+  /** Fecha `closing` um a um; a aba `keep` fica à vista se a ativa estiver entre elas. */
+  private async closeAll(closing: DocumentView[], keep: DocumentView): Promise<void> {
+    if (this.active && closing.includes(this.active)) this.activate(keep);
+    for (const view of closing) await this.close(view);
+  }
+
+  private tabEntries(id: number): MenuEntry[] {
+    const index = this.views.findIndex((view) => view.info.id === id);
+    const view = this.views[index];
+    if (!view) return [];
+    const { path } = view.info;
+    const others = this.views.filter((other) => other !== view);
+    const right = this.views.slice(index + 1);
+    return [
+      {
+        label: "Fechar",
+        icon: "x",
+        ...(view === this.active ? { shortcut: "Ctrl+W" } : {}),
+        run: () => void this.close(view),
+      },
+      {
+        label: "Fechar as outras",
+        disabled: others.length === 0,
+        run: () => void this.closeAll(others, view),
+      },
+      {
+        label: "Fechar as da direita",
+        disabled: right.length === 0,
+        run: () => void this.closeAll(right, view),
+      },
+      { separator: true },
+      {
+        label: "Mostrar na pasta",
+        icon: "folder-open",
+        disabled: path === null,
+        run: () => void this.showInFolder(view),
+      },
+      {
+        label: "Copiar caminho",
+        icon: "copy",
+        disabled: path === null,
+        run: () => void copyText(path ?? "", "Caminho copiado."),
+      },
+    ];
+  }
+
   private changed(view: DocumentView): void {
     if (view === this.active) this.toolbar.render();
     this.renderTabs();
@@ -193,10 +247,10 @@ export class App {
     }
   }
 
-  private async showInFolder(): Promise<void> {
-    if (!this.active) return;
+  private async showInFolder(view = this.active): Promise<void> {
+    if (!view) return;
     try {
-      await showInFolder(this.active.info.id);
+      await showInFolder(view.info.id);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
@@ -238,6 +292,7 @@ export class App {
         {
           class: `tab${active ? " active" : ""}`,
           title: view.info.path ?? `${view.info.name} (anexo)`,
+          dataset: { doc: String(view.info.id) },
           attrs: { role: "tab", "aria-selected": String(active), tabindex: active ? "0" : "-1" },
           on: {
             click: () => this.activate(view),

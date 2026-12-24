@@ -51,6 +51,14 @@
   outline: none;
 }
 
+.selection-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .pdfViewer {
   padding: var(--space-5) 0 var(--space-7);
 }
