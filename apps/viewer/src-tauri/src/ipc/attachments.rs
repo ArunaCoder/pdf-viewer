@@ -1,23 +1,23 @@
 //! Os comandos dos anexos: listar, ver, conferir, abrir e salvar.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use pdf_attachments::file_name::{extension, safe_file_name};
-use pdf_attachments::kind::is_executable;
+use pdf_attachments::file_name::SafeFileName;
+use pdf_attachments::kind::{OpenVerdict, open_verdict};
 use pdf_attachments::{Attachment, AttachmentId, AttachmentIndex, ExtractLimits, Extracted, Integrity};
 use tauri::ipc::Response;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_opener::OpenerExt as _;
 
 use super::dto::{
-    AttachmentDto, AttachmentListing, DocumentInfo, DocumentPreviewDto, IntegrityDto, OpenFailure, SavedBatch,
-    SavedFile, UnreadableDto,
+    AttachmentListing, DocumentInfo, DocumentPreviewDto, IntegrityDto, OpenFailure, SavedAttachment, SavedBatch,
 };
 use super::{blocking, file_dialog, state_of};
 use crate::documents::{DocumentId, MAX_DOCUMENT_BYTES, OpenDocument};
 use crate::error::{IpcError, IpcErrorCode};
-use crate::fs_ops::{mark_from_internet, write_new, write_replacing};
+use crate::fs_ops::{Downloaded, write_downloaded, write_new};
 
 /// O maior anexo que a prévia dentro do app recebe. A prévia de imagem e texto vive na
 /// memória do webview; o arquivo maior que isso se salva ou se abre fora.
@@ -36,10 +36,10 @@ pub async fn list_attachments<R: Runtime>(
         let document = state_of(&app).documents.get(document_id)?;
         let index = document.attachments(password.as_deref())?;
         log::info!("document {document_id} has {} attachments", index.attachments().len());
-        Ok(AttachmentListing {
-            attachments: index.attachments().map(AttachmentDto::from).collect(),
-            unreadable: index.unreadable().iter().map(UnreadableDto::from).collect(),
-        })
+        if index.is_incomplete() {
+            log::warn!("part of the attachment list of document {document_id} could not be read");
+        }
+        Ok(AttachmentListing::from(index.as_ref()))
     })
     .await
 }
@@ -126,14 +126,14 @@ pub async fn save_attachment<R: Runtime>(
     document_id: DocumentId,
     attachment_id: u32,
     app: AppHandle<R>,
-) -> Result<Option<SavedFile>, IpcError> {
+) -> Result<Option<SavedAttachment>, IpcError> {
     blocking(move || {
         let document = state_of(&app).documents.get(document_id)?;
         let index = read_index(&document)?;
         let attachment = find(&index, attachment_id)?;
-        let name = safe_file_name(&attachment.name);
-        let mut dialog = file_dialog(&app, "Salvar anexo").set_file_name(&name);
-        if let Some(ext) = extension(&name) {
+        let name = attachment.file_name();
+        let mut dialog = file_dialog(&app, "Salvar anexo").set_file_name(name.as_str());
+        if let Some(ext) = name.extension() {
             dialog = dialog.add_filter(ext.to_uppercase(), &[ext.as_str()]);
         }
         let Some(path) = dialog
@@ -145,19 +145,23 @@ pub async fn save_attachment<R: Runtime>(
         };
         let extracted = index.extract(attachment.id, ExtractLimits::default())?;
         warn_on_integrity(attachment, extracted.integrity);
-        write_replacing(&path, &extracted.bytes).map_err(|error| IpcError::io("saving the attachment", &error))?;
-        mark_from_internet(&path);
-        Ok(Some(SavedFile {
-            path: path.display().to_string(),
+        let saved =
+            write_downloaded(&path, &extracted.bytes).map_err(|error| IpcError::io("saving the attachment", &error))?;
+        Ok(Some(SavedAttachment {
+            path: saved.path.display().to_string(),
+            marked: saved.is_marked,
+            integrity: extracted.integrity.into(),
         }))
     })
     .await
 }
 
-/// Salva todos os anexos numa pasta, sem sobrescrever nada que já esteja nela.
+/// Salva os anexos numa pasta, sem sobrescrever nada que já esteja nela. Com
+/// `include_blocked` falso, os que o app se recusa a abrir ficam de fora.
 #[tauri::command]
 pub async fn save_all_attachments<R: Runtime>(
     document_id: DocumentId,
+    include_blocked: bool,
     app: AppHandle<R>,
 ) -> Result<Option<SavedBatch>, IpcError> {
     blocking(move || {
@@ -169,78 +173,124 @@ pub async fn save_all_attachments<R: Runtime>(
         else {
             return Ok(None);
         };
-        Ok(Some(save_all_into(&index, &folder)))
+        Ok(Some(save_all_into(&index, &folder, include_blocked)))
     })
     .await
 }
 
 /// Grava cada anexo de `index` em `folder`; a falha de um não interrompe os outros.
-fn save_all_into(index: &AttachmentIndex, folder: &Path) -> SavedBatch {
-    let mut used: Vec<String> = Vec::new();
-    let mut failed = Vec::new();
+fn save_all_into(index: &AttachmentIndex, folder: &Path, include_blocked: bool) -> SavedBatch {
+    let mut used = HashSet::new();
+    let mut batch = SavedBatch {
+        folder: folder.display().to_string(),
+        saved: 0,
+        skipped: 0,
+        suspect: Vec::new(),
+        unmarked: 0,
+        failed: Vec::new(),
+    };
     for attachment in index.attachments() {
-        let saved = index
-            .extract(attachment.id, ExtractLimits::default())
-            .map_err(IpcError::from)
-            .and_then(|extracted| {
-                warn_on_integrity(attachment, extracted.integrity);
-                write_new(folder, &safe_file_name(&attachment.name), &extracted.bytes, &used)
-                    .map_err(|error| IpcError::io("saving an attachment", &error))
-            });
-        match saved {
-            Ok(path) => {
-                mark_from_internet(&path);
-                used.extend(path.file_name().map(|name| name.to_string_lossy().into_owned()));
+        let verdict = attachment.open_verdict();
+        if !include_blocked && verdict == OpenVerdict::Blocked {
+            batch.skipped += 1;
+            continue;
+        }
+        match save_one_into(index, attachment, folder, &used) {
+            Ok((file, integrity)) => {
+                let name = file
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                used.insert(name.to_lowercase());
+                batch.saved += 1;
+                batch.unmarked += usize::from(!file.is_marked && verdict != OpenVerdict::Free);
+                if integrity.is_suspect() {
+                    batch.suspect.push(name);
+                }
             }
-            Err(error) => failed.push(OpenFailure {
+            Err(error) => batch.failed.push(OpenFailure {
                 name: attachment.name.clone(),
                 error,
             }),
         }
     }
-    SavedBatch {
-        folder: folder.display().to_string(),
-        saved: used.len(),
-        failed,
-    }
+    batch
+}
+
+/// Grava um anexo em `folder` com um nome que não esteja em `used` nem na pasta.
+fn save_one_into(
+    index: &AttachmentIndex,
+    attachment: &Attachment,
+    folder: &Path,
+    used: &HashSet<String>,
+) -> Result<(Downloaded, Integrity), IpcError> {
+    let extracted = index.extract(attachment.id, ExtractLimits::default())?;
+    warn_on_integrity(attachment, extracted.integrity);
+    let file = write_new(folder, &attachment.file_name(), &extracted.bytes, used)
+        .map_err(|error| IpcError::io("saving an attachment", &error))?;
+    Ok((file, extracted.integrity))
 }
 
 /// Abre o anexo com o programa padrão do sistema, a partir de uma cópia na pasta própria do
-/// app. Executável é recusado: o anexo é do autor do PDF, e abrir um `.exe` com um clique
-/// é executá-lo.
+/// app, e devolve o que a conferência dele concluiu.
+///
+/// A régua é a de [`authorize_open`], e vale aqui, e não no webview, porque é aqui que o
+/// arquivo é entregue ao sistema. Sem a marca de "veio da internet" ele também não abre: é
+/// ela que faz o Windows desconfiar dele.
 #[tauri::command]
 pub async fn open_attachment_externally<R: Runtime>(
     document_id: DocumentId,
     attachment_id: u32,
+    confirmed: bool,
     app: AppHandle<R>,
-) -> Result<(), IpcError> {
+) -> Result<IntegrityDto, IpcError> {
     blocking(move || {
         let state = state_of(&app);
         let document = state.documents.get(document_id)?;
         let index = read_index(&document)?;
         let attachment = find(&index, attachment_id)?;
-        let name = safe_file_name(&attachment.name);
-        if is_executable(&name) {
-            return Err(IpcError::new(
-                IpcErrorCode::BlockedExecutable,
-                format!("{name} is executable"),
-            ));
-        }
+        let name = attachment.file_name();
+        authorize_open(&name, confirmed)?;
         let extracted = index.extract(attachment.id, ExtractLimits::default())?;
         warn_on_integrity(attachment, extracted.integrity);
         // Uma pasta por anexo: dois anexos de mesmo nome não se sobrescrevem abertos.
         let dir = state.opened_dir.join(format!("{document_id}-{attachment_id}"));
-        let path = dir.join(&name);
         std::fs::create_dir_all(&dir)
             .map_err(|error| IpcError::io("preparing the opened attachments folder", &error))?;
-        write_replacing(&path, &extracted.bytes)
+        let file = write_downloaded(&dir.join(name.as_str()), &extracted.bytes)
             .map_err(|error| IpcError::io("writing the attachment to open", &error))?;
-        mark_from_internet(&path);
+        if !file.is_marked {
+            // A cópia sem marca não fica na pasta à espera de outro que a abra.
+            let _ = std::fs::remove_file(&file.path);
+            return Err(IpcError::new(
+                IpcErrorCode::DownloadMarkFailed,
+                format!("{name} could not be marked as downloaded"),
+            ));
+        }
         app.opener()
-            .open_path(path.to_string_lossy(), None::<&str>)
-            .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("opening the attachment: {error}")))
+            .open_path(file.path.to_string_lossy(), None::<&str>)
+            .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("opening the attachment: {error}")))?;
+        Ok(extracted.integrity.into())
     })
     .await
+}
+
+/// Se o anexo de nome `name` pode ser entregue ao programa padrão: o que executa código,
+/// nunca — o anexo é do autor do PDF, e abrir um `.exe` com um clique é executá-lo —, e o que
+/// pede confirmação, só com `confirmed`.
+fn authorize_open(name: &SafeFileName, confirmed: bool) -> Result<(), IpcError> {
+    match open_verdict(name) {
+        OpenVerdict::Blocked => Err(IpcError::new(
+            IpcErrorCode::BlockedExecutable,
+            format!("{name} can run code"),
+        )),
+        OpenVerdict::Confirm(risk) if !confirmed => Err(IpcError::new(
+            IpcErrorCode::ConfirmationRequired,
+            format!("{name} needs a confirmation before it is opened: {risk:?}"),
+        )),
+        OpenVerdict::Confirm(_) | OpenVerdict::Free => Ok(()),
+    }
 }
 
 /// O índice já lido do documento, ou o que dá para ler sem senha.
@@ -268,12 +318,12 @@ fn extract(document: &OpenDocument, attachment_id: u32, max_bytes: u64) -> Resul
     Ok((attachment, extracted))
 }
 
-/// A conferência que falhou não impede salvar nem abrir — o arquivo é do usuário —, mas
-/// fica no log, que é onde se investiga um anexo adulterado.
+/// A conferência que falhou não impede salvar nem abrir — o arquivo é do usuário, que é
+/// avisado na tela —, e fica também no log, que é onde se investiga um anexo adulterado.
 fn warn_on_integrity(attachment: &Attachment, integrity: Integrity) {
-    if matches!(integrity, Integrity::SizeMismatch { .. } | Integrity::ChecksumMismatch) {
+    if integrity.is_suspect() {
         log::warn!(
-            "attachment {} does not match its declared metadata: {integrity:?}",
+            "attachment {} is not what the PDF declares: {integrity:?}",
             attachment.id
         );
     }
@@ -283,21 +333,29 @@ fn warn_on_integrity(attachment: &Attachment, integrity: Integrity) {
 mod tests {
     use std::error::Error;
     use std::fs;
+    use std::path::Path;
 
     use lopdf::{Document, Object, Stream, StringFormat, dictionary};
     use pdf_attachments::AttachmentIndex;
+    use pdf_attachments::file_name::safe_file_name;
 
-    use super::save_all_into;
+    use super::{authorize_open, save_all_into};
+    use crate::error::IpcErrorCode;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
     /// Um PDF com anexos de nomes dados, todos na árvore de nomes.
     fn pdf_with(files: &[(&str, &[u8])]) -> Result<Vec<u8>, Box<dyn Error>> {
+        let stream = |content: &[u8]| Stream::new(dictionary! { "Type" => "EmbeddedFile" }, content.to_vec());
+        pdf_with_streams(files.iter().map(|&(name, content)| (name, stream(content))).collect())
+    }
+
+    fn pdf_with_streams(files: Vec<(&str, Stream)>) -> Result<Vec<u8>, Box<dyn Error>> {
         let mut doc = Document::with_version("1.7");
         let pages = doc.add_object(dictionary! { "Type" => "Pages", "Kids" => Vec::<Object>::new(), "Count" => 0 });
         let mut names = Vec::new();
-        for (name, content) in files {
-            let stream = doc.add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, content.to_vec()));
+        for (name, stream) in files {
+            let stream = doc.add_object(stream);
             let text = Object::String(name.as_bytes().to_vec(), StringFormat::Literal);
             let spec = doc.add_object(
                 dictionary! { "Type" => "Filespec", "F" => text.clone(), "EF" => dictionary! { "F" => stream } },
@@ -313,6 +371,65 @@ mod tests {
         let mut bytes = Vec::new();
         doc.save_to(&mut bytes)?;
         Ok(bytes)
+    }
+
+    /// Os nomes na pasta, em ordem. Sem NTFS, a marca de download vira um arquivo ao lado em
+    /// vez de fluxo alternativo, e não conta.
+    fn saved_in(folder: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut saved: Vec<String> = fs::read_dir(folder)?
+            .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<_, _>>()?;
+        saved.retain(|name| !name.ends_with(":Zone.Identifier"));
+        saved.sort();
+        Ok(saved)
+    }
+
+    #[test]
+    fn what_runs_code_is_refused_even_when_confirmed() {
+        let code = |name: &str, confirmed| {
+            authorize_open(&safe_file_name(name), confirmed)
+                .err()
+                .map(|error| error.code)
+        };
+        for confirmed in [false, true] {
+            assert_eq!(code("a.exe", confirmed), Some(IpcErrorCode::BlockedExecutable));
+            assert_eq!(code("a.exe. .", confirmed), Some(IpcErrorCode::BlockedExecutable));
+            assert_eq!(code("nota.pdf", confirmed), None);
+        }
+        assert_eq!(code("fotos.zip", false), Some(IpcErrorCode::ConfirmationRequired));
+        assert_eq!(code("fotos.zip", true), None);
+    }
+
+    #[test]
+    fn saving_all_can_leave_the_blocked_ones_out() -> TestResult {
+        let index = AttachmentIndex::open(
+            &pdf_with(&[("nota.xml", b"1"), ("atalho.lnk", b"2"), ("fotos.zip", b"3")])?,
+            None,
+        )?;
+        let folder = tempfile::tempdir()?;
+        let batch = save_all_into(&index, folder.path(), false);
+        assert_eq!((batch.saved, batch.skipped), (2, 1));
+        assert_eq!(saved_in(folder.path())?, ["fotos.zip", "nota.xml"]);
+        Ok(())
+    }
+
+    #[test]
+    fn saving_all_names_the_damaged_ones() -> TestResult {
+        let mut damaged = Stream::new(dictionary! {}, b"conteudo que se repete ".repeat(200));
+        damaged.compress()?;
+        damaged.content.truncate(damaged.content.len() / 2);
+        let index = AttachmentIndex::open(
+            &pdf_with_streams(vec![
+                ("inteiro.txt", Stream::new(dictionary! {}, b"1".to_vec())),
+                ("cortado.txt", damaged),
+            ])?,
+            None,
+        )?;
+        let folder = tempfile::tempdir()?;
+        let batch = save_all_into(&index, folder.path(), true);
+        assert_eq!(batch.saved, 2, "o que se recuperou é gravado");
+        assert_eq!(batch.suspect, ["cortado.txt"]);
+        Ok(())
     }
 
     #[test]
@@ -331,16 +448,11 @@ mod tests {
         fs::create_dir(&folder)?;
         fs::write(folder.join("nota.xml"), b"do usuario")?;
 
-        let batch = save_all_into(&index, &folder);
-        assert_eq!(batch.saved, 4);
-        assert!(batch.failed.is_empty());
+        let batch = save_all_into(&index, &folder, true);
+        assert_eq!((batch.saved, batch.skipped, batch.unmarked), (4, 0, 0));
+        assert!(batch.failed.is_empty() && batch.suspect.is_empty());
 
-        let mut saved: Vec<String> = fs::read_dir(&folder)?
-            .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
-            .collect::<Result<_, _>>()?;
-        // Sem NTFS, a marca de download vira um arquivo ao lado em vez de fluxo alternativo.
-        saved.retain(|name| !name.ends_with(":Zone.Identifier"));
-        saved.sort();
+        let saved = saved_in(&folder)?;
         // O NTFS não distingue caixa: `NOTA.xml` colide com o `nota.xml` do usuário, e o (2) já
         // é do lote.
         let upper_case = if cfg!(windows) { "NOTA (3).xml" } else { "NOTA.xml" };
