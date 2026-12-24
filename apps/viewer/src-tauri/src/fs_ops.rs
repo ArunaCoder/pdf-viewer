@@ -14,6 +14,7 @@
 //! A marca é melhor esforço: volume sem fluxos alternativos (FAT32, exFAT, pendrive) não a
 //! aceita, e a falha vai para o log sem desfazer a gravação.
 
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -85,11 +86,21 @@ fn write_into(mut file: File, path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Marca `path` como vindo da internet (vide o `//!` do módulo). Melhor esforço.
 pub fn mark_from_internet(path: &Path) {
-    let mut stream = path.as_os_str().to_owned();
-    stream.push(":Zone.Identifier");
-    if let Err(error) = fs::write(&stream, ZONE_IDENTIFIER) {
+    if let Err(error) = fs::write(zone_stream(path), ZONE_IDENTIFIER) {
         log::warn!("could not mark {} as downloaded: {error}", path.display());
     }
+}
+
+/// Apaga a marca de um arquivo que já foi apagado. No NTFS ela é um fluxo do próprio arquivo
+/// e some com ele; onde não há fluxos alternativos, é um arquivo ao lado, e ficaria.
+pub fn remove_internet_mark(path: &Path) {
+    let _ = fs::remove_file(zone_stream(path));
+}
+
+fn zone_stream(path: &Path) -> OsString {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    stream
 }
 
 /// Um caminho temporário, ainda inexistente, na mesma pasta de `path` — a mesma pasta é o

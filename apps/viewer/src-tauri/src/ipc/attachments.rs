@@ -205,9 +205,9 @@ fn save_all_into(index: &AttachmentIndex, folder: &Path) -> SavedBatch {
     }
 }
 
-/// Abre o anexo com o programa padrão do sistema, a partir de uma cópia na pasta própria do
-/// app. Executável é recusado: o anexo é do autor do PDF, e abrir um `.exe` com um clique
-/// é executá-lo.
+/// Abre o anexo com o programa padrão do sistema, a partir de uma cópia somente leitura na
+/// pasta própria do app (vide `opened_copies`). Executável é recusado: o anexo é do autor
+/// do PDF, e abrir um `.exe` com um clique é executá-lo.
 #[tauri::command]
 pub async fn open_attachment_externally<R: Runtime>(
     document_id: DocumentId,
@@ -228,14 +228,10 @@ pub async fn open_attachment_externally<R: Runtime>(
         }
         let extracted = index.extract(attachment.id, ExtractLimits::default())?;
         warn_on_integrity(attachment, extracted.integrity);
-        // Uma pasta por anexo: dois anexos de mesmo nome não se sobrescrevem abertos.
-        let dir = state.opened_dir.join(format!("{document_id}-{attachment_id}"));
-        let path = dir.join(&name);
-        std::fs::create_dir_all(&dir)
-            .map_err(|error| IpcError::io("preparing the opened attachments folder", &error))?;
-        write_replacing(&path, &extracted.bytes)
+        let path = state
+            .opened_copies
+            .place((document_id, attachment_id), &name, &extracted.bytes)
             .map_err(|error| IpcError::io("writing the attachment to open", &error))?;
-        mark_from_internet(&path);
         app.opener()
             .open_path(path.to_string_lossy(), None::<&str>)
             .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("opening the attachment: {error}")))

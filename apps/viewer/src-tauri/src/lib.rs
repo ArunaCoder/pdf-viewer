@@ -20,11 +20,11 @@ mod fs_ops;
 mod ipc;
 mod logger;
 mod navigation;
+mod opened_copies;
 mod recent;
 mod state;
 
 use std::ffi::OsString;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use tauri::{App, AppHandle, DragDropEvent, Manager as _, RunEvent, Runtime, Window, WindowEvent};
@@ -48,7 +48,7 @@ pub fn run() {
             if matches!(event, RunEvent::Exit)
                 && let Some(state) = app.try_state::<AppState>()
             {
-                clear_dir(&state.opened_dir);
+                state.opened_copies.clean(&state.opened_copies.receipts());
             }
         }),
         Err(error) => {
@@ -64,9 +64,9 @@ fn setup<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dyn std::error::Error>>
     logger::log_panics();
     let recent_file = app.path().app_config_dir()?.join("recent.json");
     let opened_dir = app.path().app_cache_dir()?.join("opened");
-    // O que sobrou de uma sessão que não fechou direito.
-    clear_dir(&opened_dir);
     let state = AppState::new(recent_file, opened_dir);
+    // O que sobrou de uma sessão que não fechou direito.
+    state.opened_copies.clean(&state.opened_copies.receipts());
     app.manage(state);
 
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -121,16 +121,6 @@ fn document_paths(args: impl Iterator<Item = OsString>, cwd: &Path) -> Vec<PathB
     args.filter(|arg| !arg.to_string_lossy().starts_with('-'))
         .map(|arg| cwd.join(arg))
         .collect()
-}
-
-/// Apaga a pasta dos anexos abertos com o programa padrão. Arquivo ainda aberto em outro
-/// programa fica para a próxima vez.
-fn clear_dir(dir: &Path) {
-    match std::fs::remove_dir_all(dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => log::warn!("could not clear {}: {error}", dir.display()),
-    }
 }
 
 #[cfg(test)]

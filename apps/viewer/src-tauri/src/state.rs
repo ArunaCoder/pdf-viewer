@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter as _, Runtime};
 use crate::documents::Documents;
 use crate::error::IpcError;
 use crate::ipc::dto::{DocumentInfo, OpenFailure, OpenOutcome};
+use crate::opened_copies::OpenedCopies;
 use crate::recent::RecentFiles;
 
 /// O evento que entrega ao webview documentos abertos por fora dele.
@@ -19,9 +20,7 @@ pub struct AppState {
     pub documents: Arc<Documents>,
     pub recent: Arc<Mutex<RecentFiles>>,
     pub inbox: Arc<Mutex<Inbox>>,
-    /// A pasta onde os anexos são gravados para abrir com o programa padrão; esvaziada ao
-    /// iniciar e ao sair.
-    pub opened_dir: PathBuf,
+    pub opened_copies: Arc<OpenedCopies>,
 }
 
 impl AppState {
@@ -30,7 +29,7 @@ impl AppState {
             documents: Arc::default(),
             recent: Arc::new(Mutex::new(RecentFiles::load(recent_file))),
             inbox: Arc::default(),
-            opened_dir,
+            opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
         }
     }
 
