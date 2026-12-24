@@ -110,6 +110,38 @@ test("o documento assinado avisa, e a conferência pedida diz o que se apurou de
   expect(await app.calls("verify_signatures")).toHaveLength(1);
 });
 
+test("o emissor que só o app reconhece aparece com a cadeia dele, e sem o nome do Windows", async ({
+  app,
+}) => {
+  const { certificate } = goodCheck();
+  if (!certificate) throw new Error("o certificado");
+  await app.launch({
+    documents: (["gov_br", "icp_brasil"] as const).map((authority) => ({
+      name: `${authority}.pdf`,
+      bytes: textPdf("Parecer", 1),
+      signatures: [{ ...ana, coverage: "whole_document" as const }],
+      checks: [goodCheck({ certificate: { ...certificate, trust: "recognized", authority } })],
+    })),
+  });
+  for (const [name, chain, kind] of [
+    ["icp_brasil.pdf", "da cadeia da ICP-Brasil", "É a da assinatura qualificada"],
+    ["gov_br.pdf", "da cadeia do gov.br", "classifica essa assinatura como avançada"],
+  ] as const) {
+    await app.page.getByRole("tab", { name }).click();
+    const notice = app.workspace.getByRole("region", NOTICE);
+    await notice.getByRole("button", { name: "Conferir assinaturas" }).click();
+    const item = app.page.getByRole("dialog", NOTICE).getByRole("listitem");
+    await expect(item).toContainText(`e o certificado é ${chain}.`);
+    await expect(item).toContainText(`Reconhecido pelo Violeta: é ${chain}.`);
+    await expect(item).toContainText(kind);
+    await expect(item).toContainText("Nome conferido no certificado");
+    await expect(item).not.toContainText("Windows");
+    await app.page.keyboard.press("Escape");
+    await expect(notice).toContainText("Assinatura conferida: o documento não mudou");
+    await expect(notice).toContainText(chain);
+  }
+});
+
 test("o que não se conferiu diz por quê, e a falha deixa tentar de novo", async ({ app }) => {
   await app.launch({
     documents: [{ name: "parecer.pdf", bytes: textPdf("Parecer", 1), signatures: [ana] }],

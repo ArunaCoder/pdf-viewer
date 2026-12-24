@@ -396,7 +396,7 @@ export interface SignatureCheck {
   certificate: SignerCertificate | null;
 }
 
-/** O certificado de quem assinou. O nome só está confirmado com `trust` em `trusted`. */
+/** O certificado de quem assinou. O nome só está confirmado com `trust` em `trusted` ou `recognized`. */
 export interface SignerCertificate {
   subject: string | null;
   issuer: string | null;
@@ -406,8 +406,10 @@ export interface SignerCertificate {
   period: "current" | "expired" | "not_yet_valid";
   /** Onde a data que o arquivo declara cai no prazo; `null` se ele não declara uma. */
   declaredDate: "in_period" | "out_of_period" | "in_future" | null;
+  /** Quem conhece o emissor: o Windows (`trusted`), ou só o app (`recognized`), pelas raízes dele. */
   trust:
     | "trusted"
+    | "recognized"
     | "unknown_issuer"
     | "self_signed"
     | "not_for_signing"
@@ -415,6 +417,8 @@ export interface SignerCertificate {
     | "blocked"
     | "rejected"
     | "unchecked";
+  /** A cadeia brasileira de que ele faz parte, se está confirmado e é de uma delas. */
+  authority: "icp_brasil" | "gov_br" | null;
 }
 
 /** A falha de um comando, com o código que decide o que mostrar. */

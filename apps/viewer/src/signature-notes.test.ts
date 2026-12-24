@@ -45,6 +45,7 @@ const certificate = (extra: Partial<SignerCertificate> = {}): SignerCertificate 
   period: "current",
   declaredDate: "in_period",
   trust: "trusted",
+  authority: null,
   ...extra,
 });
 
@@ -161,6 +162,33 @@ describe("o veredito em palavras", () => {
     }
   });
 
+  it("diz quem reconhece o certificado, e não atribui ao Windows o que é do app", () => {
+    const texts = (extra: Partial<SignerCertificate>) => {
+      const one = verified({ certificate: certificate(extra) });
+      const trust = trustNote(one.check);
+      expect(trust.level).toBe("good");
+      return [verdictNote(one).text, trust.text];
+    };
+    const start = "Assinatura conferida: o documento não mudou desde que foi assinado, e";
+    const qualified = "É a da assinatura qualificada, na Lei 14.063/2020.";
+    expect(texts({})).toEqual([
+      `${start} o Windows reconhece quem emitiu o certificado.`,
+      "O Windows reconhece quem o emitiu.",
+    ]);
+    expect(texts({ authority: "icp_brasil" })).toEqual([
+      `${start} o Windows reconhece quem emitiu o certificado.`,
+      `O Windows reconhece quem o emitiu: é da cadeia da ICP-Brasil. ${qualified}`,
+    ]);
+    expect(texts({ trust: "recognized", authority: "icp_brasil" })).toEqual([
+      `${start} o certificado é da cadeia da ICP-Brasil.`,
+      `Reconhecido pelo Violeta: é da cadeia da ICP-Brasil. ${qualified}`,
+    ]);
+    expect(texts({ trust: "recognized", authority: "gov_br" })).toEqual([
+      `${start} o certificado é da cadeia do gov.br.`,
+      "Reconhecido pelo Violeta: é da cadeia do gov.br. O governo classifica essa assinatura como avançada; a qualificada, na Lei 14.063/2020, é a da ICP-Brasil.",
+    ]);
+  });
+
   it("o que não se conferiu diz por quê", () => {
     const text = (reason: SignatureCheck["reason"], kind: Signature["kind"] = "signature") => {
       const extra = { verdict: "unchecked", level: "unknown", content: "unchecked" } as const;
@@ -242,7 +270,11 @@ describe("o nome de quem assinou", () => {
     expect(declaredRows(verified({}, { signer: "Ana Lima" }))).toEqual([]);
   });
 
-  it("só se diz conferido quando o Windows confia no certificado", () => {
+  it("só se diz conferido quando o Windows ou o app reconhecem o emissor", () => {
+    for (const trust of ["trusted", "recognized"] as const)
+      expect(signerName(verified({ certificate: certificate({ trust }) })).source, trust).toBe(
+        "Nome conferido no certificado",
+      );
     const trusts = [
       "unknown_issuer",
       "self_signed",

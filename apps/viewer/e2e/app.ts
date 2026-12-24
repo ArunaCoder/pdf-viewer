@@ -482,6 +482,7 @@ export function goodCheck(fields: Partial<SignatureCheck> = {}): SignatureCheck 
       period: "current",
       declaredDate: "in_period",
       trust: "trusted",
+      authority: null,
     },
     ...fields,
   };

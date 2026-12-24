@@ -105,8 +105,7 @@ export function verifiedNotice({ signatures, incomplete }: VerifiedListing): Not
 // ── Cada assinatura ─────────────────────────────────────────────────────────
 
 const VERDICTS: Record<SignatureCheck["verdict"], string> = {
-  valid:
-    "Assinatura conferida: o documento não mudou desde que foi assinado, e o Windows reconhece quem emitiu o certificado.",
+  valid: "Assinatura conferida: o documento não mudou desde que foi assinado.",
   later_additions: "A assinatura confere, mas o documento recebeu acréscimos depois dela.",
   changed_after:
     "O conteúdo assinado confere, mas o documento foi alterado depois desta assinatura.",
@@ -118,9 +117,27 @@ const VERDICTS: Record<SignatureCheck["verdict"], string> = {
   unchecked: "Não foi possível conferir esta assinatura.",
 };
 
+const CHAINS: Record<NonNullable<SignerCertificate["authority"]>, string> = {
+  icp_brasil: "da cadeia da ICP-Brasil",
+  gov_br: "da cadeia do gov.br",
+};
+
+/** Quem responde pelo certificado da assinatura que vale: a raiz do Windows, ou a do app. */
+function backing({ trust, authority }: SignerCertificate): string {
+  if (trust === "trusted") return "o Windows reconhece quem emitiu o certificado";
+  return authority === null
+    ? "o Violeta reconhece quem emitiu o certificado"
+    : `o certificado é ${CHAINS[authority]}`;
+}
+
 /** O veredito numa frase. */
 export function verdictNote(signature: VerifiedSignature): Note {
-  const { verdict, level } = signature.check;
+  const { verdict, level, certificate } = signature.check;
+  if (verdict === "valid" && certificate)
+    return note(
+      level,
+      `Assinatura conferida: o documento não mudou desde que foi assinado, e ${backing(certificate)}.`,
+    );
   if (verdict === "unchecked" && isTimestamp(signature))
     return note(level, "O app não confere carimbos de tempo.");
   return note(level, VERDICTS[verdict]);
@@ -161,11 +178,19 @@ export function contentNote({ kind, check }: VerifiedSignature): Note {
   }
 }
 
+/** Em que cada cadeia difere da outra, pela Lei 14.063/2020 (art. 4º) e pelo que o governo diz da sua. */
+const KINDS: Record<NonNullable<SignerCertificate["authority"]>, string> = {
+  icp_brasil: "É a da assinatura qualificada, na Lei 14.063/2020.",
+  gov_br:
+    "O governo classifica essa assinatura como avançada; a qualificada, na Lei 14.063/2020, é a da ICP-Brasil.",
+};
+
 const TRUST: Record<SignerCertificate["trust"], readonly [level: Level, text: string]> = {
-  trusted: ["good", "O Windows reconhece quem o emitiu."],
+  trusted: ["good", "O Windows reconhece quem o emitiu"],
+  recognized: ["good", "Reconhecido pelo Violeta"],
   unknown_issuer: [
     "caution",
-    "Este Windows não reconhece quem o emitiu. Isso não quer dizer que a assinatura é falsa: acontece com as assinaturas do gov.br e com parte das da ICP-Brasil. O validador oficial, em validar.iti.gov.br, confere as duas.",
+    "Nem o Windows nem o Violeta reconhecem quem o emitiu. Isso não quer dizer que a assinatura é falsa: muitas da ICP-Brasil não trazem no arquivo os certificados que ligam o emissor à raiz dela, e o app não os busca na rede. O validador oficial, em validar.iti.gov.br, confere as da ICP-Brasil e as do gov.br.",
   ],
   self_signed: [
     "caution",
@@ -181,12 +206,21 @@ const TRUST: Record<SignerCertificate["trust"], readonly [level: Level, text: st
   unchecked: ["unknown", "O Windows não conseguiu conferir quem o emitiu."],
 };
 
-/** Se o Windows reconhece o emissor. */
+/** Se se reconhece o emissor, quem o reconhece e, se for brasileira, de que cadeia ele é. */
 export function trustNote({ certificate }: SignatureCheck): Note {
-  return certificate === null
-    ? note("unknown", "Não foi conferido.")
-    : note(...TRUST[certificate.trust]);
+  if (certificate === null) return note("unknown", "Não foi conferido.");
+  const { trust, authority } = certificate;
+  const [level, text] = TRUST[trust];
+  if (!isConfirmed(certificate)) return note(level, text);
+  return note(
+    level,
+    authority === null ? `${text}.` : `${text}: é ${CHAINS[authority]}. ${KINDS[authority]}`,
+  );
 }
+
+/** Se o nome no certificado é mesmo o de quem assinou. */
+const isConfirmed = ({ trust }: SignerCertificate): boolean =>
+  trust === "trusted" || trust === "recognized";
 
 /** Se o certificado estava no prazo, hoje e na data declarada. */
 export function periodNote({ period, declaredDate, ...dates }: SignerCertificate): Note {
@@ -251,10 +285,9 @@ export function signerName(signature: Signature & { check?: SignatureCheck }): S
   if (certificate?.subject) {
     return {
       name: certificate.subject,
-      source:
-        certificate.trust === "trusted"
-          ? "Nome conferido no certificado"
-          : "Nome que está no certificado, sem confirmação",
+      source: isConfirmed(certificate)
+        ? "Nome conferido no certificado"
+        : "Nome que está no certificado, sem confirmação",
     };
   }
   return {
