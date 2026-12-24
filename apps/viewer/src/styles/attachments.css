@@ -128,9 +128,24 @@
   font-size: var(--text-sm);
 }
 
-.attachment-filter:has(.search-input:focus) {
+.attachment-filter:has(input:focus) {
   border-color: var(--accent-ring);
   box-shadow: 0 0 0 1px var(--accent-ring);
+}
+
+.attachment-filter input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  outline: none;
+  color: var(--text-1);
+}
+
+.attachment-filter input::-webkit-search-cancel-button {
+  display: none;
 }
 
 .attachment-selection {

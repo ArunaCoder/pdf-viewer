@@ -28,7 +28,7 @@
   .page-input:focus,
   .input:focus,
   .search-box:has(.search-input:focus),
-  .attachment-filter:has(.search-input:focus) {
+  .attachment-filter:has(input:focus) {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }

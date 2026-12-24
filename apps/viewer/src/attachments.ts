@@ -89,7 +89,6 @@ export class AttachmentsPanel {
     onClick: () => this.saveChosen(),
   });
   private readonly filter = el("input", {
-    class: "search-input",
     attrs: {
       type: "search",
       placeholder: "Filtrar anexos",
