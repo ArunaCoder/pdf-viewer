@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-file-on-disk"
+description = "Enables the file_on_disk command without any pre-configured scope."
+commands.allow = ["file_on_disk"]
+
+[[permission]]
+identifier = "deny-file-on-disk"
+description = "Denies the file_on_disk command without any pre-configured scope."
+commands.deny = ["file_on_disk"]

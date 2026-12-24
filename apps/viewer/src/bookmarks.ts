@@ -53,6 +53,8 @@ export class Bookmarks {
   private failed = false;
   /** Se o Rust guarda os marcadores para a próxima vez. */
   private kept = true;
+  /** Se a última gravação chegou lá. */
+  private stored = true;
   /** As gravações, uma depois da outra: a última é a que fica. */
   private saving: Promise<void> = Promise.resolve();
   /** Tira da tela o aviso que oferece mexer no marcador. */
@@ -79,10 +81,12 @@ export class Bookmarks {
   load(): Promise<boolean> {
     this.loading ??= listBookmarks(this.host.documentId).then(
       ({ bookmarks, kept }) => {
-        this.list = bookmarks;
+        const { onlyHere } = this;
+        if (!onlyHere) this.list = bookmarks;
         this.kept = kept;
         this.failed = false;
-        this.render();
+        if (onlyHere && kept) this.save(this.list);
+        else this.render();
         return true;
       },
       () => {
@@ -93,6 +97,19 @@ export class Bookmarks {
       },
     );
     return this.loading;
+  }
+
+  /** Se há marcadores que o Rust não tem: sem esta lista, eles se perderiam. */
+  private get onlyHere(): boolean {
+    return this.list.length > 0 && !(this.kept && this.stored);
+  }
+
+  /** Toma o lugar de `old`, a lista do mesmo documento noutra aba, antes de ler a guardada. */
+  continueFrom(old: Bookmarks): void {
+    if (!old.onlyHere) return;
+    this.list = old.list;
+    this.kept = old.kept;
+    this.stored = old.stored;
   }
 
   /**
@@ -184,10 +201,13 @@ export class Bookmarks {
 
   private save(list: readonly Bookmark[]): void {
     this.list = list;
+    this.stored = false;
     this.render();
     this.saving = this.saving
       .then(async () => {
-        const kept = await setBookmarks(this.host.documentId, this.list);
+        const sent = this.list;
+        const kept = await setBookmarks(this.host.documentId, sent);
+        this.stored = kept && sent === this.list;
         if (kept === this.kept) return;
         this.kept = kept;
         this.renderNote();

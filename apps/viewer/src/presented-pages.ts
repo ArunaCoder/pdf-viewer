@@ -23,6 +23,10 @@ export class PresentedPages {
     private readonly setScale: (value: string) => void,
   ) {}
 
+  get on(): boolean {
+    return this.before !== null;
+  }
+
   /** Os modos da leitura: os de agora ou, na apresentação, os que voltam depois dela. */
   get readingModes(): ReadingModes {
     return this.before ?? this.state;
@@ -30,7 +34,7 @@ export class PresentedPages {
 
   set(on: boolean): void {
     const { before, navigation, viewer } = this;
-    if (on === (before !== null)) return;
+    if (on === this.on) return;
     const page = viewer.currentPageNumber;
     if (before) {
       this.before = null;

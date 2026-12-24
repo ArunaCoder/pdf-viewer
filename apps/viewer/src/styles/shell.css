@@ -96,6 +96,39 @@
   display: none;
 }
 
+/* A borda esmaecida diz que há mais abas daquele lado; a que é trazida à vista para antes
+ * dela. */
+.tabs.crowded {
+  --fade: 28px;
+  scroll-padding-inline: var(--fade);
+}
+
+.tabs.more-before {
+  --fade-before: var(--fade);
+}
+
+.tabs.more-after {
+  --fade-after: var(--fade);
+}
+
+.tabs.more-before,
+.tabs.more-after {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-before, 0px),
+    black calc(100% - var(--fade-after, 0px)),
+    transparent
+  );
+}
+
+/* Na altura das abas, que descem da borda de cima. */
+.tab-list,
+.tab-new,
+.tab-recent {
+  margin-top: 4px;
+}
+
 .tab {
   position: relative;
   display: flex;
@@ -146,14 +179,34 @@
   color: var(--accent-text);
 }
 
+/* A extensão que não cabe inteira passa para uma segunda linha, que não aparece; só depois
+ * disso o começo do nome é cortado. */
 .tab-name {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  height: 1lh;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--text-sm);
   font-weight: 600;
+}
+
+.tab-stem {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tab-stem,
+.tab-name > span {
+  white-space: pre;
+}
+
+.tab-start {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tab-dot {
@@ -164,17 +217,36 @@
   box-shadow: 0 0 8px var(--fuchsia-500);
 }
 
+/* Enquanto não aparece, o botão cede o lugar dele ao nome da aba apertada. */
 .tab-close {
+  flex: 0 1000 auto;
+  min-width: 0;
+  margin-left: -7px;
+  overflow: hidden;
   opacity: 0;
 }
 
 .tab:hover .tab-close,
 .tab:focus-within .tab-close,
 .tab.active .tab-close {
+  flex-shrink: 0;
   opacity: 1;
 }
 
-/* Na altura das abas, que descem da borda de cima. */
-.tab-new {
-  margin-top: 4px;
+/* ── Uma aba mudando de lugar ────────────────────────────────────────────── */
+
+.tabs.reordering {
+  cursor: grabbing;
+}
+
+.tabs.reordering .tab {
+  cursor: inherit;
+  transition: translate var(--dur-med) var(--ease-out);
+}
+
+.tabs.reordering .tab.dragging {
+  z-index: 1;
+  background: var(--surface-active);
+  color: var(--text-1);
+  transition: none;
 }
