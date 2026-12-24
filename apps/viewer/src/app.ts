@@ -7,6 +7,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
+import { oncePerFrame } from "./frame";
 import { icon } from "./icons";
 import {
   clearRecent,
@@ -25,6 +26,7 @@ import {
 } from "./ipc";
 import { comboOf } from "./shortcuts";
 import { cycleIndex, indexAfterClose, insertionIndex } from "./tab-order";
+import { TabStrip } from "./tab-strip";
 import { applyTheme, currentTheme } from "./theme";
 import { Toolbar } from "./toolbar";
 import { isTypingTarget } from "./typing-target";
@@ -35,9 +37,9 @@ const APP_NAME = "Violeta PDF";
 export class App {
   private readonly views: DocumentView[] = [];
   private active: DocumentView | null = null;
-  private readonly tabs = el("div", {
-    class: "tabs",
-    attrs: { role: "tablist", "aria-label": "Documentos" },
+  private readonly tabs = new TabStrip({
+    activate: (view) => this.activate(view),
+    close: (view) => void this.close(view),
   });
   private readonly stage = el("main", { class: "stage" });
   private readonly welcome = el("div", { class: "welcome" });
@@ -77,7 +79,7 @@ export class App {
             el("span", { class: "brand-mark" }, [icon("paperclip", 16)]),
             el("span", { class: "brand-name", text: "Violeta" }),
           ]),
-          this.tabs,
+          this.tabs.root,
           button({
             icon: "plus",
             title: "Abrir PDF (Ctrl+O)",
@@ -158,9 +160,12 @@ export class App {
     }
   }
 
+  // Uma busca em documento longo avisa de um resultado por página.
+  private readonly renderToolbar = oncePerFrame(() => this.toolbar.render());
+
   private changed(view: DocumentView): void {
-    if (view === this.active) this.toolbar.render();
-    this.renderTabs();
+    if (view === this.active) this.renderToolbar();
+    this.tabs.update(view);
   }
 
   // ── Comandos ──────────────────────────────────────────────────────────────
@@ -219,54 +224,13 @@ export class App {
     const empty = this.views.length === 0;
     this.welcome.hidden = !empty;
     this.toolbar.root.hidden = empty;
-    this.renderTabs();
+    this.tabs.sync(this.views, this.active);
     const title = this.active ? `${this.active.info.name} · ${APP_NAME}` : APP_NAME;
     document.title = title;
     await getCurrentWindow()
       .setTitle(title)
       .catch(() => undefined);
     if (empty) await this.refreshRecent();
-  }
-
-  private renderTabs(): void {
-    clear(this.tabs);
-    for (const view of this.views) {
-      const active = view === this.active;
-      const count = view.state.attachmentCount ?? 0;
-      const tab = el(
-        "div",
-        {
-          class: `tab${active ? " active" : ""}`,
-          title: view.info.path ?? `${view.info.name} (anexo)`,
-          attrs: { role: "tab", "aria-selected": String(active), tabindex: active ? "0" : "-1" },
-          on: {
-            click: () => this.activate(view),
-            auxclick: (event) => {
-              if (event.button === 1) void this.close(view);
-            },
-          },
-        },
-        [
-          el("span", { class: "tab-icon" }, [
-            icon(view.info.parentId === null ? "file-pdf" : "paperclip", 15),
-          ]),
-          el("span", { class: "tab-name", text: view.info.name }),
-          count > 0 ? el("span", { class: "tab-dot", title: `${count} anexo(s)` }) : null,
-          button({
-            icon: "x",
-            title: "Fechar (Ctrl+W)",
-            size: "sm",
-            class: "tab-close",
-            onClick: (event) => {
-              event.stopPropagation();
-              void this.close(view);
-            },
-          }),
-        ],
-      );
-      this.tabs.append(tab);
-    }
-    this.tabs.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   private async refreshRecent(): Promise<void> {
