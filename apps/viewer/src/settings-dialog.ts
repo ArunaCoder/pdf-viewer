@@ -16,8 +16,7 @@ type NameOf<G extends Group, Value> = {
 const READING_NOTE =
   "Vale para os próximos. Os já abertos não mudam, e os que o Violeta lembra voltam como você os deixou.";
 
-const LINKS_NOTE =
-  "O Violeta mostra o destino e pergunta antes de abrir um link do documento, menos nestes sites:";
+const LINKS_NOTE = "O Violeta mostra o destino e pergunta antes de abrir um link do documento.";
 
 let rowCount = 0;
 
@@ -81,8 +80,9 @@ function linksSection(): HTMLElement {
         }),
       ]),
     );
-    const none = el("p", { class: "settings-note", text: "Nenhum site abre sem perguntar." });
-    replaceChildren(list, rows.length > 0 ? rows : [none]);
+    const heading =
+      rows.length > 0 ? "Estes sites abrem sem perguntar:" : "Nenhum site abre sem perguntar.";
+    replaceChildren(list, [el("p", { class: "settings-note", text: heading }), ...rows]);
   };
   const forget = (site: string): void => {
     const { trustedSites } = settings().links;
