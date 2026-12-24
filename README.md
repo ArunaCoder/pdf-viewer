@@ -51,7 +51,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 | Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
 | Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+,` configurações · `F1` lista de atalhos |
 
-Nas listas da barra lateral — miniaturas, sumário e ocorrências da busca —, as setas, `PageUp`, `PageDown`, `Home` e `End` andam pelos itens e `Enter` vai ao escolhido. No sumário, `→` abre um nível, `←` o fecha, e digitar o começo do título o acha. No campo de busca, `↓` desce para a lista. Na lista de anexos, `←` e `→` passam pelos botões da linha, `Shift+Espaço` marca o anexo, `Ctrl+A` marca todos os que aparecem, e digitar o começo do nome o acha.
+Nas listas da barra lateral — miniaturas, sumário, ocorrências da busca e comentários —, as setas, `PageUp`, `PageDown`, `Home` e `End` andam pelos itens e `Enter` vai ao escolhido. No sumário, `→` abre um nível, `←` o fecha, e digitar o começo do título o acha. No campo de busca, `↓` desce para a lista. Na lista de anexos, `←` e `→` passam pelos botões da linha, `Shift+Espaço` marca o anexo, `Ctrl+A` marca todos os que aparecem, e digitar o começo do nome o acha.
 
 Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menus, dicas e teclado a leem, e um teste confere esta lista contra ela.
 

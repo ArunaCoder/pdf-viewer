@@ -130,7 +130,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  width: clamp(200px, 26vw, 340px);
+  width: clamp(280px, 30vw, 368px);
   height: 34px;
   padding: 0 4px 0 11px;
   border: 1px solid var(--control-border);
@@ -161,9 +161,10 @@
   padding: 0 7px 0 14px;
 }
 
+/* Falte o que faltar, uma palavra digitada aparece inteira. */
 .search-input {
   flex: 1;
-  min-width: 0;
+  min-width: 88px;
   height: 100%;
   padding: 0 6px;
   border: 0;
@@ -177,6 +178,9 @@
 }
 
 .search-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--text-xs);
   font-weight: 700;
   color: var(--text-3);
