@@ -9,6 +9,7 @@ import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
 import { el } from "./dom";
+import { Foreground } from "./foreground";
 import { type FormArea, formArea } from "./form-isolation";
 import { formatBytes } from "./format";
 import { Gestures } from "./gestures";
@@ -107,6 +108,7 @@ export class DocumentView {
   private destroyed = false;
   /** Acaba com a aba: o que ainda perguntava algo sobre o documento desiste. */
   private readonly lifetime = new AbortController();
+  private readonly foreground = new Foreground();
   /** Tira da tela o aviso de que há anexos. */
   private dismissNotice: (() => void) | null = null;
 
@@ -212,7 +214,7 @@ export class DocumentView {
       this.loadingTask = task;
       task.onPassword = (update: (password: string) => void, reason: number) => {
         const retry = reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD;
-        void askPassword(this.info.name, retry, this.lifetime.signal).then((password) => {
+        void this.askPassword(retry).then((password) => {
           if (this.destroyed) return;
           if (password === null) {
             this.host.close(this);
@@ -257,6 +259,19 @@ export class DocumentView {
       if (this.destroyed) return;
       this.panel.setFailure(toFailure(isIpcFailure(error) ? error : UNREADABLE));
       this.showLoadError(error);
+    }
+  }
+
+  /**
+   * Pede a senha com a aba à vista, para o pedido ser sempre do documento que está na tela. Se
+   * ela sai da frente, ele se recolhe, e volta com ela.
+   */
+  private async askPassword(retry: boolean): Promise<string | null> {
+    for (;;) {
+      const leaving = await this.foreground.arrival();
+      const signal = AbortSignal.any([leaving, this.lifetime.signal]);
+      const password = await askPassword(this.info.name, retry, signal);
+      if (password !== null || !leaving.aborted || this.destroyed) return password;
     }
   }
 
@@ -446,6 +461,12 @@ export class DocumentView {
     } catch (error) {
       toast("warning", toFailure(error).message);
     }
+  }
+
+  /** A aba veio para a frente ou saiu dela. */
+  setShown(shown: boolean): void {
+    this.root.classList.toggle("active", shown);
+    this.foreground.set(shown);
   }
 
   // ── Comandos da barra ─────────────────────────────────────────────────────

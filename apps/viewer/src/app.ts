@@ -202,7 +202,7 @@ export class App {
 
   private activate(view: DocumentView | null): void {
     this.active = view;
-    for (const v of this.views) v.root.classList.toggle("active", v === view);
+    for (const v of this.views) v.setShown(v === view);
     this.toolbar.bind(view);
     view?.focus();
     void this.refresh();

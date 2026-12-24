@@ -153,17 +153,47 @@ test.describe("senha", () => {
     );
   });
 
-  test("Esc fecha só o diálogo de cima", async ({ app }) => {
+  test("com vários protegidos, só o que está à vista pede a senha", async ({ app }) => {
+    const locked = (name: string) => ({
+      name,
+      bytes: textPdf(name, 1, { password: "segredo", encrypted: true }),
+    });
     await app.launch({
       documents: [
-        ...LOCKED.documents,
-        { name: "outro.pdf", bytes: textPdf("Outro", 1, { password: "segredo" }) },
+        locked("um.pdf"),
+        locked("dois.pdf"),
+        { name: "aberto.pdf", bytes: textPdf("Aberto", 1) },
+        { ...locked("tres.pdf"), later: true },
       ],
-      waitForPage: false,
     });
-    await expect(app.page.getByRole("dialog")).toHaveCount(2);
+    const dialog = app.page.getByRole("dialog");
+    await app.page.waitForTimeout(500);
+    await expect(dialog, "o documento aberto se lê sem interrupção").toHaveCount(0);
+
+    await app.tab("um.pdf").click();
+    await expect(dialog).toHaveCount(1);
+    await expect(dialog).toContainText("um.pdf");
+    // Um protegido que chega toma a frente, e com ela o pedido.
+    await app.deliver("tres.pdf");
+    await expect(dialog).toContainText("tres.pdf");
+    await expect(dialog).toHaveCount(1);
+    await app.page.getByLabel("Senha do documento").fill("segredo");
+    await app.page.keyboard.press("Enter");
+    await app.waitForPage();
+    await expect(dialog).toHaveCount(0);
+
+    await app.tab("um.pdf").click();
+    await expect(dialog).toContainText("um.pdf");
+    await app.page.getByLabel("Senha do documento").fill("errada");
+    await app.page.keyboard.press("Enter");
+    await expect(dialog).toContainText("Senha incorreta");
+    // Desistir de um fecha a aba dele, e a vizinha, também protegida, pede a sua.
     await app.page.keyboard.press("Escape");
-    await expect(app.page.getByRole("dialog")).toHaveCount(1);
-    await expect(app.page.locator(".tab")).toHaveCount(1);
+    await expect(dialog).toContainText("dois.pdf");
+    await expect(dialog).toHaveCount(1);
+    await expect(app.page.locator(".tab")).toHaveCount(3);
+    await expect(app.page.locator(".toast")).toHaveText(
+      "um.pdf foi fechado: a senha não foi informada.",
+    );
   });
 });
