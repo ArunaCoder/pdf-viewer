@@ -29,7 +29,7 @@ export function isLetter(event: KeyboardEvent): boolean {
 }
 
 /** Sem acento e em minúsculas: "p" acha "Página". */
-function plain(text: string): string {
+export function plain(text: string): string {
   return text.trimStart().normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 

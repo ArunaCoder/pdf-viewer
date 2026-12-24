@@ -113,7 +113,7 @@ export class DocumentView {
   private readonly gestures: Gestures;
   private readonly memory: ReadingMemory;
   private readonly l10n = createL10n();
-  private readonly panel: AttachmentsPanel;
+  readonly panel: AttachmentsPanel;
   private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
   private readonly signatureNotice = new SignatureNotice(() => void this.showSignatures());
@@ -803,6 +803,7 @@ export class DocumentView {
     this.fit.destroy();
     this.gestures.destroy();
     this.sidebar?.destroy();
+    this.panel.destroy();
     this.viewer.cleanup();
     this.viewer.setDocument(null);
     this.linkService.setDocument(null);

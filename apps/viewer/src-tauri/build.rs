@@ -33,7 +33,7 @@ const COMMANDS: &[&str] = &[
     "verify_attachment",
     "open_attachment_as_document",
     "save_attachment",
-    "save_all_attachments",
+    "save_attachments",
     "open_attachment_externally",
     "save_document",
     "save_edited_copy",

@@ -19,6 +19,7 @@ const ICONS = {
     { circle: [16.5, 15.5, 3.5] },
     { d: "m21 20-2-2" },
   ],
+  sort: [{ d: "M4 7h10M4 12h7M4 17h4M18 6v12m-3-3 3 3 3-3" }],
   "expand-all": [{ d: "m7 15 5 5 5-5M7 9l5-5 5 5" }],
   "collapse-all": [{ d: "m7 20 5-5 5 5M7 4l5 5 5-5" }],
   "arrow-left": [{ d: "M19 12H5m6 6-6-6 6-6" }],

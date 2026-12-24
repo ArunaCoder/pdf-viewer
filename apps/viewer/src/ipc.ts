@@ -523,11 +523,16 @@ export const saveAttachment = (
   attachmentId: number,
 ): Promise<SavedAttachment | null> => call("save_attachment", { documentId, attachmentId });
 
-/** Salva todos numa pasta; sem `includeBlocked`, ficam de fora os que executam código. */
-export const saveAllAttachments = (
+/**
+ * Salva numa pasta os anexos de `attachmentIds`, ou todos, com `null`. Sem `includeBlocked`,
+ * ficam de fora os que executam código.
+ */
+export const saveAttachments = (
   documentId: number,
+  attachmentIds: number[] | null,
   includeBlocked: boolean,
-): Promise<SavedBatch | null> => call("save_all_attachments", { documentId, includeBlocked });
+): Promise<SavedBatch | null> =>
+  call("save_attachments", { documentId, attachmentIds, includeBlocked });
 
 /** Abre no programa padrão; o tipo que pede confirmação é recusado sem `confirmed`. */
 export const openAttachmentExternally = (
