@@ -177,6 +177,11 @@ export class TabStrip {
         attrs: { role: "tab" },
         on: {
           click: () => this.host.activate(view),
+          // Na faixa que rola, o Windows faria do botão do meio a rolagem com o mouse solto, e
+          // a aba não fecharia.
+          mousedown: (event) => {
+            if (event.button === 1) event.preventDefault();
+          },
           auxclick: (event) => {
             if (event.button === 1) this.host.close(view);
           },
