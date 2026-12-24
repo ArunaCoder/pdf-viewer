@@ -176,6 +176,15 @@ test("a tela Sobre mostra as versões, copia o diagnóstico e abre as licenças"
   await expect(page.getByRole("dialog", { name: "Licenças" })).toContainText("Apache License 2.0");
 });
 
+test("a cópia alterada do pdf.js diz que foi alterada", async ({ app }) => {
+  await app.launch();
+  const worker = await app.page.evaluate(async () => {
+    const response = await fetch("/pdfjs/pdf.worker.min.mjs");
+    return response.text();
+  });
+  expect(worker.slice(0, 60)).toContain("This file was modified by Violeta PDF");
+});
+
 test("na janela mínima, as telas cabem e rolam só para baixo", async ({ app }) => {
   await app.page.setViewportSize({ width: 720, height: 480 });
   await app.launch();

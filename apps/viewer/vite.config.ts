@@ -1,4 +1,4 @@
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,7 +13,9 @@ const host = process.env.TAURI_DEV_HOST;
 /// Copiados para `public/pdfjs/` a cada build — a pasta é derivada e ignorada pelo git —, saem
 /// no `dist/` servidos pela própria origem do app, que é o que a CSP permite.
 const PDFJS_ASSETS: Array<{ from: string; to: string; only?: RegExp }> = [
-  ...["cmaps", "standard_fonts", "wasm", "iccs"].map((dir) => ({ from: dir, to: dir })),
+  ...["cmaps", "standard_fonts", "iccs"].map((dir) => ({ from: dir, to: dir })),
+  // Menos o QuickJS, que roda o JavaScript de um PDF: o app não o roda.
+  { from: "wasm", to: "wasm", only: /^(?!quickjs)/ },
   // O resto da pasta são os botões do visualizador do pdf.js, que o app não usa.
   { from: "web/images", to: "images", only: /^annotation-.*\.svg$/ },
 ];
@@ -46,6 +48,12 @@ const COUNTING_FIX: Array<{ from: string; to: string }> = [
   { from: "posInKids:0});e.posInKids++}return r}", to: "posInKids:0})}return r}" },
 ];
 
+/// A Apache-2.0 pede que o arquivo modificado diga que o foi.
+const WORKER_NOTICE = `/* This file was modified by Violeta PDF: when counting the pages of a damaged document,
+ * pdf.js goes on after a page it cannot read, instead of stopping there. The change is in
+ * apps/viewer/vite.config.ts, at https://github.com/ArunaCoder/pdf-viewer. */
+`;
+
 function writePdfjsWorker(): void {
   const name = "pdf.worker.min.mjs";
   const source = new URL(`node_modules/pdfjs-dist/build/${name}`, import.meta.url);
@@ -55,9 +63,11 @@ function writePdfjsWorker(): void {
     if (code.split(from).length !== 2) throw new Error(`pdf.js worker changed: ${from}`);
     code = code.replace(from, () => to);
   }
-  writeFileSync(new URL(`public/pdfjs/${name}`, import.meta.url), code);
+  writeFileSync(new URL(`public/pdfjs/${name}`, import.meta.url), WORKER_NOTICE + code);
 }
 
+// Do zero: o que uma versão anterior copiou e esta não copia não fica para trás.
+rmSync(fileURLToPath(new URL("public/pdfjs", import.meta.url)), { recursive: true, force: true });
 copyPdfjsAssets();
 writePdfjsWorker();
 

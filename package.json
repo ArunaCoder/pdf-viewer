@@ -20,8 +20,10 @@
     "rs:check": "npm run rs:lint && npm run rs:fmt && npm run rs:doc",
     "deny": "cargo deny check",
     "audit": "npm audit --audit-level=high && npm --prefix apps/viewer audit --audit-level=high",
+    "licenses": "node apps/viewer/scripts/licenses.ts",
+    "licenses:check": "node apps/viewer/scripts/licenses.ts --check",
     "build:web": "npm --prefix apps/viewer run build",
-    "gate": "npm run ts:check && npm run rs:check && npm run rs:test && npm run ts:test && npm run build:web && npm run ts:e2e && npm run deny && npm run audit",
+    "gate": "npm run ts:check && npm run rs:check && npm run rs:test && npm run ts:test && npm run licenses:check && npm run build:web && npm run ts:e2e && npm run deny && npm run audit",
     "app": "npm --prefix apps/viewer run tauri -- dev",
     "app:build": "npm --prefix apps/viewer run tauri -- build"
   },
