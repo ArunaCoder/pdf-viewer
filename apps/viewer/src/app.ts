@@ -9,6 +9,7 @@ import { showAbout } from "./about-dialog";
 import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf, shortcutText } from "./commands";
 import { copyText, installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
+import { ask } from "./dialogs";
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
 import { oncePerFrame } from "./frame";
@@ -16,6 +17,7 @@ import { icon } from "./icons";
 import {
   clearRecent,
   closeDocument,
+  countBookmarks,
   type DocumentInfo,
   type OpenFailure,
   type OpenOutcome,
@@ -348,6 +350,8 @@ export class App {
     const rows = [...this.welcome.querySelectorAll<HTMLElement>(".recent-row")];
     const position = rows.findIndex((row) => row.dataset.recent === String(entry.id));
     try {
+      const lost = await countBookmarks(entry.id);
+      if (lost > 0 && !(await confirmForgetting(lost, entry.name))) return;
       await removeRecent(entry.id);
     } catch (error) {
       toast("error", toFailure(error).message);
@@ -365,6 +369,8 @@ export class App {
 
   private async clearRecent(): Promise<void> {
     try {
+      const lost = await countBookmarks(null);
+      if (lost > 0 && !(await confirmForgetting(lost, null))) return;
       await clearRecent();
     } catch (error) {
       toast("error", toFailure(error).message);
@@ -511,6 +517,7 @@ export class App {
       goToPage: () => this.toolbar.focusPage(),
       back: (view) => view.goBack(),
       forward: (view) => view.goForward(),
+      bookmark: (view) => view.toggleBookmark(),
       annotate: (view) => view.toggleAnnotations({ byKeyboard: true }),
       highlight: (view) => view.highlight(),
       find: () => this.toolbar.focusSearch(),
@@ -595,7 +602,8 @@ export class App {
   private returnToDocument(event: MouseEvent): void {
     if (event.detail === 0) return;
     const target = event.target as Element;
-    if (target.closest(".thumb, .outline-item") && !target.closest(".outline-toggle")) {
+    const destination = ".thumb, .outline-item, .bookmark-go";
+    if (target.closest(destination) && !target.closest(".outline-toggle")) {
       this.active?.focus();
     }
   }
@@ -619,6 +627,28 @@ function showAppMenu(anchor: HTMLElement): void {
 
 function reportFailure(failure: OpenFailure): void {
   toast("error", `${failure.name}: ${toFailure(failure.error).message}`);
+}
+
+/**
+ * Tirar um documento dos recentes apaga os marcadores que a pessoa fez nele, e isso não se
+ * desfaz. `name` é o do documento; `null`, todos.
+ */
+async function confirmForgetting(bookmarks: number, name: string | null): Promise<boolean> {
+  const many = bookmarks !== 1;
+  const where = name === null ? "nos seus documentos" : "neste documento";
+  const answer = await ask({
+    title: name === null ? "Limpar os recentes?" : "Tirar da lista?",
+    subtitle: name ?? "Todos os documentos da lista",
+    icon: "bookmark",
+    text: [
+      many
+        ? `Os ${bookmarks} marcadores que você fez ${where} também são apagados.`
+        : `O marcador que você fez ${where} também é apagado.`,
+      name === null ? "Os arquivos PDF não mudam." : "O arquivo PDF não muda.",
+    ],
+    choices: [{ label: name === null ? "Limpar" : "Tirar da lista", value: "yes", primary: true }],
+  });
+  return answer === "yes";
 }
 
 function scroll(view: DocumentView, gesture: ScrollGesture): boolean {

@@ -185,6 +185,12 @@ function pageEntries(view: DocumentView): MenuEntry[] {
       checked: view.state.annotating,
       run: () => view.toggleAnnotations(),
     }),
+    commandEntry("bookmark", {
+      icon: "bookmark",
+      kind: "toggle",
+      checked: view.state.bookmarked,
+      run: () => view.toggleBookmark(),
+    }),
     commandEntry("print", { icon: "printer", run: () => void view.print() }),
     commandEntry("properties", { icon: "info", run: () => void view.properties() }),
   ];

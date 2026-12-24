@@ -7,6 +7,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 import type {
   Attachment,
   AttachmentListing,
+  Bookmark,
   DocumentInfo,
   RecentEntry,
   RecentState,
@@ -24,6 +25,8 @@ export interface FakeDocument {
   bytes: Buffer;
   listing?: AttachmentListing;
   signatures?: Signature[];
+  /** Os marcadores que a pessoa já tinha feito nele. */
+  bookmarks?: Bookmark[];
   /** Documento que veio de um anexo, sem arquivo próprio em disco. */
   fromAttachment?: boolean;
   /** Ainda não abriu quando a página sobe; chega com `deliver`. */
@@ -35,6 +38,8 @@ export interface FakeRecent {
   name: string;
   folder: string;
   state?: RecentState;
+  /** Quantos marcadores a pessoa fez nele. */
+  bookmarks?: number;
 }
 
 export interface LaunchOptions {
@@ -69,7 +74,8 @@ interface MockSetup {
   listings: Record<number, AttachmentListing>;
   signatures: Record<number, Signature[]>;
   emptyListing: AttachmentListing;
-  recent: Array<RecentEntry & { state: RecentState }>;
+  bookmarks: Record<number, Bookmark[]>;
+  recent: Array<RecentEntry & { state: RecentState; bookmarks: number }>;
   responses: Record<string, unknown>;
   failures: Record<string, string>;
   delays: Record<string, number>;
@@ -135,6 +141,15 @@ function installFakeRust(setup: MockSetup): void {
     list_attachments: ({ documentId }) => setup.listings[Number(documentId)] ?? setup.emptyListing,
     attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
     verify_attachment: () => ({ status: "not_declared" }),
+    list_bookmarks: ({ documentId }) => setup.bookmarks[Number(documentId)] ?? [],
+    set_bookmarks: ({ documentId, bookmarks }) => {
+      setup.bookmarks[Number(documentId)] = bookmarks as Bookmark[];
+      return null;
+    },
+    count_bookmarks: ({ recentId }) =>
+      recent
+        .filter(({ id }) => recentId === null || id === recentId)
+        .reduce((sum, { bookmarks }) => sum + bookmarks, 0),
     pick_image: async () => (await fetch("/__image")).arrayBuffer(),
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
     save_document: () => ({ path: "C:\\Documentos\\original.pdf" }),
@@ -286,11 +301,15 @@ export class ViewerApp {
       listings,
       signatures,
       emptyListing: listing(),
-      recent: recent.map(({ name, folder, state = "available" }, index) => ({
+      bookmarks: Object.fromEntries(
+        documents.map(({ bookmarks: found }, index) => [index + 1, found ?? []]),
+      ),
+      recent: recent.map(({ name, folder, state = "available", bookmarks = 0 }, index) => ({
         id: index + 1,
         name,
         folder,
         state,
+        bookmarks,
       })),
       responses,
       failures,

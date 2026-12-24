@@ -42,6 +42,7 @@ export type ToolbarView = Pick<
   | "showSignatures"
   | "state"
   | "toggleAnnotations"
+  | "toggleBookmark"
   | "zoomIn"
   | "zoomOut"
 >;
@@ -690,6 +691,13 @@ export class Toolbar {
       },
       commandEntry("properties", { icon: "info", disabled, run: () => void view.properties() }),
       ...signatures,
+      commandEntry("bookmark", {
+        icon: "bookmark",
+        kind: "toggle",
+        disabled,
+        checked: state.bookmarked,
+        run: () => view.toggleBookmark(),
+      }),
       { separator: true },
       { heading: "Rolagem" },
       scroll("Vertical", ScrollMode.VERTICAL),

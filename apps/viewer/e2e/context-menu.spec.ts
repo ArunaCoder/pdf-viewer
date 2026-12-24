@@ -126,6 +126,7 @@ test("sobre a página: selecionar tudo copia o documento, e só ele", async ({ a
     "Girar à direita",
     "Girar à esquerda",
     "Anotar",
+    "Marcar esta página",
     "Imprimir…",
     "Propriedades",
   ]);

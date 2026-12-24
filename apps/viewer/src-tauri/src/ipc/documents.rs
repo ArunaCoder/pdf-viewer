@@ -83,28 +83,16 @@ pub async fn open_recent<R: Runtime>(recent_id: RecentId, app: AppHandle<R>) -> 
     blocking(move || state_of(&app).open_path(&app, &recent_path(&app, recent_id)?)).await
 }
 
-/// Tira um item da lista de recentes.
+/// Tira um item da lista de recentes, e com ele o que o app guarda desse documento.
 #[tauri::command]
 pub async fn remove_recent<R: Runtime>(recent_id: RecentId, app: AppHandle<R>) -> Result<(), IpcError> {
-    blocking(move || {
-        state_of(&app)
-            .recent()?
-            .remove(recent_id)
-            .map_err(|error| IpcError::io("saving the recent files list", &error))
-    })
-    .await
+    blocking(move || state_of(&app).forget_recent(recent_id)).await
 }
 
-/// Esvazia a lista de recentes.
+/// Esvazia a lista de recentes e apaga o que o app guarda dos documentos.
 #[tauri::command]
 pub async fn clear_recent<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcError> {
-    blocking(move || {
-        state_of(&app)
-            .recent()?
-            .clear()
-            .map_err(|error| IpcError::io("saving the recent files list", &error))
-    })
-    .await
+    blocking(move || state_of(&app).forget_documents()).await
 }
 
 /// O caminho do recente. A trava da lista solta antes de alguém ir ao disco com ele.

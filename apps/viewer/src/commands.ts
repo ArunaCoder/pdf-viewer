@@ -29,6 +29,7 @@ export const COMMANDS = {
   goToPage: { label: "Ir para a página", scope: "document", keys: ["ctrl+g"] },
   back: { label: "Voltar", scope: "document", keys: ["alt+arrowleft", "browserback"] },
   forward: { label: "Avançar", scope: "document", keys: ["alt+arrowright", "browserforward"] },
+  bookmark: { label: "Marcar esta página", scope: "document", keys: ["ctrl+b"] },
   nextPage: { label: "Próxima página", scope: "reading", keys: ["n", "j"] },
   previousPage: { label: "Página anterior", scope: "reading", keys: ["p", "k"] },
   firstPage: { label: "Primeira página", scope: "reading", keys: ["home", "ctrl+home"] },

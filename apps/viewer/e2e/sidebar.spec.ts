@@ -97,6 +97,8 @@ test("as setas trocam a seção da barra, e o Tab entra no conteúdo dela", asyn
   await expect(app.page.getByRole("tabpanel", { name: "Sumário" })).toBeVisible();
   await expect(thumbs(app)).toBeHidden();
   await app.page.keyboard.press("Tab");
+  await expect(app.page.getByRole("button", { name: "Marcar a página 1" })).toBeFocused();
+  await app.page.keyboard.press("Tab");
   await expect(app.page.getByRole("treeitem", { name: "Introdução" })).toBeFocused();
 });
 

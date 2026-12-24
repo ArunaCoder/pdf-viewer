@@ -7,6 +7,7 @@ import { AnnotationBar } from "./annotation-bar";
 import { HIGHLIGHT_COLORS } from "./annotation-style";
 import { Annotator } from "./annotations";
 import { AttachmentsPanel } from "./attachments";
+import { Bookmarks } from "./bookmarks";
 import { copyDocumentText } from "./copy";
 import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
@@ -42,7 +43,7 @@ import { printDocument } from "./print";
 import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
 import { settings } from "./settings";
-import { Sidebar } from "./sidebar";
+import { Sidebar, type SidebarHost } from "./sidebar";
 import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
 import { SCROLL_MODES, SPREAD_MODES } from "./view-modes";
@@ -72,6 +73,8 @@ export interface ViewState {
   canSave: boolean;
   /** A barra de anotação está aberta. */
   annotating: boolean;
+  /** A página em leitura tem um marcador da pessoa. */
+  bookmarked: boolean;
   /** O documento tem assinatura digital que o app conseguiu ler. */
   signed: boolean;
   /** `false` quando o documento parece digitalizado; `null` enquanto não se sabe. */
@@ -104,6 +107,7 @@ export class DocumentView {
   private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
   private readonly annotationBar: AnnotationBar;
+  private readonly bookmarks: Bookmarks;
   /** Onde o pdf.js diz ao leitor de tela o que acabou de entrar na página. */
   private readonly announcer = el("div", { class: "offscreen", attrs: { role: "status" } });
   private readonly signatureNotice = new SignatureNotice(() => void this.showSignatures());
@@ -157,6 +161,7 @@ export class DocumentView {
       modified: false,
       canSave: false,
       annotating: false,
+      bookmarked: false,
       signed: false,
       hasText: null,
       find: this.search.state,
@@ -251,6 +256,18 @@ export class DocumentView {
       this.state.canGoForward = this.navigation.canGoForward;
       this.host.changed(this);
     });
+    this.bookmarks = new Bookmarks({
+      documentId: info.id,
+      onDisk: info.path !== null,
+      pages: () => this.state.pages,
+      pageName: (page) => this.pageName(page),
+      goToPage: (page) => this.goToPage(page),
+      reveal: () => {
+        this.setSidebar(true);
+        this.sidebar?.sections.show("outline");
+      },
+      changed: () => this.renderBookmarked(),
+    });
     this.wireEvents();
     this.applyLayout();
   }
@@ -292,17 +309,19 @@ export class DocumentView {
       this.state.pages = pdf.numPages;
       this.state.loaded = true;
       this.loadingNote.remove();
-      this.sidebar = new Sidebar(pdf, {
+      const host: SidebarHost = {
         goToPage: (page) => this.goToPage(page),
         goToDestination: (dest) => void this.linkService.goToDestination(dest as string),
         openLink: (url) => void this.openLink(url),
         // O visualizador solta os dados da página, se não a estiver mostrando.
         thumbnailRendered: (pageNumber, pdfPage) =>
           this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
-      });
+      };
+      this.sidebar = new Sidebar(pdf, host, this.bookmarks.root);
       this.sidebarSlot.append(this.sidebar.root);
       this.sidebar.setOpen(this.state.sidebarOpen);
       this.host.changed(this);
+      void this.bookmarks.load();
       void this.loadAttachments();
       void this.loadPageLabels(pdf);
       void this.probeText(pdf);
@@ -324,6 +343,7 @@ export class DocumentView {
     this.pageLabels = labels;
     this.viewer.setPageLabels(labels);
     this.sidebar?.setLabels(labels);
+    this.bookmarks.renamePages();
     this.state.pageLabel = labelOf(labels, this.state.page);
     this.host.changed(this);
   }
@@ -436,6 +456,7 @@ export class DocumentView {
       this.state.page = pageNumber;
       this.state.pageLabel = labelOf(this.pageLabels, pageNumber);
       this.sidebar?.markCurrent(pageNumber);
+      this.bookmarks.setPage(pageNumber);
       this.host.changed(this);
     });
     bus.on("scalechanging", ({ scale, presetValue }: { scale: number; presetValue?: string }) => {
@@ -572,6 +593,26 @@ export class DocumentView {
     this.search.clear();
   }
 
+  /** O número que o documento dá à página ou, na falta dele, o da posição. */
+  private pageName(page: number): string {
+    return labelOf(this.pageLabels, page) ?? String(page);
+  }
+
+  // ── Marcadores ────────────────────────────────────────────────────────────
+
+  /** Marca a página em leitura ou tira o marcador dela. */
+  toggleBookmark(): void {
+    if (this.state.loaded) void this.bookmarks.toggle();
+  }
+
+  private renderBookmarked(): void {
+    // Ao nascer, a lista avisa antes de a aba a ter.
+    const bookmarked = this.bookmarks?.has(this.state.page) === true;
+    if (bookmarked === this.state.bookmarked) return;
+    this.state.bookmarked = bookmarked;
+    this.host.changed(this);
+  }
+
   // ── Anotações ─────────────────────────────────────────────────────────────
 
   /** Abre a barra de anotação ou a fecha; aberta pelo teclado, o foco vai para ela. */
@@ -685,6 +726,7 @@ export class DocumentView {
     this.root.remove();
     this.fit.destroy();
     this.gestures.destroy();
+    this.bookmarks.destroy();
     this.sidebar?.destroy();
     this.viewer.cleanup();
     this.viewer.setDocument(null);

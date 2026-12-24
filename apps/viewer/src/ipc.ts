@@ -20,6 +20,12 @@ export interface DocumentInfo {
   parentId: number | null;
 }
 
+/** Uma página que a pessoa marcou, com o nome que lhe deu. */
+export interface Bookmark {
+  page: number;
+  name: string;
+}
+
 export interface IpcErrorPayload {
   code: IpcErrorCode;
   message: string;
@@ -418,6 +424,18 @@ export async function pickImage(): Promise<ArrayBuffer | null> {
   const bytes = await call<ArrayBuffer>("pick_image");
   return bytes.byteLength > 0 ? bytes : null;
 }
+
+/** Os marcadores que a pessoa pôs no documento, na ordem das páginas. */
+export const listBookmarks = (documentId: number): Promise<Bookmark[]> =>
+  call("list_bookmarks", { documentId });
+
+/** Guarda os marcadores do documento no lugar dos que havia. */
+export const setBookmarks = (documentId: number, bookmarks: readonly Bookmark[]): Promise<void> =>
+  call("set_bookmarks", { documentId, bookmarks });
+
+/** Quantos marcadores se perdem com o recente `recentId` ou, sem ele, com a lista inteira. */
+export const countBookmarks = (recentId: number | null): Promise<number> =>
+  call("count_bookmarks", { recentId });
 
 export const saveDocumentCopy = (documentId: number): Promise<SavedFile | null> =>
   call("save_document_copy", { documentId });

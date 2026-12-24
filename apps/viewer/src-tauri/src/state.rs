@@ -7,17 +7,19 @@
 //! de uma vez ([`AppState::start_session`]) e, dali em diante, um aviso por mudança.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Emitter as _, Runtime};
 
+use crate::bookmarks::BookmarkFile;
 use crate::closing::Closing;
 use crate::documents::{DocumentId, Documents, OpenDocument};
 use crate::error::IpcError;
 use crate::ipc::dto::{DocumentInfo, OpenFailure, OpenOutcome, Session};
 use crate::opened_copies::OpenedCopies;
-use crate::recent::RecentFiles;
+use crate::recent::{RecentFiles, RecentId};
 use crate::settings::SettingsFile;
 
 /// O evento que entrega ao webview documentos abertos por fora dele.
@@ -65,6 +67,7 @@ pub struct AppState {
     /// O que está por salvar, que segura o fechamento da janela.
     pub closing: Closing,
     recent: Arc<Mutex<RecentFiles>>,
+    bookmarks: Arc<Mutex<BookmarkFile>>,
     settings: Arc<Mutex<SettingsFile>>,
     inbox: Arc<Mutex<Inbox>>,
 }
@@ -77,6 +80,7 @@ impl AppState {
             documents: Arc::default(),
             opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
             recent: Arc::new(Mutex::new(RecentFiles::new(config_dir.join("recent.json")))),
+            bookmarks: Arc::new(Mutex::new(BookmarkFile::new(config_dir.join("bookmarks.json")))),
             settings: Arc::new(Mutex::new(SettingsFile::new(config_dir.join("settings.json")))),
             inbox: Arc::default(),
             closing: Closing::default(),
@@ -87,6 +91,37 @@ impl AppState {
         self.recent
             .lock()
             .map_err(|_| IpcError::internal("the recent files lock is poisoned"))
+    }
+
+    pub fn bookmarks(&self) -> Result<MutexGuard<'_, BookmarkFile>, IpcError> {
+        self.bookmarks
+            .lock()
+            .map_err(|_| IpcError::internal("the bookmarks lock is poisoned"))
+    }
+
+    /// Tira o recente `id` da lista, com os marcadores do documento dele.
+    ///
+    /// # Errors
+    ///
+    /// A falha de gravar.
+    pub fn forget_recent(&self, id: RecentId) -> Result<(), IpcError> {
+        let path = self.recent()?.get(id).map(|entry| entry.path.clone());
+        let removed = self.recent()?.remove(id);
+        if let Some(path) = path {
+            self.bookmarks()?.forget(&path).map_err(|error| not_forgotten(&error))?;
+        }
+        removed.map_err(|error| not_forgotten(&error))
+    }
+
+    /// Esvazia a lista de recentes e apaga todos os marcadores.
+    ///
+    /// # Errors
+    ///
+    /// A falha de gravar um dos dois; o outro é apagado mesmo assim.
+    pub fn forget_documents(&self) -> Result<(), IpcError> {
+        let recent = self.recent()?.clear();
+        let bookmarks = self.bookmarks()?.clear();
+        recent.and(bookmarks).map_err(|error| not_forgotten(&error))
     }
 
     pub fn settings(&self) -> Result<MutexGuard<'_, SettingsFile>, IpcError> {
@@ -219,6 +254,10 @@ impl AppState {
     }
 }
 
+fn not_forgotten(error: &io::Error) -> IpcError {
+    IpcError::io("forgetting what the app kept about documents", error)
+}
+
 /// Um arquivo pedido.
 struct Request {
     id: DocumentId,
@@ -295,7 +334,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{AppState, Notice, Page};
-    use crate::error::IpcErrorCode;
+    use crate::bookmarks::BookmarkList;
+    use crate::error::{IpcError, IpcErrorCode};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -494,6 +534,28 @@ mod tests {
             .map(|item| item.entry.path.clone())
             .collect();
         assert_eq!(recorded, [path]);
+        Ok(())
+    }
+
+    #[test]
+    fn leaving_the_recents_takes_the_bookmarks_along() -> TestResult {
+        let bench = Bench::new()?;
+        let marked: BookmarkList = serde_json::from_value(serde_json::json!([{ "page": 1, "name": "x" }]))?;
+        let paths = [bench.pdf("a.pdf")?, bench.pdf("b.pdf")?, bench.pdf("c.pdf")?];
+        for path in &paths {
+            bench.state.open_path(&bench.page, path)?;
+            bench.state.bookmarks()?.set(path, marked.clone())?;
+        }
+        let kept = || -> Result<Vec<bool>, IpcError> {
+            let mut bookmarks = bench.state.bookmarks()?;
+            Ok(paths.iter().map(|path| bookmarks.of(path) == marked).collect())
+        };
+        let newest = bench.state.recent()?.items().first().ok_or("lista vazia")?.id;
+        bench.state.forget_recent(newest)?;
+        assert_eq!(kept()?, [true, true, false], "só os do documento que saiu da lista");
+        bench.state.forget_documents()?;
+        assert_eq!(kept()?, [false, false, false]);
+        assert!(bench.state.recent()?.items().is_empty());
         Ok(())
     }
 }
