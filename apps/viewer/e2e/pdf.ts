@@ -21,6 +21,28 @@ export type FormField = { name: string; rect: Rect } & (
   | { kind: "signature" }
 );
 
+/** Uma anotação feita noutro leitor. */
+export interface MarkSpec {
+  subtype: "Highlight" | "StrikeOut" | "Text" | "FreeText" | "Square" | "Ink";
+  rect: Rect;
+  text?: string;
+  author?: string;
+  /** A data do PDF: `D:20260302100000-03'00'`. */
+  date?: string;
+  /** De 0 a 1. */
+  color?: [number, number, number];
+  /** Como as respostas a citam. */
+  key?: string;
+  /** A `key` da anotação da mesma página que esta responde. */
+  replyTo?: string;
+  /** O parecer que a resposta dá: "Accepted", "Rejected"… */
+  state?: string;
+  /** Os bits de `/F`; 2 esconde. */
+  flags?: number;
+  /** Malformada: os pontos que dizem a forma dela faltam, ou a lista deles está vazia. */
+  shape?: "missing" | "empty";
+}
+
 export interface PageSpec {
   /** Em pontos; A4 retrato quando ausente. */
   size?: [width: number, height: number];
@@ -29,6 +51,8 @@ export interface PageSpec {
   fields?: FormField[];
   /** Comentários (nota adesiva) ancorados na página; `icon` e `date` como o PDF os escreve. */
   notes?: Array<{ rect: Rect; text: string; icon?: string; date?: string }>;
+  /** Anotações de vários tipos, com respostas. */
+  marks?: MarkSpec[];
   /** Clipes de arquivo desenhados na página. */
   clips?: Array<{ rect: Rect; name: string }>;
   /** A árvore cita a página, mas ela não está no arquivo: ninguém consegue lê-la. */
@@ -199,6 +223,37 @@ function clipBody(table: ObjectTable, clip: { rect: Rect; name: string }): strin
   return `<< /Type /Annot /Subtype /FileAttachment /Name /Paperclip /Rect ${rectangle(clip.rect)} /FS ${spec} 0 R >>`;
 }
 
+function markIds(table: ObjectTable, marks: MarkSpec[]): number[] {
+  const ids = marks.map(() => table.reserve());
+  marks.forEach((mark, index) => {
+    const parent = marks.findIndex(({ key }) => key !== undefined && key === mark.replyTo);
+    const reply = parent < 0 ? "" : `/IRT ${ids[parent]} 0 R /RT /R`;
+    table.set(ids[index] ?? 0, `<< ${markBody(mark)} ${reply} >>`);
+  });
+  return ids;
+}
+
+function markBody(mark: MarkSpec): string {
+  const { text = "", author = "Ana", date = "D:20260302100000-03'00'", flags = 4 } = mark;
+  const { x, y, width, height } = mark.rect;
+  const [left, right, top] = [x, x + width, y + height];
+  const parts = [
+    `/Type /Annot /Subtype /${mark.subtype} /Rect ${rectangle(mark.rect)} /F ${flags}`,
+    `/T ${literal(author)} /Contents ${literal(text)} /M (${date}) /DA (/F1 12 Tf 0 g)`,
+  ];
+  if (mark.color) parts.push(`/C [${mark.color.join(" ")}]`);
+  const { subtype, shape } = mark;
+  if (!shape && (subtype === "Highlight" || subtype === "StrikeOut")) {
+    parts.push(`/QuadPoints [${[left, top, right, top, left, y, right, y].join(" ")}]`);
+  }
+  if (subtype === "Ink" && shape !== "missing") {
+    const points = shape === "empty" ? [] : [x, y, right, top, right, y];
+    parts.push(`/InkList [[${points.join(" ")}]]`);
+  }
+  if (mark.state) parts.push(`/StateModel (Review) /State (${mark.state})`);
+  return parts.join(" ");
+}
+
 function outlineLevel(
   table: ObjectTable,
   entries: OutlineEntry[],
@@ -279,6 +334,7 @@ export function buildPdf(spec: PdfSpec): Buffer {
       ...fields,
       ...(page.links ?? []).map((link) => table.add(linkBody(link, pageIds))),
       ...(page.clips ?? []).map((clip) => table.add(clipBody(table, clip))),
+      ...markIds(table, page.marks ?? []),
       ...(page.notes ?? []).map((note) =>
         table.add(
           `<< /Type /Annot /Subtype /Text /Name /${note.icon ?? "Note"} /T (Ana) /M (${note.date ?? "D:20260302100000-03'00'"}) /Rect ${rectangle(note.rect)} /Contents ${literal(note.text)} >>`,

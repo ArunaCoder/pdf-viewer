@@ -24,18 +24,16 @@ export interface OpenPdf {
   page: number;
   /** Os números que o documento dá às páginas, quando não são os da posição. */
   labels: string[] | null;
+  /** Se ele está na tela diferente de como o Rust o leu: preenchido ou anotado, salvo ou não. */
+  isEdited: () => boolean;
 }
 
-/** Se a pessoa preencheu ou anotou algo no documento. */
-export function wasEdited({ pdf }: OpenPdf): boolean {
-  return pdf.annotationStorage.size > 0;
-}
-
-/** O documento como está na tela: com o que se preencheu nele, salvo ou não. */
+/** O documento como está na tela: com o que se preencheu ou anotou nele, salvo ou não. */
 export async function currentPiece(open: OpenPdf): Promise<Piece> {
-  const { pdf, info, password } = open;
-  // O pdf.js monta o arquivo novo do que lê no original, e não do que está nos campos.
-  const bytes = wasEdited(open)
+  const { pdf, info, password, isEdited } = open;
+  // O pdf.js monta o arquivo novo do que lê no original, e não do que está nos campos
+  // e nas anotações.
+  const bytes = isEdited()
     ? await pdf.saveDocument()
     : new Uint8Array(await documentBytes(info.id));
   return { bytes, password };

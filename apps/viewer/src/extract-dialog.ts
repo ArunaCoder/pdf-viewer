@@ -1,6 +1,6 @@
 // O diálogo de extrair páginas: quais, o que muda no arquivo novo, e a gravação dele.
 
-import { currentPiece, extractPages, factsOf, type OpenPdf, wasEdited } from "./assembly";
+import { currentPiece, extractPages, factsOf, type OpenPdf } from "./assembly";
 import { assembleAndSave, explain, notesBox, waitingNote } from "./assembly-dialog";
 import { extractionNotes, extractionRefusal, newFileSize, type PdfFacts } from "./assembly-notes";
 import { el } from "./dom";
@@ -108,8 +108,8 @@ function showForm(dialog: Modal, source: OpenPdf, facts: PdfFacts): void {
       notes.root,
       el("p", {
         class: "form-hint",
-        text: wasEdited(source)
-          ? "Este documento não muda. O que você preencheu nele vai junto, mesmo sem ter salvado."
+        text: source.isEdited()
+          ? "Este documento não muda. O que você preencheu ou anotou nele vai junto, mesmo sem ter salvado."
           : "Este documento não muda.",
       }),
     ],

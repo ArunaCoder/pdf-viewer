@@ -99,5 +99,7 @@ test("as setas trocam a seção da barra, e o Tab entra no conteúdo dela", asyn
   const item = app.page.getByRole("treeitem", { name: "Introdução" });
   await expect(item).toBeVisible();
   await app.page.keyboard.press("Tab");
+  await expect(app.page.getByRole("button", { name: "Marcar a página 1" })).toBeFocused();
+  await app.page.keyboard.press("Tab");
   await expect(item).toBeFocused();
 });

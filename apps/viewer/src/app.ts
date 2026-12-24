@@ -11,6 +11,7 @@ import { copyText, installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
+import { confirmForgetting } from "./forgetting";
 import { oncePerFrame } from "./frame";
 import { icon } from "./icons";
 import {
@@ -92,8 +93,8 @@ export class App {
     saveCopy: () => void this.active?.saver.saveCopy(),
     showInFolder: () => void this.showInFolder(),
     print: () => void this.active?.print(),
-    extractPages: () => this.active?.extractPages(),
-    joinFiles: () => showJoin(this.active?.openPdf ?? null),
+    extractPages: () => void this.active?.extractPages(),
+    joinFiles: () => void this.joinFiles(),
     toggleFullscreen: () => void toggleFullscreen(),
   };
   private readonly closer = new WindowCloser<DocumentView>(
@@ -437,6 +438,13 @@ export class App {
     const rows = [...this.welcome.querySelectorAll<HTMLElement>(".recent-row")];
     const position = rows.findIndex((row) => row.dataset.recent === String(entry.id));
     try {
+      const accepted = await confirmForgetting({
+        recentId: entry.id,
+        title: "Tirar da lista?",
+        action: "Tirar da lista",
+        subtitle: entry.name,
+      });
+      if (!accepted) return;
       await removeRecent(entry.id);
     } catch (error) {
       toast("error", toFailure(error).message);
@@ -454,6 +462,7 @@ export class App {
 
   private async clearRecent(): Promise<void> {
     try {
+      if (!(await confirmForgetting({ title: "Limpar os recentes?", action: "Limpar" }))) return;
       await clearRecent();
     } catch (error) {
       toast("error", toFailure(error).message);
@@ -461,9 +470,15 @@ export class App {
     this.historyErased();
   }
 
+  /** Junta PDFs, a começar pelo que está na tela, se houver. */
+  private async joinFiles(): Promise<void> {
+    showJoin((await this.active?.openPdf()) ?? null);
+  }
+
   /** O que o Rust lembrava se foi, e com ele o que a tela ainda oferecia. */
   private historyErased(): void {
     this.dismissOffer?.();
+    for (const view of this.views) void view.historyChanged();
     void this.refreshRecent();
   }
 
@@ -624,6 +639,9 @@ export class App {
       goToPage: () => this.toolbar.focusPage(),
       back: (view) => view.goBack(),
       forward: (view) => view.goForward(),
+      bookmark: (view) => view.toggleBookmark(),
+      annotate: (view) => view.toggleAnnotations({ byKeyboard: true }),
+      highlight: (view) => view.highlight(),
       find: () => this.toolbar.focusSearch(),
       findNext: () => this.toolbar.findNext(false),
       findPrevious: () => this.toolbar.findNext(true),
@@ -657,6 +675,8 @@ export class App {
     scrollRight: (view) => scroll(view, "scrollRight"),
     scrollLeft: (view) => scroll(view, "scrollLeft"),
     selectAll: (view) => void view.selectAll(),
+    undo: (view) => view.annotator.undo(),
+    redo: (view) => view.annotator.redo(),
   };
 
   private onKey(event: KeyboardEvent): void {
@@ -667,7 +687,11 @@ export class App {
       if (BLOCKED_KEYS.has(combo)) event.preventDefault();
     } else if (isCommandOf(id, "reading")) {
       // Quem já tratou a tecla — uma lista, um menu, uma caixa do pdf.js — fica com ela.
-      const taken = event.defaultPrevented || hasLayer() || focusOwnsKey(event.target, combo);
+      const taken =
+        event.defaultPrevented ||
+        hasLayer() ||
+        focusOwnsKey(event.target, combo) ||
+        this.active?.annotator.ownsKey(event) === true;
       if (!taken && this.read(id)) event.preventDefault();
     } else {
       // Mesmo quando não há o que fazer, a tecla não chega ao navegador: ele imprimiria,
@@ -700,7 +724,7 @@ export class App {
   private returnToDocument(event: MouseEvent): void {
     if (event.detail === 0) return;
     const target = event.target as Element;
-    const goes = target.closest(".thumb, .outline-item, .find-result");
+    const goes = target.closest(".thumb, .outline-item, .find-result, .bookmark-go, .comment-row");
     if (goes && !target.closest(".outline-toggle")) {
       this.active?.focus();
     }
