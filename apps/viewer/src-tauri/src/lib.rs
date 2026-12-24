@@ -1,21 +1,26 @@
 //! A casca Tauri do visualizador: janela, plugins, estado e os caminhos por onde um PDF
 //! chega ao app.
 //!
-//! Um PDF chega por quatro caminhos, e todos terminam em `state::AppState::open_paths`:
+//! Um PDF chega por quatro caminhos, e todos terminam em `state::AppState`:
 //!
 //! - o **seletor** (`pick_documents`), pedido pelo webview e aberto pelo Rust;
 //! - a **linha de comando** — o duplo clique num `.pdf` associado ao app, o "Abrir com" —,
-//!   lida no `setup` e guardada na caixa de entrada até o webview pedir;
+//!   lida no `setup`;
 //! - a **segunda instância**: com o app aberto, o novo processo entrega os argumentos a
 //!   este e sai (`tauri-plugin-single-instance`), e o arquivo abre numa aba nova;
 //! - o **arrastar e soltar** na janela, que o Rust recebe como evento da janela — o
 //!   webview nunca vê o caminho.
+//!
+//! O estado nasce num plugin, antes do de segunda instância e da janela: quem abre cinco
+//! PDFs de uma vez com o app fechado cria cinco processos, e quatro deles entregam o seu
+//! arquivo enquanto a primeira janela ainda está subindo.
 //!
 //! A leitura dos anexos e a decisão do que é seguro fazer com eles são do núcleo
 //! (`pdf-attachments`); aqui ficam o disco, os diálogos e o sistema.
 
 mod documents;
 mod error;
+mod file_version;
 mod fs_ops;
 mod ipc;
 mod logger;
@@ -26,53 +31,98 @@ mod state;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use tauri::{App, AppHandle, DragDropEvent, Manager as _, RunEvent, Runtime, Window, WindowEvent};
+use tauri::plugin::TauriPlugin;
+use tauri::webview::{PageLoadEvent, PageLoadPayload, WebviewWindowBuilder};
+use tauri::{App, AppHandle, DragDropEvent, Manager as _, RunEvent, Runtime, Webview, Window, WindowEvent};
 
-use crate::state::{AppState, Inbox};
+use crate::state::AppState;
 
 /// Monta e roda o app; só volta quando ele fecha.
 pub fn run() {
+    logger::log_panics();
     let built = tauri::Builder::default()
+        .plugin(state_plugin())
         .plugin(tauri_plugin_single_instance::init(on_second_instance))
         .plugin(logger::plugin())
         .plugin(navigation::guard())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(setup)
+        .setup(|app| {
+            if let Err(error) = setup(app) {
+                stop(&error);
+            }
+            Ok(())
+        })
         .on_window_event(on_window_event)
+        .on_page_load(on_page_load)
         .invoke_handler(ipc::handler())
         .build(tauri::generate_context!());
     match built {
         Ok(app) => app.run(|app, event| {
-            if matches!(event, RunEvent::Exit)
-                && let Some(state) = app.try_state::<AppState>()
-            {
-                state.opened_copies.clean(&state.opened_copies.receipts());
+            if matches!(event, RunEvent::Exit) {
+                let copies = app.state::<AppState>().opened_copies.clone();
+                copies.clean(&copies.receipts());
             }
         }),
-        Err(error) => {
-            log::error!("the app failed to start: {error}");
-            // Sem janela, o console é a única voz que sobra.
-            eprintln!("pdf-viewer: the app failed to start: {error}");
-            std::process::exit(1);
-        }
+        Err(error) => stop(&error),
     }
 }
 
-fn setup<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dyn std::error::Error>> {
-    logger::log_panics();
-    let recent_file = app.path().app_config_dir()?.join("recent.json");
-    let opened_dir = app.path().app_cache_dir()?.join("opened");
-    let state = AppState::new(recent_file, opened_dir);
-    // O que sobrou de uma sessão que não fechou direito.
-    state.opened_copies.clean(&state.opened_copies.receipts());
-    app.manage(state);
+/// O app não pôde iniciar: diz por quê e encerra.
+fn stop(error: &tauri::Error) -> ! {
+    log::error!("the app failed to start: {error}");
+    eprintln!("pdf-viewer: the app failed to start: {error}");
+    std::process::exit(1);
+}
 
+/// O plugin que cria o estado do app (vide o `//!` do módulo). O processo que só vai entregar
+/// os argumentos à janela já aberta também passa por aqui, então nada disto toca no disco.
+fn state_plugin<R: Runtime>() -> TauriPlugin<R> {
+    tauri::plugin::Builder::new("app-state")
+        .setup(|app, _| {
+            let paths = app.path();
+            // Sem as pastas do perfil, o app ainda lê PDF; só não lembra dos recentes depois.
+            let fallback = || std::env::temp_dir().join(&app.config().identifier);
+            let config_dir = paths.app_config_dir().unwrap_or_else(|_| fallback());
+            let cache_dir = paths.app_cache_dir().unwrap_or_else(|_| fallback());
+            app.manage(AppState::new(config_dir.join("recent.json"), cache_dir.join("opened")));
+            Ok(())
+        })
+        .build()
+}
+
+fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
+    let state = app.state::<AppState>().inner().clone();
+    clean_leftovers(&state);
+    // Antes da janela, para a primeira aba já estar a caminho enquanto o WebView2 sobe.
     let cwd = std::env::current_dir().unwrap_or_default();
     let paths = document_paths(std::env::args_os().skip(1), &cwd);
-    open_in_background(app.handle(), paths);
+    state.open_in_background(app.handle(), paths);
+
+    // A janela nasce aqui, e não pela configuração, porque a falha de criá-la dali derruba o
+    // processo sem dizer nada a ninguém.
+    for config in &app.config().app.windows {
+        WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
+    }
     Ok(())
+}
+
+/// Limpa as cópias de anexo de uma sessão que não fechou direito. A lista é tirada antes de
+/// esta sessão criar a primeira, e a leitura de cada uma não atrasa a janela.
+fn clean_leftovers(state: &AppState) {
+    let copies = Arc::clone(&state.opened_copies);
+    let receipts = copies.receipts();
+    if receipts.is_empty() {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("clean-copies".to_owned())
+        .spawn(move || copies.clean(&receipts));
+    if let Err(error) = spawned {
+        log::warn!("could not clean the copies of the last session: {error}");
+    }
 }
 
 /// Com o app aberto, o processo novo entrega os argumentos dele aqui e sai.
@@ -84,34 +134,20 @@ fn on_second_instance<R: Runtime>(app: &AppHandle<R>, argv: Vec<String>, cwd: St
     }
     let cwd = PathBuf::from(cwd);
     let paths = document_paths(argv.into_iter().skip(1).map(OsString::from), &cwd);
-    open_in_background(app, paths);
+    app.state::<AppState>().open_in_background(app, paths);
 }
 
 fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-        open_in_background(window.app_handle(), paths.clone());
+        let app = window.app_handle();
+        app.state::<AppState>().open_in_background(app, paths.clone());
     }
 }
 
-/// Abre `paths` fora da thread da janela — ler um PDF grande levaria segundos — e entrega
-/// o resultado ao webview pela caixa de entrada.
-fn open_in_background<R: Runtime>(app: &AppHandle<R>, paths: Vec<PathBuf>) {
-    if paths.is_empty() {
-        return;
-    }
-    let Some(state) = app.try_state::<AppState>().map(|state| state.inner().clone()) else {
-        log::error!("the app state is not ready; dropping {} documents", paths.len());
-        return;
-    };
-    let app = app.clone();
-    let spawned = std::thread::Builder::new()
-        .name("open-documents".to_owned())
-        .spawn(move || {
-            let outcome = state.open_paths(&paths);
-            Inbox::deliver(&state.inbox, &app, outcome);
-        });
-    if let Err(error) = spawned {
-        log::error!("could not start opening documents: {error}");
+/// A página começou a carregar: a que ouvia os avisos, se havia uma, não existe mais.
+fn on_page_load<R: Runtime>(webview: &Webview<R>, payload: &PageLoadPayload<'_>) {
+    if payload.event() == PageLoadEvent::Started {
+        webview.state::<AppState>().page_left();
     }
 }
 
@@ -139,5 +175,19 @@ mod tests {
         ];
         let paths = document_paths(args.into_iter(), &caller);
         assert_eq!(paths, [caller.join("contrato.pdf"), absolute]);
+    }
+
+    /// Os plugins iniciam na ordem do registro, e o de segunda instância já atende quando
+    /// inicia: registrado antes do estado, o arquivo que ele recebesse não teria aonde ir.
+    #[test]
+    fn the_state_exists_before_the_second_instance_is_served() -> Result<(), &'static str> {
+        let source = include_str!("lib.rs");
+        let (_, builder) = source.split_once("tauri::Builder::default()").ok_or("builder")?;
+        let state = builder.find(".plugin(state_plugin())").ok_or("estado")?;
+        let second_instance = builder
+            .find("tauri_plugin_single_instance")
+            .ok_or("segunda instância")?;
+        assert!(state < second_instance);
+        Ok(())
     }
 }

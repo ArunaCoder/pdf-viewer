@@ -12,19 +12,26 @@ import {
   clearRecent,
   closeDocument,
   type DocumentInfo,
+  type OpenFailure,
   type OpenOutcome,
   onDocumentsOpened,
+  onDocumentsOpening,
   openRecent,
   pickDocuments,
   type RecentEntry,
   recentDocuments,
+  removeRecent,
+  type Session,
   saveDocumentCopy,
   showInFolder,
-  takePendingDocuments,
+  startSession,
   toFailure,
 } from "./ipc";
+import { OpeningNotice } from "./opening-notice";
+import { recentSection } from "./recents";
+import { rememberedTabs, rememberTabs } from "./session-tabs";
 import { comboOf } from "./shortcuts";
-import { cycleIndex, indexAfterClose, insertionIndex } from "./tab-order";
+import { cycleIndex, indexAfterClose, insertionIndex, restoredOrder } from "./tab-order";
 import { applyTheme, currentTheme } from "./theme";
 import { Toolbar } from "./toolbar";
 import { button, toast } from "./ui";
@@ -40,6 +47,7 @@ export class App {
   });
   private readonly stage = el("main", { class: "stage" });
   private readonly welcome = el("div", { class: "welcome" });
+  private readonly opening = new OpeningNotice();
   private readonly dropOverlay = el(
     "div",
     { class: "drop-overlay", attrs: { "aria-hidden": "true" } },
@@ -96,39 +104,65 @@ export class App {
       ]),
       this.dropOverlay,
     );
-    this.stage.append(this.welcome);
+    this.stage.append(this.welcome, this.opening.root);
     window.addEventListener("keydown", (event) => this.onKey(event));
     await this.listenForDrops();
-    await onDocumentsOpened((outcome) => this.receive(outcome));
-    this.receive(await takePendingDocuments());
+    await this.listenToRust();
     await this.refresh();
+  }
+
+  /** Liga os avisos do Rust e mostra o que ele já tem. O aviso que chegar antes da resposta
+   * espera por ela: fala de uma mudança posterior ao que ela conta. */
+  private async listenToRust(): Promise<void> {
+    let ready = (): void => undefined;
+    const restored = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    await onDocumentsOpened((outcome) => void restored.then(() => this.receive(outcome)));
+    await onDocumentsOpening((names) => void restored.then(() => this.opening.update(names)));
+    this.restore(await startSession());
+    ready();
   }
 
   // ── Documentos ────────────────────────────────────────────────────────────
 
-  private receive(outcome: OpenOutcome): void {
-    for (const failure of outcome.failed) {
-      toast("error", `${failure.name}: ${toFailure(failure.error).message}`);
+  /** As abas dos documentos que o Rust já tinha: os da linha de comando ou, numa recarga, os
+   * de antes dela, na mesma ordem e com a mesma aba à frente. */
+  private restore(session: Session): void {
+    this.opening.update(session.opening);
+    session.failed.forEach(reportFailure);
+    const saved = rememberedTabs();
+    for (const info of restoredOrder(session.documents, saved)) {
+      this.insert(info, this.views.length);
     }
-    outcome.opened.forEach((info, position) => {
-      this.add(info, position === outcome.opened.length - 1);
-    });
-    if (outcome.opened.length > 0) void this.refreshRecent();
+    const front = this.views.find((view) => view.info.id === saved.active) ?? this.views.at(-1);
+    if (front) this.activate(front);
   }
 
+  private receive(outcome: OpenOutcome): void {
+    outcome.failed.forEach(reportFailure);
+    for (const info of outcome.opened) this.add(info, !outcome.background);
+  }
+
+  /** A aba do documento: a que já existe, se ele já está aberto, ou uma nova. */
   private add(info: DocumentInfo, activate: boolean): void {
+    const open = this.views.find((view) => view.info.id === info.id);
+    const tabs = this.views.map((view) => view.info);
+    const view = open ?? this.insert(info, insertionIndex(info, tabs));
+    if (activate || !this.active) this.activate(view);
+    else void this.refresh();
+  }
+
+  private insert(info: DocumentInfo, index: number): DocumentView {
     const view = new DocumentView(info, {
       openDocument: (opened) => this.add(opened, true),
       changed: (changed) => this.changed(changed),
       close: (closing) => void this.close(closing),
     });
-    const parent =
-      info.parentId === null ? -1 : this.views.findIndex((v) => v.info.id === info.parentId);
-    this.views.splice(insertionIndex(parent >= 0 ? parent : null, this.views.length), 0, view);
+    this.views.splice(index, 0, view);
     this.stage.append(view.root);
-    if (activate || !this.active) this.activate(view);
-    else void this.refresh();
     void view.load();
+    return view;
   }
 
   private activate(view: DocumentView | null): void {
@@ -149,12 +183,12 @@ export class App {
     } else {
       void this.refresh();
     }
-    try {
-      await view.destroy();
-    } finally {
-      // O documento já sumiu da interface; a falha de liberar os bytes só pesa na memória.
-      await closeDocument(view.info.id).catch(() => undefined);
-    }
+    // O Rust fica sabendo já, antes de a aba terminar de se desfazer: o mesmo arquivo pedido
+    // de novo tem de abrir, e não voltar para o documento que está saindo. A falha de
+    // liberar os bytes só pesa na memória.
+    const released = closeDocument(view.info.id).catch(() => undefined);
+    await view.destroy();
+    await released;
   }
 
   private changed(view: DocumentView): void {
@@ -166,20 +200,54 @@ export class App {
 
   private async pick(): Promise<void> {
     try {
-      this.receive(await pickDocuments());
+      await pickDocuments();
     } catch (error) {
       toast("error", toFailure(error).message);
     }
   }
 
-  private async openRecentAt(index: number): Promise<void> {
+  private async openRecent(entry: RecentEntry): Promise<void> {
     try {
-      this.add(await openRecent(index), true);
-      await this.refreshRecent();
+      this.add(await openRecent(entry.id), true);
     } catch (error) {
-      toast("error", toFailure(error).message);
+      const failure = toFailure(error);
+      const gone = failure.code === "file_not_found" || failure.code === "location_unavailable";
+      toast(
+        "error",
+        `${entry.name}: ${failure.message}`,
+        gone ? { label: "Tirar da lista", run: () => void this.removeRecent(entry) } : undefined,
+      );
       await this.refreshRecent();
     }
+  }
+
+  private async removeRecent(entry: RecentEntry): Promise<void> {
+    const position = [...this.welcome.querySelectorAll(".recent-row")].findIndex((row) =>
+      row.contains(document.activeElement),
+    );
+    try {
+      await removeRecent(entry.id);
+    } catch (error) {
+      toast("error", toFailure(error).message);
+    }
+    await this.refreshRecent();
+    if (position >= 0) this.focusRecent(position);
+  }
+
+  /** O botão que tinha o foco saiu com o item: ele passa para o vizinho, e não para o nada. */
+  private focusRecent(position: number): void {
+    const buttons = [...this.welcome.querySelectorAll<HTMLElement>(".recent-remove")];
+    const next = buttons[Math.min(position, buttons.length - 1)];
+    (next ?? this.welcome.querySelector<HTMLElement>(".btn-primary"))?.focus();
+  }
+
+  private async clearRecent(): Promise<void> {
+    try {
+      await clearRecent();
+    } catch (error) {
+      toast("error", toFailure(error).message);
+    }
+    await this.refreshRecent();
   }
 
   private async saveCopy(): Promise<void> {
@@ -219,6 +287,10 @@ export class App {
     this.welcome.hidden = !empty;
     this.toolbar.root.hidden = empty;
     this.renderTabs();
+    rememberTabs({
+      order: this.views.map((view) => view.info.id),
+      active: this.active?.info.id ?? null,
+    });
     const title = this.active ? `${this.active.info.name} · ${APP_NAME}` : APP_NAME;
     document.title = title;
     await getCurrentWindow()
@@ -317,44 +389,11 @@ export class App {
     );
     if (recent.length === 0) return;
     this.welcome.append(
-      el("section", { class: "recent" }, [
-        el("header", { class: "recent-header" }, [
-          el("h2", {}, [icon("clock", 16), el("span", { text: "Recentes" })]),
-          button({
-            label: "Limpar",
-            size: "sm",
-            onClick: () =>
-              void clearRecent()
-                .then(() => this.refreshRecent())
-                .catch((error: unknown) => toast("error", toFailure(error).message)),
-          }),
-        ]),
-        el(
-          "ul",
-          { class: "recent-list" },
-          recent.map((entry, index) =>
-            el("li", {}, [
-              el(
-                "button",
-                {
-                  class: "recent-item",
-                  attrs: { type: "button" },
-                  title: `${entry.folder}\\${entry.name}`,
-                  on: { click: () => void this.openRecentAt(index) },
-                },
-                [
-                  el("span", { class: "recent-icon" }, [icon("file-pdf", 20)]),
-                  el("span", { class: "recent-text" }, [
-                    el("span", { class: "recent-name", text: entry.name }),
-                    el("span", { class: "recent-folder", text: entry.folder }),
-                  ]),
-                  icon("chevron-right", 16),
-                ],
-              ),
-            ]),
-          ),
-        ),
-      ]),
+      recentSection(recent, {
+        open: (entry) => void this.openRecent(entry),
+        remove: (entry) => void this.removeRecent(entry),
+        clear: () => void this.clearRecent(),
+      }),
     );
   }
 
@@ -431,6 +470,10 @@ export class App {
     const index = this.active ? this.views.indexOf(this.active) : 0;
     this.activate(this.views[cycleIndex(index, this.views.length, delta)] ?? null);
   }
+}
+
+function reportFailure(failure: OpenFailure): void {
+  toast("error", `${failure.name}: ${toFailure(failure.error).message}`);
 }
 
 function isTyping(target: EventTarget | null): boolean {

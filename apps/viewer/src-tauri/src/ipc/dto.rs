@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::documents::{DocumentId, OpenDocument, Source};
 use crate::error::IpcError;
+use crate::recent::RecentId;
 
 /// Um documento aberto, como a aba o mostra.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,11 +52,23 @@ pub struct OpenFailure {
     pub error: IpcError,
 }
 
-/// O desfecho de abrir vários arquivos de uma vez.
+/// O desfecho de abrir arquivos por fora do webview, no evento que o entrega.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct OpenOutcome {
     pub opened: Vec<DocumentInfo>,
     pub failed: Vec<OpenFailure>,
+    /// Se outro arquivo do mesmo pedido é o que deve ficar à frente.
+    pub background: bool,
+}
+
+/// O que a página que acabou de subir precisa mostrar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Session {
+    /// Os documentos abertos, na ordem em que foram pedidos.
+    pub documents: Vec<DocumentInfo>,
+    pub failed: Vec<OpenFailure>,
+    /// Os nomes dos arquivos que ainda estão abrindo.
+    pub opening: Vec<String>,
 }
 
 /// Onde o anexo está preso.
@@ -424,9 +437,21 @@ impl From<Notes> for NotesDto {
 /// Um item da lista de recentes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RecentDto {
+    pub id: RecentId,
     pub name: String,
     /// A pasta onde o arquivo estava, para exibir.
     pub folder: String,
+}
+
+/// Se o arquivo de um recente está onde estava.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecentStateDto {
+    Available,
+    /// A pasta responde, e o arquivo não está mais nela.
+    Missing,
+    /// A unidade ou a rede está fora do ar; o arquivo pode voltar com ela.
+    Unreachable,
 }
 
 /// Um arquivo gravado.
@@ -453,8 +478,8 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        AttachmentDto, DocumentInfo, DocumentPreviewDto, IntegrityDto, KindDto, OpenFailure, OriginDto, UnreadableDto,
-        UnreadableReasonDto,
+        AttachmentDto, DocumentInfo, DocumentPreviewDto, IntegrityDto, KindDto, OpenFailure, OpenOutcome, OriginDto,
+        RecentDto, RecentStateDto, Session, UnreadableDto, UnreadableReasonDto,
     };
     use crate::error::{IpcError, IpcErrorCode};
 
@@ -540,6 +565,50 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&failure)?,
             json(r#"{"name":"a.pdf","error":{"code":"not_a_pdf","message":"m"}}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn session_and_outcome_wire_forms() -> TestResult {
+        let outcome = OpenOutcome {
+            background: true,
+            ..OpenOutcome::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&outcome)?,
+            json(r#"{"opened":[],"failed":[],"background":true}"#)?
+        );
+        let session = Session {
+            documents: Vec::new(),
+            failed: Vec::new(),
+            opening: vec!["a.pdf".to_owned()],
+        };
+        assert_eq!(
+            serde_json::to_value(&session)?,
+            json(r#"{"documents":[],"failed":[],"opening":["a.pdf"]}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn recent_wire_forms() -> TestResult {
+        let recent = RecentDto {
+            id: 4,
+            name: "a.pdf".to_owned(),
+            folder: "E:\\".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(&recent)?,
+            json(r#"{"id":4,"name":"a.pdf","folder":"E:\\"}"#)?
+        );
+        assert_eq!(
+            serde_json::to_value([
+                RecentStateDto::Available,
+                RecentStateDto::Missing,
+                RecentStateDto::Unreachable
+            ])?,
+            json(r#"["available","missing","unreachable"]"#)?
         );
         Ok(())
     }

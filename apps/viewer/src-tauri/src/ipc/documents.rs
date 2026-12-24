@@ -1,22 +1,26 @@
 //! Os comandos do documento: abrir, listar recentes, entregar os bytes, salvar uma cópia.
 
+use std::path::{Path, PathBuf};
+
 use pdf_attachments::file_name::safe_file_name;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Runtime, Url};
 use tauri_plugin_opener::OpenerExt as _;
 
-use super::dto::{DocumentInfo, OpenOutcome, RecentDto, SavedFile};
+use super::dto::{DocumentInfo, RecentDto, RecentStateDto, SavedFile, Session};
 use super::{blocking, file_dialog, state_of};
 use crate::documents::{DocumentId, Source};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::fs_ops::{mark_from_internet, write_replacing};
+use crate::recent::RecentId;
 
 /// Os esquemas de link que o app entrega ao sistema.
 const OPENABLE_SCHEMES: &[&str] = &["http", "https", "mailto"];
 
-/// O seletor nativo de PDFs, com seleção múltipla; cada arquivo vira uma aba.
+/// O seletor nativo de PDFs, com seleção múltipla. Só pede: cada arquivo escolhido chega ao
+/// webview quando abre, pelo mesmo caminho do que é arrastado para a janela.
 #[tauri::command]
-pub async fn pick_documents<R: Runtime>(app: AppHandle<R>) -> Result<OpenOutcome, IpcError> {
+pub async fn pick_documents<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcError> {
     blocking(move || {
         let picked = file_dialog(&app, "Abrir PDF")
             .add_filter("Documentos PDF", &["pdf"])
@@ -26,37 +30,34 @@ pub async fn pick_documents<R: Runtime>(app: AppHandle<R>) -> Result<OpenOutcome
             .into_iter()
             .filter_map(|path| path.into_path().ok())
             .collect();
-        Ok(state_of(&app).open_paths(&paths))
+        state_of(&app).open_in_background(&app, paths);
+        Ok(())
     })
     .await
 }
 
-/// Os documentos abertos antes de o webview estar pronto (linha de comando, "Abrir com").
+/// A página acabou de subir: o que ela precisa mostrar. Vale para a partida e para a
+/// recarga, em que os documentos continuam abertos aqui.
 #[tauri::command]
-pub async fn take_pending_documents<R: Runtime>(app: AppHandle<R>) -> Result<OpenOutcome, IpcError> {
-    blocking(move || {
-        let state = state_of(&app);
-        let mut inbox = state
-            .inbox
-            .lock()
-            .map_err(|_| IpcError::internal("the inbox lock is poisoned"))?;
-        Ok(inbox.take())
-    })
-    .await
+pub async fn start_session<R: Runtime>(app: AppHandle<R>) -> Result<Session, IpcError> {
+    blocking(move || state_of(&app).start_session()).await
 }
 
-/// A lista de recentes, do mais novo para o mais antigo.
+/// A lista de recentes, do mais novo para o mais antigo. Não confere se os arquivos estão
+/// lá: um servidor fora do ar seguraria a lista inteira (vide [`recent_state`]).
 #[tauri::command]
 pub async fn recent_documents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<RecentDto>, IpcError> {
     blocking(move || {
         let state = state_of(&app);
-        let recent = state.recent()?;
+        let mut recent = state.recent()?;
         Ok(recent
-            .entries()
+            .items()
             .iter()
-            .map(|entry| RecentDto {
-                name: entry.name.clone(),
-                folder: entry
+            .map(|item| RecentDto {
+                id: item.id,
+                name: item.entry.name.clone(),
+                folder: item
+                    .entry
                     .path
                     .parent()
                     .map(|dir| dir.display().to_string())
@@ -67,27 +68,28 @@ pub async fn recent_documents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Recen
     .await
 }
 
-/// Abre o recente de posição `index`. O que sumiu do disco sai da lista, e o erro diz que
-/// sumiu.
+/// Se o arquivo do recente está onde estava. Um comando por item, para o que mora num
+/// servidor lento não atrasar a resposta dos outros.
 #[tauri::command]
-pub async fn open_recent<R: Runtime>(index: usize, app: AppHandle<R>) -> Result<DocumentInfo, IpcError> {
+pub async fn recent_state<R: Runtime>(recent_id: RecentId, app: AppHandle<R>) -> Result<RecentStateDto, IpcError> {
+    blocking(move || Ok(file_state(&recent_path(&app, recent_id)?))).await
+}
+
+/// Abre o recente `recent_id`. O que não abre continua na lista: a unidade pode voltar, e
+/// quem decide tirar o item é a pessoa ([`remove_recent`]).
+#[tauri::command]
+pub async fn open_recent<R: Runtime>(recent_id: RecentId, app: AppHandle<R>) -> Result<DocumentInfo, IpcError> {
+    blocking(move || state_of(&app).open_path(&app, &recent_path(&app, recent_id)?)).await
+}
+
+/// Tira um item da lista de recentes.
+#[tauri::command]
+pub async fn remove_recent<R: Runtime>(recent_id: RecentId, app: AppHandle<R>) -> Result<(), IpcError> {
     blocking(move || {
-        let state = state_of(&app);
-        let path = state
+        state_of(&app)
             .recent()?
-            .entries()
-            .get(index)
-            .map(|entry| entry.path.clone())
-            .ok_or_else(|| IpcError::new(IpcErrorCode::UnknownRecent, format!("there is no recent entry {index}")))?;
-        let opened = state.open_path(&path);
-        if opened
-            .as_ref()
-            .is_err_and(|error| error.code == IpcErrorCode::FileNotFound)
-            && let Err(error) = state.recent()?.remove(index)
-        {
-            log::warn!("could not save the recent files list: {error}");
-        }
-        opened
+            .remove(recent_id)
+            .map_err(|error| IpcError::io("saving the recent files list", &error))
     })
     .await
 }
@@ -96,13 +98,33 @@ pub async fn open_recent<R: Runtime>(index: usize, app: AppHandle<R>) -> Result<
 #[tauri::command]
 pub async fn clear_recent<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcError> {
     blocking(move || {
-        let state = state_of(&app);
-        let mut recent = state.recent()?;
-        recent
+        state_of(&app)
+            .recent()?
             .clear()
             .map_err(|error| IpcError::io("saving the recent files list", &error))
     })
     .await
+}
+
+/// O caminho do recente. A trava da lista solta antes de alguém ir ao disco com ele.
+fn recent_path<R: Runtime>(app: &AppHandle<R>, id: RecentId) -> Result<PathBuf, IpcError> {
+    state_of(app)
+        .recent()?
+        .get(id)
+        .map(|entry| entry.path.clone())
+        .ok_or_else(|| IpcError::new(IpcErrorCode::UnknownRecent, format!("there is no recent entry {id}")))
+}
+
+fn file_state(path: &Path) -> RecentStateDto {
+    match std::fs::metadata(path) {
+        Ok(_) => RecentStateDto::Available,
+        Err(error) => match IpcError::reading(path, &error).code {
+            IpcErrorCode::FileNotFound => RecentStateDto::Missing,
+            IpcErrorCode::LocationUnavailable => RecentStateDto::Unreachable,
+            // Está lá, e o motivo de não abrir só interessa a quem tentar.
+            _ => RecentStateDto::Available,
+        },
+    }
 }
 
 /// Os bytes do PDF, em binário — sem a ida e volta por JSON, que triplicaria o tamanho.
@@ -205,9 +227,27 @@ fn checked_link(url: &str) -> Result<Url, IpcError> {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::error::Error;
+    use std::fs;
 
-    use super::checked_link;
+    use super::{checked_link, file_state};
     use crate::error::IpcErrorCode;
+    use crate::ipc::dto::RecentStateDto;
+
+    #[test]
+    fn a_recent_whose_file_left_is_missing_and_not_unreachable() -> Result<(), Box<dyn Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("a.pdf");
+        fs::write(&path, b"%PDF-1.7")?;
+        assert_eq!(file_state(&path), RecentStateDto::Available);
+        fs::remove_file(&path)?;
+        assert_eq!(file_state(&path), RecentStateDto::Missing);
+        assert_eq!(
+            file_state(&dir.path().join("pasta apagada").join("a.pdf")),
+            RecentStateDto::Missing
+        );
+        Ok(())
+    }
 
     #[test]
     fn only_web_and_mail_links_leave_the_app() {

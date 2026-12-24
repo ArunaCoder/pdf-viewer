@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Violeta PDF",
         "width": 1360,
         "height": 900,

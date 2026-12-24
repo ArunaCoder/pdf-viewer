@@ -1,5 +1,5 @@
-// A ordem das abas, em funções puras: qual aba fica ativa depois de fechar a ativa, e para
-// onde vai o Ctrl+Tab.
+// A ordem das abas, em funções puras: qual fica ativa depois de fechar a ativa, para onde vai
+// o Ctrl+Tab, onde entra a nova e como elas voltam depois de uma recarga.
 
 /**
  * A posição da aba que fica ativa depois de fechar a da posição `closed`, numa lista que
@@ -18,10 +18,44 @@ export function cycleIndex(current: number, length: number, delta: number): numb
   return (((current + delta) % length) + length) % length;
 }
 
+/** O que a ordem das abas precisa saber de um documento. */
+export interface TabIdentity {
+  id: number;
+  parentId: number | null;
+}
+
 /**
  * Onde entra a aba nova: logo depois da aba de onde ela saiu (o anexo aberto a partir de um
- * documento fica ao lado dele), ou no fim.
+ * documento fica ao lado dele). O arquivo do disco fica na ordem em que foi pedido, que é a
+ * dos ids: o que demorou mais para abrir não vai para o fim por isso.
  */
-export function insertionIndex(parentIndex: number | null, length: number): number {
-  return parentIndex === null ? length : parentIndex + 1;
+export function insertionIndex(info: TabIdentity, tabs: readonly TabIdentity[]): number {
+  if (info.parentId !== null) {
+    const parent = tabs.findIndex((tab) => tab.id === info.parentId);
+    return parent < 0 ? tabs.length : parent + 1;
+  }
+  const later = tabs.findIndex((tab) => tab.parentId === null && tab.id > info.id);
+  return later < 0 ? tabs.length : later;
+}
+
+/** As abas de antes de uma recarga: os ids, na ordem da tela, e o da que estava à frente. */
+export interface SavedTabs {
+  order: readonly number[];
+  active: number | null;
+}
+
+/**
+ * Os documentos abertos na ordem em que as abas estavam. O que não tinha aba — o que acabou
+ * de abrir, ou tudo, na partida — entra pela regra de `insertionIndex`.
+ */
+export function restoredOrder<T extends TabIdentity>(
+  documents: readonly T[],
+  saved: SavedTabs,
+): T[] {
+  const byId = new Map(documents.map((info) => [info.id, info]));
+  const tabs = saved.order.flatMap((id) => byId.get(id) ?? []);
+  for (const info of documents) {
+    if (!tabs.includes(info)) tabs.splice(insertionIndex(info, tabs), 0, info);
+  }
+  return tabs;
 }

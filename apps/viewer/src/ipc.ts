@@ -32,6 +32,17 @@ export interface OpenFailure {
 export interface OpenOutcome {
   opened: DocumentInfo[];
   failed: OpenFailure[];
+  /** Outro arquivo do mesmo pedido é o que deve ficar à frente. */
+  background: boolean;
+}
+
+/** O que a página que acabou de subir precisa mostrar. */
+export interface Session {
+  /** Os documentos abertos no Rust, na ordem em que foram pedidos. */
+  documents: DocumentInfo[];
+  failed: OpenFailure[];
+  /** Os nomes dos arquivos que ainda estão abrindo. */
+  opening: string[];
 }
 
 export type Origin = { kind: "document" } | { kind: "page"; number: number };
@@ -115,9 +126,14 @@ export interface DocumentNotes {
 }
 
 export interface RecentEntry {
+  id: number;
   name: string;
   folder: string;
 }
+
+/** `missing`: a pasta responde e o arquivo não está nela. `unreachable`: a unidade ou a rede
+ * está fora do ar, e o arquivo pode voltar com ela. */
+export type RecentState = "available" | "missing" | "unreachable";
 
 export interface SavedFile {
   path: string;
@@ -228,13 +244,21 @@ function unhandled(code: never): string {
 
 // ── Comandos ────────────────────────────────────────────────────────────────
 
-export const pickDocuments = (): Promise<OpenOutcome> => call("pick_documents");
+/** Mostra o seletor; cada arquivo escolhido chega por `onDocumentsOpened`. */
+export const pickDocuments = (): Promise<void> => call("pick_documents");
 
-export const takePendingDocuments = (): Promise<OpenOutcome> => call("take_pending_documents");
+export const startSession = (): Promise<Session> => call("start_session");
 
 export const recentDocuments = (): Promise<RecentEntry[]> => call("recent_documents");
 
-export const openRecent = (index: number): Promise<DocumentInfo> => call("open_recent", { index });
+export const recentState = (recentId: number): Promise<RecentState> =>
+  call("recent_state", { recentId });
+
+export const openRecent = (recentId: number): Promise<DocumentInfo> =>
+  call("open_recent", { recentId });
+
+export const removeRecent = (recentId: number): Promise<void> =>
+  call("remove_recent", { recentId });
 
 export const clearRecent = (): Promise<void> => call("clear_recent");
 
@@ -284,6 +308,10 @@ export const saveAllAttachments = (documentId: number): Promise<SavedBatch | nul
 export const openAttachmentExternally = (documentId: number, attachmentId: number): Promise<void> =>
   call("open_attachment_externally", { documentId, attachmentId });
 
-/** Os documentos que o Rust abriu por fora do webview (arrastar, segunda instância). */
+/** Os documentos que o Rust abriu por fora do webview (seletor, arrastar, segunda instância). */
 export const onDocumentsOpened = (handler: (outcome: OpenOutcome) => void): Promise<UnlistenFn> =>
   listen<OpenOutcome>("documents-opened", (event) => handler(event.payload));
+
+/** Os nomes dos arquivos que estão abrindo agora, a cada mudança; vazio quando não há nenhum. */
+export const onDocumentsOpening = (handler: (names: string[]) => void): Promise<UnlistenFn> =>
+  listen<string[]>("documents-opening", (event) => handler(event.payload));

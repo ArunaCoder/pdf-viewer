@@ -1,0 +1,91 @@
+// A lista de recentes da tela inicial. O item cujo arquivo não está à mão continua nela, com
+// o motivo: o pendrive e o servidor voltam, e tirar da lista é escolha de quem usa.
+
+import { el } from "./dom";
+import { icon } from "./icons";
+import { type RecentEntry, type RecentState, recentState } from "./ipc";
+import { button } from "./ui";
+
+export interface RecentActions {
+  open: (entry: RecentEntry) => void;
+  remove: (entry: RecentEntry) => void;
+  clear: () => void;
+}
+
+/** O texto do item que não abre; o que está no lugar não precisa de nenhum. */
+export function stateText(state: RecentState): string | null {
+  switch (state) {
+    case "available":
+      return null;
+    case "missing":
+      return "Não está mais nesta pasta";
+    case "unreachable":
+      return "Indisponível agora: a unidade ou a rede está fora do ar";
+  }
+}
+
+/** A seção dos recentes. A lista aparece na hora, e cada item se corrige quando o Rust diz
+ * onde está o arquivo dele — o servidor fora do ar leva segundos para não responder. */
+export function recentSection(entries: readonly RecentEntry[], actions: RecentActions) {
+  return el("section", { class: "recent", attrs: { "aria-labelledby": "recent-title" } }, [
+    el("header", { class: "recent-header" }, [
+      el("h2", { attrs: { id: "recent-title" } }, [
+        icon("clock", 16),
+        el("span", { text: "Recentes" }),
+      ]),
+      button({
+        label: "Limpar",
+        title: "Limpar a lista de recentes",
+        size: "sm",
+        onClick: actions.clear,
+      }),
+    ]),
+    el(
+      "ul",
+      { class: "recent-list" },
+      entries.map((entry) => recentRow(entry, actions)),
+    ),
+  ]);
+}
+
+function recentRow(entry: RecentEntry, actions: RecentActions): HTMLLIElement {
+  const state = el("span", { class: "recent-state" });
+  const nameId = `recent-name-${entry.id}`;
+  const row = el("li", { class: "recent-row", dataset: { recent: String(entry.id) } }, [
+    el(
+      "button",
+      {
+        class: "recent-item",
+        attrs: { type: "button" },
+        title: `${entry.folder}\\${entry.name}`,
+        on: { click: () => actions.open(entry) },
+      },
+      [
+        el("span", { class: "recent-icon" }, [icon("file-pdf", 20)]),
+        el("span", { class: "recent-text" }, [
+          el("span", { class: "recent-name", text: entry.name, attrs: { id: nameId } }),
+          el("span", { class: "recent-folder", text: entry.folder }),
+          state,
+        ]),
+        icon("chevron-right", 16),
+      ],
+    ),
+    button({
+      icon: "x",
+      title: "Tirar da lista",
+      attrs: { "aria-describedby": nameId },
+      size: "sm",
+      class: "recent-remove",
+      onClick: () => actions.remove(entry),
+    }),
+  ]);
+  void recentState(entry.id)
+    .then((found) => {
+      const text = stateText(found);
+      row.classList.toggle("unavailable", text !== null);
+      state.replaceChildren(...(text === null ? [] : [icon("alert", 13), text]));
+    })
+    // Sem resposta, o item fica como está: clicar nele diz o que houve.
+    .catch(() => undefined);
+  return row;
+}

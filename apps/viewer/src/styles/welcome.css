@@ -145,12 +145,17 @@
   list-style: none;
 }
 
+.recent-row {
+  position: relative;
+}
+
 .recent-item {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  padding: 10px var(--space-3);
+  /* O espaço à direita é do botão de tirar da lista, que fica por cima do item. */
+  padding: 10px var(--space-7) 10px var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-1);
@@ -199,6 +204,32 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-xs);
+}
+
+.recent-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.recent-state .icon {
+  color: var(--warning);
+}
+
+/* O arquivo não está à mão: o item se apaga, e o motivo não. */
+.recent-row.unavailable .recent-icon,
+.recent-row.unavailable .recent-name {
+  opacity: 0.6;
+}
+
+.recent-remove {
+  position: absolute;
+  top: 50%;
+  right: var(--space-2);
+  margin-top: -14px;
 }
 
 /* ── Soltar arquivos ─────────────────────────────────────────────────────── */

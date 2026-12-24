@@ -1,0 +1,126 @@
+// A chegada de documentos: pela partida, pelos avisos do Rust, pela recarga e pelos recentes.
+
+import type { Page } from "@playwright/test";
+
+import { expect, test } from "./app";
+import { textPdf } from "./pdf";
+
+const doc = (name: string, later = false) => ({ name, bytes: textPdf(name, 2), later });
+
+const tabNames = (page: Page) => page.locator(".tab .tab-name").allTextContents();
+
+const activeTab = (page: Page) => page.locator(".tab.active .tab-name");
+
+test("recarregar a janela devolve as abas, na ordem e com a mesma à frente", async ({ app }) => {
+  await app.launch({ documents: [doc("um.pdf"), doc("dois.pdf"), doc("tres.pdf")] });
+  await app.tab("dois.pdf").click();
+  await expect(activeTab(app.page)).toHaveText("dois.pdf");
+
+  await app.page.reload();
+  await app.waitForPage();
+  expect(await tabNames(app.page)).toEqual(["um.pdf", "dois.pdf", "tres.pdf"]);
+  await expect(activeTab(app.page)).toHaveText("dois.pdf");
+  await expect(app.workspace.getByText("dois.pdf, página 1")).toBeVisible();
+});
+
+test("o arquivo já aberto traz a aba dele para a frente, sem repetir", async ({ app }) => {
+  await app.launch({ documents: [doc("um.pdf"), doc("dois.pdf")] });
+  await expect(activeTab(app.page)).toHaveText("dois.pdf");
+  await app.deliver("um.pdf");
+  await expect(activeTab(app.page)).toHaveText("um.pdf");
+  expect(await tabNames(app.page)).toEqual(["um.pdf", "dois.pdf"]);
+  expect(await app.calls("document_bytes"), "os bytes não são pedidos de novo").toHaveLength(2);
+});
+
+test("vários arquivos ficam na ordem do pedido, e o último pedido vai à frente", async ({
+  app,
+}) => {
+  await app.launch({ documents: [doc("a.pdf", true), doc("b.pdf", true), doc("c.pdf", true)] });
+  await app.deliver("c.pdf");
+  await app.deliver("a.pdf", { background: true });
+  await app.deliver("b.pdf", { background: true });
+  await expect(app.page.locator(".tab")).toHaveCount(3);
+  expect(await tabNames(app.page)).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
+  await expect(activeTab(app.page)).toHaveText("c.pdf");
+  await app.waitForPage();
+});
+
+test("o arquivo fechado abre de novo se for pedido de novo", async ({ app }) => {
+  await app.launch({ documents: [doc("um.pdf"), doc("dois.pdf")] });
+  await app.page.keyboard.press("Control+w");
+  await expect(app.page.locator(".tab")).toHaveCount(1);
+  expect(await app.calls("close_document")).toEqual([
+    { command: "close_document", args: { documentId: 2 } },
+  ]);
+  await app.deliver("dois.pdf");
+  await expect(activeTab(app.page)).toHaveText("dois.pdf");
+  await app.waitForPage();
+});
+
+test("o arquivo lento é anunciado, e o rápido não pisca na tela", async ({ app }) => {
+  await app.launch();
+  const notice = app.page.locator(".opening");
+  await expect(notice).toHaveRole("status");
+
+  await app.emit("documents-opening", ["rapido.pdf"]);
+  await app.emit("documents-opening", []);
+  await app.page.waitForTimeout(600);
+  await expect(notice).toBeEmpty();
+
+  await app.emit("documents-opening", ["lento.pdf", "outro.pdf"]);
+  await expect(notice).toHaveText("Abrindo lento.pdf e mais 1…");
+  await app.emit("documents-opening", ["lento.pdf"]);
+  await expect(notice).toHaveText("Abrindo lento.pdf…");
+  await app.emit("documents-opening", []);
+  await expect(notice).toBeEmpty();
+});
+
+test("a falha de abrir diz o arquivo e o que fazer", async ({ app }) => {
+  await app.launch();
+  await app.emit("documents-opened", {
+    opened: [],
+    failed: [{ name: "relatorio.pdf", error: { code: "file_in_use", message: "x" } }],
+    background: false,
+  });
+  await expect(app.page.getByText(/relatorio\.pdf: .*Feche-o lá e tente de novo/)).toBeVisible();
+});
+
+test("o recente fora do ar fica na lista, com o motivo, até a pessoa tirar", async ({ app }) => {
+  await app.launch({
+    recent: [
+      { name: "ata.pdf", folder: "C:\\Docs" },
+      { name: "pendrive.pdf", folder: "E:\\", state: "unreachable" },
+      { name: "apagado.pdf", folder: "C:\\Docs", state: "missing" },
+    ],
+  });
+  const row = (name: string) => app.page.locator(".recent-row", { hasText: name });
+  await expect(row("pendrive.pdf")).toContainText("a unidade ou a rede está fora do ar");
+  await expect(row("apagado.pdf")).toContainText("Não está mais nesta pasta");
+  await expect(row("ata.pdf").locator(".recent-state")).toBeEmpty();
+
+  await row("pendrive.pdf")
+    .getByRole("button", { name: /pendrive\.pdf/ })
+    .click();
+  await expect(app.page.getByText(/Conecte o pendrive, a rede ou a VPN/)).toBeVisible();
+  await expect(row("pendrive.pdf"), "a falha não tira o item").toBeVisible();
+
+  const remove = row("pendrive.pdf").getByRole("button", { name: "Tirar da lista" });
+  await expect(remove).toHaveAccessibleDescription("pendrive.pdf");
+  await remove.focus();
+  await app.page.keyboard.press("Enter");
+  await expect(row("pendrive.pdf")).toHaveCount(0);
+  expect(await app.calls("remove_recent")).toEqual([
+    { command: "remove_recent", args: { recentId: 2 } },
+  ]);
+  await expect(
+    row("apagado.pdf").getByRole("button", { name: "Tirar da lista" }),
+    "o foco passa para o vizinho",
+  ).toBeFocused();
+});
+
+test("o aviso do arquivo que sumiu oferece tirá-lo da lista", async ({ app }) => {
+  await app.launch({ recent: [{ name: "sumiu.pdf", folder: "C:\\Docs", state: "missing" }] });
+  await app.page.getByRole("button", { name: /sumiu\.pdf/ }).click();
+  await app.page.locator(".toast").getByRole("button", { name: "Tirar da lista" }).click();
+  await expect(app.page.locator(".recent-row")).toHaveCount(0);
+});

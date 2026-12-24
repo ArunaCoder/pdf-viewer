@@ -42,6 +42,11 @@ tauri-plugin-opener = { workspace = true }
 # o arquivo à janela existente, numa aba nova, em vez de abrir uma segunda janela.
 tauri-plugin-single-instance = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+# O volume e o número do arquivo no NTFS, por uma função sem `unsafe`: é como se sabe que
+# dois caminhos são o mesmo arquivo. Já vem na árvore com o `tauri-utils` (`walkdir`).
+winapi-util = "0.1.11"
+
 [dev-dependencies]
 # Monta os PDFs de teste dos comandos de anexo.
 lopdf = { workspace = true }
