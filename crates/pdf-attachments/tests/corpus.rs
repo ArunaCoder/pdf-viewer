@@ -19,11 +19,11 @@ fn corpus(file: &str) -> Result<Vec<u8>, Box<dyn Error>> {
 }
 
 /// O nome, o tamanho extraído (ou nada, se não se extrai) e o veredito de cada anexo.
-fn listing(index: &AttachmentIndex) -> Vec<(&str, Option<(usize, Integrity)>)> {
+fn listing<'a>(index: &'a AttachmentIndex, source: &[u8]) -> Vec<(&'a str, Option<(usize, Integrity)>)> {
     index
         .attachments()
         .map(|attachment| {
-            let extracted = index.extract(attachment.id, ExtractLimits::default()).ok();
+            let extracted = index.extract(source, attachment.id, ExtractLimits::default()).ok();
             (
                 attachment.name.as_str(),
                 extracted.map(|extracted| (extracted.bytes.len(), extracted.integrity)),
@@ -44,9 +44,10 @@ fn encrypted_files_open_with_the_password() -> TestResult {
         ("aes256-object-streams.pdf", Some("abre")),
         ("aes256-linearized.pdf", None),
     ] {
-        let index = AttachmentIndex::open(&corpus(file)?, password)?;
+        let bytes = corpus(file)?;
+        let index = AttachmentIndex::open(&bytes, password)?;
         assert_eq!(
-            listing(&index),
+            listing(&index, &bytes),
             [("segredo ação.txt", Some(whole(558))), ("dois.xml", Some(whole(548)))],
             "{file}"
         );
@@ -82,11 +83,12 @@ fn a_wrong_reference_table_does_not_hide_the_attachments() -> TestResult {
         ("xref-all-free.pdf", &["nota.xml"]),
         ("wrong-root.pdf", &["nota.xml"]),
     ] {
-        let index = AttachmentIndex::open(&corpus(file)?, None)?;
+        let bytes = corpus(file)?;
+        let index = AttachmentIndex::open(&bytes, None)?;
         let names: Vec<_> = index.attachments().map(|attachment| attachment.name.as_str()).collect();
         assert_eq!(names, expected, "{file}");
         assert!(
-            listing(&index)
+            listing(&index, &bytes)
                 .iter()
                 .all(|(_, extracted)| *extracted == Some(whole(38))),
             "{file}"
@@ -98,14 +100,16 @@ fn a_wrong_reference_table_does_not_hide_the_attachments() -> TestResult {
 
 #[test]
 fn updates_and_compressed_reference_tables_are_read() -> TestResult {
-    let index = AttachmentIndex::open(&corpus("incremental-update.pdf")?, None)?;
+    let bytes = corpus("incremental-update.pdf")?;
+    let index = AttachmentIndex::open(&bytes, None)?;
     assert_eq!(
-        listing(&index),
+        listing(&index, &bytes),
         [("v2.txt", Some(whole(4))), ("v1.txt", Some(whole(36)))]
     );
-    let index = AttachmentIndex::open(&corpus("xref-stream.pdf")?, None)?;
+    let bytes = corpus("xref-stream.pdf")?;
+    let index = AttachmentIndex::open(&bytes, None)?;
     assert_eq!(
-        listing(&index),
+        listing(&index, &bytes),
         [("nota.xml", Some(whole(38))), ("dois.txt", Some(whole(38)))]
     );
     Ok(())
@@ -113,9 +117,10 @@ fn updates_and_compressed_reference_tables_are_read() -> TestResult {
 
 #[test]
 fn a_portfolio_from_another_writer_is_recognised() -> TestResult {
-    let index = AttachmentIndex::open(&corpus("portfolio-folder.pdf")?, None)?;
+    let bytes = corpus("portfolio-folder.pdf")?;
+    let index = AttachmentIndex::open(&bytes, None)?;
     assert_eq!(
-        listing(&index),
+        listing(&index, &bytes),
         [("mensagem.eml", Some(whole(1000))), ("anexo.pdf", Some(whole(10)))]
     );
     let presentation = index.presentation();
@@ -126,8 +131,9 @@ fn a_portfolio_from_another_writer_is_recognised() -> TestResult {
 
 #[test]
 fn every_filter_yields_the_same_content() -> TestResult {
-    let index = AttachmentIndex::open(&corpus("filters.pdf")?, None)?;
-    for (name, extracted) in listing(&index) {
+    let bytes = corpus("filters.pdf")?;
+    let index = AttachmentIndex::open(&bytes, None)?;
+    for (name, extracted) in listing(&index, &bytes) {
         // Imagem: o filtro descreve os pixels, e não um arquivo.
         let expected = (name != "dct.txt").then_some((1000, Integrity::SizeMatches));
         assert_eq!(extracted, expected, "{name}");
@@ -139,9 +145,10 @@ fn every_filter_yields_the_same_content() -> TestResult {
 /// incomum — por referência, com o tamanho errado — sai inteiro.
 #[test]
 fn damaged_content_is_told_apart_from_unusual_content() -> TestResult {
-    let index = AttachmentIndex::open(&corpus("filters-indirect-and-damaged.pdf")?, None)?;
+    let bytes = corpus("filters-indirect-and-damaged.pdf")?;
+    let index = AttachmentIndex::open(&bytes, None)?;
     assert_eq!(
-        listing(&index),
+        listing(&index, &bytes),
         [
             ("filter-indireto.txt", Some(whole(1000))),
             ("parms-indireto.txt", Some(whole(1000))),

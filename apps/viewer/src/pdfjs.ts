@@ -28,10 +28,18 @@ export function createL10n() {
 }
 
 /**
- * Onde o pdf.js acha os recursos que busca em runtime — copiados para `public/pdfjs/` pelo
- * `vite.config.ts` e servidos pela origem do app.
+ * A maior imagem que se desenha, em pixels: uma folha A0 digitalizada a 600 pontos por polegada
+ * tem 558 milhões. Um arquivo de 1 MB consegue declarar uma dez vezes maior, e o pdf.js gasta
+ * gigabytes nela antes de desistir; com o teto, a página sai sem a imagem.
  */
-export const ASSET_OPTIONS = {
+const MAX_IMAGE_PIXELS = 600_000_000;
+
+/**
+ * Como o pdf.js abre todo documento: o teto das imagens e onde ele acha os recursos que busca
+ * em runtime — copiados para `public/pdfjs/` pelo `vite.config.ts` e servidos pela origem do app.
+ */
+export const OPEN_OPTIONS = {
+  maxImageSize: MAX_IMAGE_PIXELS,
   cMapUrl: "/pdfjs/cmaps/",
   cMapPacked: true,
   standardFontDataUrl: "/pdfjs/standard_fonts/",

@@ -5,9 +5,9 @@
 //! um documento como outro qualquer, com bytes próprios — fechar o documento de onde ele
 //! saiu não o afeta.
 //!
-//! O índice dos anexos é lido na primeira vez que o painel o pede, e não na abertura: a
-//! leitura percorre o grafo inteiro do PDF, e o documento sem anexos não deve pagar por ela
-//! para desenhar a primeira página.
+//! O índice dos anexos é lido na primeira vez que o painel o pede, e não na abertura: o
+//! documento cifrado precisa da senha que a pessoa dá ao pdf.js, e o sem anexos não deve
+//! pagar pela leitura para desenhar a primeira página.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -17,14 +17,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use pdf_attachments::kind::looks_like_pdf;
-use pdf_attachments::{AttachmentId, AttachmentIndex, OpenError};
+use pdf_attachments::{AttachmentId, AttachmentIndex, ExtractError, ExtractLimits, Extracted, Integrity, OpenError};
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::file_version::{FileVersion, same_path};
+use crate::saving::is_same_file;
 
 /// O maior PDF que o visualizador carrega. Os bytes ficam na memória do processo e
 /// atravessam o IPC uma vez para o pdf.js; acima disso o custo deixa de ser razoável.
 pub const MAX_DOCUMENT_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// O máximo que os documentos abertos somam. Cada um fica inteiro na memória daqui e outra
+/// vez na do webview, que o desenha: acima disto uma máquina comum fica sem nenhuma, e o
+/// sistema derruba o app com tudo o que estiver por salvar.
+pub const MAX_OPEN_BYTES: u64 = 2 * MAX_DOCUMENT_BYTES;
 
 /// A identidade de um documento aberto nesta sessão do app.
 pub type DocumentId = u64;
@@ -52,7 +58,9 @@ pub struct OpenDocument {
     /// De onde veio.
     pub source: Source,
     /// Os bytes do PDF: os da abertura ou, depois de salvar, os que foram gravados.
-    pub bytes: Arc<[u8]>,
+    ///
+    /// Um `Arc<[u8]>` os copiaria ao nascer, e abrir custaria o dobro do arquivo.
+    pub bytes: Arc<Vec<u8>>,
     /// O arquivo em disco quando `bytes` foi lido dele ou gravado nele. É `None` no que veio
     /// de um anexo e no arquivo gravado que não se deixou consultar em seguida.
     version: Option<FileVersion>,
@@ -60,6 +68,9 @@ pub struct OpenDocument {
     /// acréscimo a este começo, que é o que o visualizador do webview tem carregado.
     opened_len: usize,
     index: OnceLock<Arc<AttachmentIndex>>,
+    /// O que a conferência concluiu de cada anexo já extraído. Conferir é extrair de novo, e
+    /// nada muda [`Self::opened_bytes`].
+    checked: Arc<Mutex<BTreeMap<AttachmentId, Integrity>>>,
 }
 
 impl std::fmt::Debug for OpenDocument {
@@ -77,6 +88,9 @@ impl OpenDocument {
     /// O índice dos anexos, lido na primeira chamada que dá certo e guardado para as
     /// seguintes. `password` só conta enquanto o índice não foi lido.
     ///
+    /// Ele diz onde está cada anexo em [`Self::opened_bytes`], e é delas que se extrai: uma
+    /// gravação troca o que vem depois, e as posições mudariam.
+    ///
     /// # Errors
     ///
     /// O [`OpenError`] da leitura, que não é guardado: a próxima chamada, com outra senha,
@@ -85,7 +99,7 @@ impl OpenDocument {
         if let Some(index) = self.index.get() {
             return Ok(Arc::clone(index));
         }
-        let index = Arc::new(AttachmentIndex::open(&self.bytes, password)?);
+        let index = Arc::new(AttachmentIndex::open(self.opened_bytes(), password)?);
         // Duas leituras simultâneas: fica a primeira gravada, e as duas são equivalentes.
         Ok(Arc::clone(self.index.get_or_init(|| index)))
     }
@@ -95,6 +109,29 @@ impl OpenDocument {
         self.index.get().cloned()
     }
 
+    /// O anexo `id`, de `index`, que é o deste documento.
+    ///
+    /// # Errors
+    ///
+    /// Os de [`AttachmentIndex::extract`].
+    pub fn extract(
+        &self,
+        index: &AttachmentIndex,
+        id: AttachmentId,
+        limits: ExtractLimits,
+    ) -> Result<Extracted, ExtractError> {
+        let extracted = index.extract(self.opened_bytes(), id, limits)?;
+        if let Ok(mut checked) = self.checked.lock() {
+            checked.insert(id, extracted.integrity);
+        }
+        Ok(extracted)
+    }
+
+    /// O que a conferência do anexo `id` concluiu, se ele já foi extraído.
+    pub fn checked(&self, id: AttachmentId) -> Option<Integrity> {
+        self.checked.lock().ok()?.get(&id).copied()
+    }
+
     /// Os bytes do PDF como foi aberto, que nenhuma gravação desta sessão altera.
     pub fn opened_bytes(&self) -> &[u8] {
         self.bytes.get(..self.opened_len).unwrap_or(&self.bytes)
@@ -102,8 +139,12 @@ impl OpenDocument {
 
     /// O tamanho do PDF em bytes.
     pub fn size(&self) -> u64 {
-        u64::try_from(self.bytes.len()).unwrap_or(u64::MAX)
+        byte_count(&self.bytes)
     }
+}
+
+fn byte_count(bytes: &[u8]) -> u64 {
+    u64::try_from(bytes.len()).unwrap_or(u64::MAX)
 }
 
 /// Um documento da página.
@@ -113,6 +154,16 @@ pub enum Entry {
     /// Um arquivo que só é lido quando alguém precisa dele: a aba da última vez que a pessoa
     /// ainda não escolheu.
     Waiting(PathBuf),
+}
+
+impl Entry {
+    /// Quanto ele ocupa na memória.
+    fn size(&self) -> u64 {
+        match self {
+            Self::Open(document) => document.size(),
+            Self::Waiting(_) => 0,
+        }
+    }
 }
 
 /// Um documento, e o quanto a página sabe dele.
@@ -127,10 +178,37 @@ struct Registered {
 type Registry = BTreeMap<DocumentId, Registered>;
 
 /// O registro dos documentos abertos.
-#[derive(Default)]
 pub struct Documents {
     next_id: AtomicU64,
     entries: Mutex<Registry>,
+    /// Os bytes dos que ainda estão sendo lidos. Vários se leem ao mesmo tempo, e cada um
+    /// só veria os que já terminaram.
+    reading: AtomicU64,
+    max_open_bytes: u64,
+}
+
+impl Default for Documents {
+    fn default() -> Self {
+        Self {
+            next_id: AtomicU64::default(),
+            entries: Mutex::default(),
+            reading: AtomicU64::default(),
+            max_open_bytes: MAX_OPEN_BYTES,
+        }
+    }
+}
+
+/// O lugar de um documento que ainda está sendo lido, devolvido quando ele entra no registro
+/// ou deixa de abrir.
+struct Room<'a> {
+    reading: &'a AtomicU64,
+    bytes: u64,
+}
+
+impl Drop for Room<'_> {
+    fn drop(&mut self) {
+        self.reading.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
 }
 
 impl Documents {
@@ -146,14 +224,18 @@ impl Documents {
     ///
     /// # Errors
     ///
-    /// Arquivo que não se lê, maior que [`MAX_DOCUMENT_BYTES`] ou que não é PDF.
+    /// Arquivo que não se lê, maior que [`MAX_DOCUMENT_BYTES`] ou que não é PDF, e
+    /// [`IpcErrorCode::TooMuchOpen`].
     pub fn open_file(&self, id: DocumentId, path: &Path) -> Result<Arc<OpenDocument>, IpcError> {
         let (file, version) = open_version(path)?;
-        let already_open = deliver_open(&mut *self.lock()?, |open| is_file(open, path, &version));
-        if let Some(open) = already_open {
-            return Ok(open);
-        }
-        self.register(read_document(id, path, file, version)?)
+        let room = {
+            let mut entries = self.lock()?;
+            if let Some(open) = deliver_open(&mut entries, |open| is_file(open, path, &version)) {
+                return Ok(open);
+            }
+            self.room_for(&entries, version.size)?
+        };
+        self.register(read_document(id, path, file, version)?, room)
     }
 
     /// Deixa o arquivo `path` à espera, sem ir ao disco, e devolve o id dele.
@@ -169,9 +251,10 @@ impl Documents {
     }
 
     /// Lê o arquivo do documento `id`, que esperava por isso. A falha o deixa à espera: a
-    /// unidade pode voltar.
+    /// unidade pode voltar, e a pessoa pode fechar outro documento.
     fn open_waiting(&self, id: DocumentId, path: &Path) -> Result<Arc<OpenDocument>, IpcError> {
         let (file, version) = open_version(path)?;
+        let room = self.room_for(&*self.lock()?, version.size)?;
         let document = Arc::new(checked(read_document(id, path, file, version)?)?);
         let mut entries = self.lock()?;
         let entry = &mut entries.get_mut(&id).ok_or_else(|| not_open(id))?.entry;
@@ -180,6 +263,8 @@ impl Documents {
             return Ok(Arc::clone(first));
         }
         *entry = Entry::Open(Arc::clone(&document));
+        // Ainda sob a trava: ninguém pode somar o documento e o lugar dele.
+        drop(room);
         drop(entries);
         Ok(document)
     }
@@ -189,7 +274,7 @@ impl Documents {
     ///
     /// # Errors
     ///
-    /// Bytes que não são PDF.
+    /// Bytes que não são PDF, e [`IpcErrorCode::TooMuchOpen`].
     pub fn open_attachment(
         &self,
         name: String,
@@ -197,21 +282,51 @@ impl Documents {
         attachment: AttachmentId,
         bytes: Vec<u8>,
     ) -> Result<Arc<OpenDocument>, IpcError> {
-        self.register(OpenDocument {
+        let source = Source::Attachment { parent, attachment };
+        let room = {
+            let mut entries = self.lock()?;
+            if let Some(open) = deliver_open(&mut entries, |open| open.source == source) {
+                return Ok(open);
+            }
+            self.room_for(&entries, byte_count(&bytes))?
+        };
+        let document = OpenDocument {
             id: self.reserve(),
             name,
-            source: Source::Attachment { parent, attachment },
+            source,
             opened_len: bytes.len(),
-            bytes: bytes.into(),
+            bytes: Arc::new(bytes),
             version: None,
             index: OnceLock::new(),
-        })
+            checked: Arc::default(),
+        };
+        self.register(document, room)
+    }
+
+    /// Reserva lugar para mais `bytes` ao lado do que já está em `entries`.
+    fn room_for(&self, entries: &Registry, bytes: u64) -> Result<Room<'_>, IpcError> {
+        let reading = self.reading.fetch_add(bytes, Ordering::Relaxed);
+        let room = Room {
+            reading: &self.reading,
+            bytes,
+        };
+        let held: u64 = entries.values().map(|registered| registered.entry.size()).sum();
+        if held.saturating_add(reading).saturating_add(bytes) <= self.max_open_bytes {
+            return Ok(room);
+        }
+        Err(IpcError::new(
+            IpcErrorCode::TooMuchOpen,
+            format!(
+                "{bytes} more bytes would exceed the {} of all open documents",
+                self.max_open_bytes
+            ),
+        ))
     }
 
     /// Guarda o documento — ou devolve o que já está aberto da mesma origem. Procurar e
     /// guardar sob a mesma trava é o que impede dois pedidos simultâneos do mesmo arquivo
-    /// de abrirem duas vezes.
-    fn register(&self, document: OpenDocument) -> Result<Arc<OpenDocument>, IpcError> {
+    /// de abrirem duas vezes. O lugar que ele ocupava em `room` passa a ser contado com ele.
+    fn register(&self, document: OpenDocument, room: Room<'_>) -> Result<Arc<OpenDocument>, IpcError> {
         let mut document = checked(document)?;
         let mut entries = self.lock()?;
         let existing = deliver_open(&mut entries, |open| match (&document.source, &document.version) {
@@ -230,6 +345,8 @@ impl Documents {
             deliveries: deliveries + 1,
         };
         entries.insert(id, registered);
+        // Ainda sob a trava: ninguém pode somar o documento e o lugar dele.
+        drop(room);
         drop(entries);
         Ok(document)
     }
@@ -246,6 +363,24 @@ impl Documents {
             (*id, registered.entry.clone())
         };
         Ok(self.lock()?.iter_mut().map(deliver).collect())
+    }
+
+    /// Se algum documento da página é o arquivo em `path`.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn has_file(&self, path: &Path) -> Result<bool, IpcError> {
+        let entries: Vec<Entry> = self
+            .lock()?
+            .values()
+            .map(|registered| registered.entry.clone())
+            .collect();
+        Ok(entries.iter().any(|entry| match entry {
+            Entry::Open(document) => matches!(&document.source, Source::File(open) if is_same_file(open, path)),
+            // O que espera não se procura no disco: a unidade dele pode não responder.
+            Entry::Waiting(waiting) => same_path(waiting, path),
+        }))
     }
 
     /// Os documentos `ids`, para a página que ainda não os conhece.
@@ -316,7 +451,7 @@ impl Documents {
     pub fn replace_content(
         &self,
         id: DocumentId,
-        bytes: impl Into<Arc<[u8]>>,
+        bytes: impl Into<Arc<Vec<u8>>>,
         version: Option<FileVersion>,
     ) -> Result<(), IpcError> {
         let bytes = bytes.into();
@@ -333,6 +468,7 @@ impl Documents {
             bytes,
             version,
             index: document.index.clone(),
+            checked: Arc::clone(&document.checked),
         });
         drop(entries);
         Ok(())
@@ -394,14 +530,18 @@ fn is_file(document: &OpenDocument, path: &Path, version: &FileVersion) -> bool 
     }
 }
 
-/// Abre o arquivo e vê em que versão ele está.
+/// Abre o arquivo e vê em que versão ele está, recusando o maior que [`MAX_DOCUMENT_BYTES`].
 fn open_version(path: &Path) -> Result<(File, FileVersion), IpcError> {
     let read = || {
         let file = File::open(path)?;
         let version = FileVersion::of(&file)?;
         Ok((file, version))
     };
-    read().map_err(|error| IpcError::reading(path, &error))
+    let (file, version) = read().map_err(|error| IpcError::reading(path, &error))?;
+    if version.size > MAX_DOCUMENT_BYTES {
+        return Err(too_large());
+    }
+    Ok((file, version))
 }
 
 fn read_document(id: DocumentId, path: &Path, file: File, version: FileVersion) -> Result<OpenDocument, IpcError> {
@@ -411,9 +551,10 @@ fn read_document(id: DocumentId, path: &Path, file: File, version: FileVersion) 
         name: display_name(path),
         source: Source::File(path.to_path_buf()),
         opened_len: bytes.len(),
-        bytes: bytes.into(),
+        bytes: Arc::new(bytes),
         version: Some(version),
         index: OnceLock::new(),
+        checked: Arc::default(),
     })
 }
 
@@ -434,25 +575,33 @@ pub fn display_name(path: &Path) -> String {
     )
 }
 
-/// Lê `file` inteiro, recusando o maior que [`MAX_DOCUMENT_BYTES`] antes de alocar.
+fn too_large() -> IpcError {
+    IpcError::new(
+        IpcErrorCode::DocumentTooLarge,
+        format!("the file exceeds {MAX_DOCUMENT_BYTES} bytes"),
+    )
+}
+
+/// Os bytes e a versão do arquivo em `path`, sem abri-lo como documento.
 ///
-/// O teto vale também para o arquivo que cresce durante a leitura: a leitura para um byte
-/// depois dele, em vez de confiar no tamanho que os metadados davam antes.
+/// # Errors
+///
+/// Arquivo que não se lê ou maior que [`MAX_DOCUMENT_BYTES`].
+pub fn read_file(path: &Path) -> Result<(Vec<u8>, FileVersion), IpcError> {
+    let (file, version) = open_version(path)?;
+    Ok((read_capped(file, path, version.size)?, version))
+}
+
+/// Lê `file` inteiro, com lugar para os `declared` bytes que os metadados davam.
+///
+/// O teto vale para o arquivo que cresce durante a leitura: ela para um byte depois de
+/// [`MAX_DOCUMENT_BYTES`], em vez de confiar no tamanho de antes.
 fn read_capped(file: File, path: &Path, declared: u64) -> Result<Vec<u8>, IpcError> {
-    let too_large = || {
-        IpcError::new(
-            IpcErrorCode::DocumentTooLarge,
-            format!("the file exceeds {MAX_DOCUMENT_BYTES} bytes"),
-        )
-    };
-    if declared > MAX_DOCUMENT_BYTES {
-        return Err(too_large());
-    }
     let mut bytes = Vec::with_capacity(usize::try_from(declared).unwrap_or(0));
     file.take(MAX_DOCUMENT_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| IpcError::reading(path, &error))?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_DOCUMENT_BYTES {
+    if byte_count(&bytes) > MAX_DOCUMENT_BYTES {
         return Err(too_large());
     }
     Ok(bytes)
@@ -463,6 +612,7 @@ mod tests {
     use std::assert_matches;
     use std::error::Error;
     use std::fs;
+    use std::sync::atomic::Ordering;
 
     use pdf_attachments::AttachmentId;
 
@@ -642,7 +792,7 @@ mod tests {
         for content in [b"%PDF-1.4 mais".to_vec(), b"%PDF-1.4 outra coisa".to_vec()] {
             documents.replace_content(opened.id, content.clone(), None)?;
             let current = documents.get(opened.id)?;
-            assert_eq!(current.bytes.as_ref(), content);
+            assert_eq!(*current.bytes, content);
             assert_eq!(
                 current.opened_bytes(),
                 b"%PDF-1.4",
@@ -654,6 +804,87 @@ mod tests {
             documents.replace_content(opened.id, b"%PDF-1.4".to_vec(), None),
             Err(error) if error.code == IpcErrorCode::UnknownDocument
         );
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_open_has_a_total_ceiling() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let documents = Documents {
+            max_open_bytes: 20,
+            ..Documents::default()
+        };
+        let open = |name: &str| {
+            let path = dir.path().join(name);
+            if !path.exists() {
+                fs::write(&path, b"%PDF-1.7")?;
+            }
+            Ok::<_, Box<dyn Error>>(documents.open_file(documents.reserve(), &path))
+        };
+        let first = open("um.pdf")??;
+        open("dois.pdf")??;
+        assert_matches!(open("tres.pdf")?, Err(error) if error.code == IpcErrorCode::TooMuchOpen);
+        let from_attachment = documents.open_attachment("x.pdf".to_owned(), 1, AttachmentId::new(0), vec![b' '; 5]);
+        assert_matches!(from_attachment, Err(error) if error.code == IpcErrorCode::TooMuchOpen);
+
+        assert_eq!(open("um.pdf")??.id, first.id, "o que já está aberto não pede lugar");
+        assert!(documents.close(first.id, 2)?);
+        open("tres.pdf")??;
+        assert_eq!(documents.reading.load(Ordering::Relaxed), 0, "todo lugar foi devolvido");
+        Ok(())
+    }
+
+    #[test]
+    fn a_waiting_file_takes_room_only_when_it_is_read() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let documents = Documents {
+            max_open_bytes: 10,
+            ..Documents::default()
+        };
+        let [open, waiting] = ["um.pdf", "dois.pdf"].map(|name| dir.path().join(name));
+        fs::write(&open, b"%PDF-1.7")?;
+        fs::write(&waiting, b"%PDF-1.7")?;
+        let id = documents.postpone(waiting.clone())?;
+        let first = documents.open_file(documents.reserve(), &open)?;
+        assert_matches!(documents.get(id), Err(error) if error.code == IpcErrorCode::TooMuchOpen);
+
+        assert!(documents.close(first.id, 1)?);
+        assert_eq!(documents.get(id)?.source, Source::File(waiting));
+        assert_eq!(documents.reading.load(Ordering::Relaxed), 0, "todo lugar foi devolvido");
+        Ok(())
+    }
+
+    #[test]
+    fn the_files_of_the_page_are_known_by_path() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let documents = Documents::default();
+        let [open, waiting, other] = ["um.pdf", "dois.pdf", "tres.pdf"].map(|name| dir.path().join(name));
+        for path in [&open, &waiting, &other] {
+            fs::write(path, b"%PDF-1.7")?;
+        }
+        documents.open_file(documents.reserve(), &open)?;
+        documents.postpone(waiting.clone())?;
+        assert!(documents.has_file(&open)?);
+        assert!(documents.has_file(&waiting)?);
+        assert!(!documents.has_file(&other)?);
+        Ok(())
+    }
+
+    #[test]
+    fn documents_read_at_the_same_time_share_the_ceiling() -> TestResult {
+        let documents = Documents {
+            max_open_bytes: 20,
+            ..Documents::default()
+        };
+        let open = documents.lock()?;
+        let first = documents.room_for(&open, 12)?;
+        assert!(
+            documents.room_for(&open, 12).is_err(),
+            "o primeiro ainda está sendo lido"
+        );
+        drop(first);
+        assert!(documents.room_for(&open, 12).is_ok(), "ele deixou de abrir");
+        drop(open);
         Ok(())
     }
 

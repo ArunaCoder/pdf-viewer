@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Emitter as _, Runtime};
 
+use crate::assembly::ChosenFiles;
 use crate::closing::Closing;
 use crate::documents::{DocumentId, Documents, display_name};
 use crate::error::IpcError;
@@ -64,6 +65,8 @@ impl<R: Runtime> Page for AppHandle<R> {
 pub struct AppState {
     pub documents: Arc<Documents>,
     pub opened_copies: Arc<OpenedCopies>,
+    /// Os arquivos escolhidos para juntar e os que nasceram daqui.
+    pub chosen_files: Arc<ChosenFiles>,
     /// O que está por salvar, que segura o fechamento da janela.
     pub closing: Closing,
     recent: Arc<Mutex<RecentFiles>>,
@@ -84,6 +87,7 @@ impl AppState {
         Self {
             documents: Arc::default(),
             opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
+            chosen_files: Arc::default(),
             recent: Arc::new(Mutex::new(RecentFiles::new(config_dir.join("recent.json")))),
             settings: Arc::new(Mutex::new(SettingsFile::new(config_dir.join("settings.json")))),
             placement: Arc::new(Mutex::new(Placement::new(config_dir.join("window.json")))),

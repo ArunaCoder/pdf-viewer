@@ -137,6 +137,24 @@ fn a_signature_says_who_when_and_why_and_covers_the_whole_file() -> TestResult {
     Ok(())
 }
 
+/// Quase todo gerador grava o campo e a anotação que o desenha na página num objeto só.
+#[test]
+fn a_field_that_is_its_own_annotation_is_read() -> TestResult {
+    let mut pdf = Revisions::new();
+    let mut objects = base("4 0 R");
+    objects.push((
+        4,
+        "<< /Type /Annot /Subtype /Widget /Rect [9 9 99 40] /FT /Sig /T (Assinatura1) /V 5 0 R >>".to_owned(),
+    ));
+    objects.push((5, signature("/Name (Ana Lima)")));
+    pdf.append(&objects);
+    pdf.sign()?;
+    let signatures = read(&pdf.bytes, None)?;
+    let signers: Vec<_> = signatures.iter().map(|s| s.signer.as_deref()).collect();
+    assert_eq!(signers, [Some("Ana Lima")]);
+    Ok(())
+}
+
 #[test]
 fn blank_space_after_the_file_is_not_a_change() -> TestResult {
     let mut pdf = signed_once()?;
