@@ -1,5 +1,7 @@
 /* ── Tela inicial ────────────────────────────────────────────────────────── */
 
+/* Com recentes, a tela é deles: a marca e o botão de abrir ficam numa faixa em cima. Sem
+ * nenhum (`first-use`), ela apresenta o app. */
 .welcome {
   position: absolute;
   inset: 0;
@@ -7,31 +9,61 @@
   display: grid;
   align-content: start;
   justify-items: center;
-  gap: var(--space-7);
-  padding: 12vh var(--space-5) var(--space-7);
+  gap: var(--space-5);
+  padding: min(7vh, var(--space-7)) var(--space-5) var(--space-6);
+  outline: none;
+}
+
+.welcome.first-use {
+  padding-top: 12vh;
 }
 
 .welcome-hero {
-  display: grid;
-  justify-items: center;
+  display: flex;
+  align-items: center;
   gap: var(--space-4);
+  width: min(720px, 100%);
+}
+
+.first-use .welcome-hero {
+  flex-direction: column;
   text-align: center;
 }
 
 .hero-mark {
   display: grid;
+  flex: none;
   place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--gradient-brand);
+  color: #fff;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12) inset;
+  transform: rotate(-6deg);
+}
+
+.first-use .hero-mark {
   width: 92px;
   height: 92px;
   border-radius: 28px;
-  background: var(--gradient-brand);
-  color: #fff;
   box-shadow:
     0 0 0 1px rgb(255 255 255 / 0.12) inset,
     0 30px 80px -20px rgb(168 85 247 / 0.85),
     0 0 120px -20px rgb(217 70 239 / 0.6);
-  transform: rotate(-6deg);
   animation: float 6s var(--ease-out) infinite;
+}
+
+.hero-text {
+  display: grid;
+  flex: 1;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.first-use .hero-text {
+  flex: none;
+  gap: var(--space-4);
 }
 
 @keyframes float {
@@ -45,12 +77,18 @@
 }
 
 .hero-title {
-  margin: var(--space-2) 0 0;
+  margin: 0;
   font-family: var(--font-display);
-  font-size: var(--text-hero);
+  font-size: var(--text-2xl);
   font-weight: 900;
-  line-height: 0.95;
+  line-height: 1;
   letter-spacing: -0.045em;
+}
+
+.first-use .hero-title {
+  margin-top: var(--space-2);
+  font-size: var(--text-hero);
+  line-height: 0.95;
 }
 
 .hero-title span {
@@ -63,27 +101,77 @@
 .hero-tagline {
   margin: 0;
   color: var(--text-2);
-  font-size: var(--text-xl);
+  font-size: var(--text-sm);
   font-weight: 500;
+}
+
+.first-use .hero-tagline {
+  font-size: var(--text-xl);
 }
 
 .hero-actions {
   display: grid;
+  justify-items: end;
+  gap: var(--space-1);
+}
+
+.first-use .hero-actions {
   justify-items: center;
   gap: var(--space-3);
   margin-top: var(--space-3);
 }
 
-.hero-actions .btn-primary {
+.hero-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.hero-buttons .btn-primary {
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-pill);
+}
+
+.first-use .hero-buttons .btn-primary {
   height: 48px;
   padding: 0 var(--space-6);
-  border-radius: var(--radius-pill);
   font-size: var(--text-lg);
 }
 
 .hero-hint {
+  margin: 0;
   color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
+.first-use .hero-hint {
   font-size: var(--text-sm);
+}
+
+/* Janela baixa: a apresentação cabe nela sem rolar. */
+@media (max-height: 620px) {
+  .welcome.first-use {
+    padding-top: var(--space-5);
+  }
+
+  .first-use .welcome-hero {
+    gap: var(--space-3);
+  }
+
+  .first-use .hero-mark {
+    width: 64px;
+    height: 64px;
+    border-radius: 20px;
+  }
+
+  .first-use .hero-title {
+    font-size: calc(var(--text-hero) * 0.7);
+  }
+
+  .first-use .hero-actions,
+  .feature-chips {
+    margin-top: 0;
+  }
 }
 
 .feature-chips {
@@ -115,7 +203,7 @@
 }
 
 .recent {
-  width: min(640px, 100%);
+  width: min(720px, 100%);
 }
 
 .recent-header {
@@ -155,7 +243,7 @@
   gap: var(--space-3);
   width: 100%;
   /* O espaço à direita é do botão de tirar da lista, que fica por cima do item. */
-  padding: 10px var(--space-7) 10px var(--space-3);
+  padding: 6px var(--space-7) 6px var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-1);
@@ -178,9 +266,10 @@
 .recent-icon {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -199,6 +288,14 @@
   font-weight: 700;
 }
 
+/* A pasta e, quando o arquivo não está à mão, o motivo, que é o que aparece inteiro. */
+.recent-where {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .recent-folder {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -208,6 +305,7 @@
 
 .recent-state {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-1);
   color: var(--text-2);

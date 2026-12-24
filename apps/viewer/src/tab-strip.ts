@@ -2,15 +2,23 @@
 // atualizado no lugar, porque o documento avisa de cada página e de cada resultado da busca, e
 // refazer as abas a cada aviso trava a janela, tira o foco e perde o clique em andamento.
 
-import { shortcutText } from "./commands";
+import { commandOf, shortcutText } from "./commands";
+import { splitName } from "./document-names";
 import type { DocumentView } from "./document-view";
 import { el } from "./dom";
 import { icon } from "./icons";
+import { comboOf } from "./shortcuts";
+import { TabDrag } from "./tab-drag";
+import { TabScroller } from "./tab-scroller";
 import { button } from "./ui";
 
 export interface TabStripHost {
   activate(view: DocumentView): void;
   close(view: DocumentView): void;
+  /** Leva a aba à posição `index`. */
+  move(view: DocumentView, index: number): void;
+  /** Mostra a lista de todas as abas, a partir do botão. */
+  list(anchor: HTMLElement): void;
 }
 
 const UNSAVED = "Alterações não salvas";
@@ -31,15 +39,40 @@ export class TabStrip {
   });
   private readonly tabs = new Map<DocumentView, Tab>();
   private active: DocumentView | null = null;
+  private readonly scroller: TabScroller;
+  private readonly drag: TabDrag;
 
-  constructor(private readonly host: TabStripHost) {}
+  constructor(private readonly host: TabStripHost) {
+    this.scroller = new TabScroller(
+      this.root,
+      () => this.elementOf(this.active),
+      (anchor) => host.list(anchor),
+    );
+    this.drag = new TabDrag(this.root, (element, index) => {
+      const view = this.viewOf(element);
+      if (view) host.move(view, index);
+    });
+  }
+
+  /** O botão que lista todas as abas, à vista quando a faixa não as mostra todas. */
+  get listButton(): HTMLElement {
+    return this.scroller.listButton;
+  }
+
+  /** Uma aba está sob o botão do mouse: trocá-la agora perderia o clique ou o arrasto. */
+  get held(): boolean {
+    return this.drag.held;
+  }
 
   /** Deixa uma aba por documento, na ordem de `views`, com a de `active` em destaque. */
   sync(views: readonly DocumentView[], active: DocumentView | null): void {
-    let focusLost = false;
+    const arrived = views.some((view) => !this.tabs.has(view));
+    // O arrasto fala das abas que estavam ali quando ele começou.
+    if (arrived || views.length !== this.tabs.size) this.drag.cancel();
+    const focused = this.focusedTab();
+    const focusedAt = focused ? [...this.root.children].indexOf(focused) : -1;
     for (const [view, tab] of this.tabs) {
       if (views.includes(view)) continue;
-      focusLost ||= tab.root.contains(document.activeElement);
       tab.root.remove();
       this.tabs.delete(view);
     }
@@ -51,11 +84,27 @@ export class TabStrip {
       root.setAttribute("aria-selected", String(view === active));
       root.tabIndex = view === active ? 0 : -1;
     });
-    if (active !== this.active && active) {
-      this.tabs.get(active)?.root.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
+    const activated = active !== this.active;
     this.active = active;
-    if (focusLost && active) this.tabs.get(active)?.root.focus();
+    this.scroller.measure();
+    // Fechar outra aba não puxa a faixa de volta: quem fecha várias seguidas a rolou até elas.
+    if (activated || arrived) this.reveal(active);
+    if (focused && !focused.contains(document.activeElement)) {
+      // A aba com o foco mudou de lugar, ou saiu: ele fica nela, ou na que tomou o lugar dela.
+      const { children } = this.root;
+      const heir = children.item(Math.min(focusedAt, children.length - 1));
+      (focused.isConnected ? focused : (heir as HTMLElement | null))?.focus();
+    }
+  }
+
+  private focusedTab(): HTMLElement | undefined {
+    const { activeElement } = document;
+    return [...this.tabs.values()].find(({ root }) => root.contains(activeElement))?.root;
+  }
+
+  /** Rola a faixa até a aba do documento. */
+  reveal(view: DocumentView | null): void {
+    this.scroller.reveal(this.elementOf(view));
   }
 
   /** Atualiza o que a aba mostra do documento. */
@@ -76,6 +125,15 @@ export class TabStrip {
       "aria-label",
       modified ? `${view.info.name}, ${UNSAVED.toLowerCase()}` : view.info.name,
     );
+    this.scroller.measure();
+  }
+
+  private elementOf(view: DocumentView | null): HTMLElement | undefined {
+    return view ? this.tabs.get(view)?.root : undefined;
+  }
+
+  private viewOf(element: Element | null): DocumentView | undefined {
+    return [...this.tabs].find(([, tab]) => tab.root === element)?.[0];
   }
 
   private tabOf(view: DocumentView): Tab {
@@ -132,7 +190,7 @@ export class TabStrip {
           icon(view.info.parentId === null ? "file-pdf" : "paperclip", 15),
         ]),
         unsaved,
-        el("span", { class: "tab-name", text: view.info.name }),
+        nameLabel(view.info.name),
         attachments,
         closeButton,
       ],
@@ -142,21 +200,41 @@ export class TabStrip {
 
   /** As setas andam pelas abas sem trocar de documento; Enter ou espaço troca. */
   private onKey(event: KeyboardEvent, view: DocumentView): void {
-    if (event.ctrlKey || event.altKey || event.metaKey) return;
     const own = event.currentTarget as HTMLElement;
+    const place = [...this.root.children].indexOf(own);
+    const last = this.root.childElementCount - 1;
+    const focusAt = (index: number): void =>
+      (this.root.children.item(index) as HTMLElement | null)?.focus();
     const commands: Record<string, () => void> = {
-      Enter: () => this.host.activate(view),
-      " ": () => this.host.activate(view),
-      Delete: () => this.host.close(view),
-      ArrowLeft: () => (own.previousElementSibling as HTMLElement | null)?.focus(),
-      ArrowRight: () => (own.nextElementSibling as HTMLElement | null)?.focus(),
-      Home: () => (this.root.firstElementChild as HTMLElement | null)?.focus(),
-      End: () => (this.root.lastElementChild as HTMLElement | null)?.focus(),
+      enter: () => this.host.activate(view),
+      space: () => this.host.activate(view),
+      delete: () => this.host.close(view),
+      arrowleft: () => focusAt(place - 1),
+      arrowright: () => focusAt(place + 1),
+      home: () => focusAt(0),
+      end: () => focusAt(last),
     };
-    const command = commands[event.key];
+    const combo = comboOf(event);
+    const id = commandOf(combo);
+    // Na faixa, a aba que anda é a que está com o foco, e não a do documento à vista.
+    if (id === "moveTabLeft") commands[combo] = () => this.host.move(view, place - 1);
+    if (id === "moveTabRight") commands[combo] = () => this.host.move(view, place + 1);
+    const command = commands[combo];
     if (!command) return;
     event.preventDefault();
     event.stopPropagation();
     command();
   }
+}
+
+/** O nome na aba: apertado, ele perde o meio, e não o fim, que é o que distingue os parecidos. */
+function nameLabel(name: string): HTMLElement {
+  const { start, end, extension } = splitName(name);
+  return el("span", { class: "tab-name" }, [
+    el("span", { class: "tab-stem" }, [
+      el("span", { class: "tab-start", text: start }),
+      el("span", { text: end }),
+    ]),
+    el("span", { text: extension }),
+  ]);
 }

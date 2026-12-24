@@ -13,6 +13,8 @@ export class ReadingMemory {
   private readonly documentId: number;
   /** O ponto em que começar, enquanto o documento não assenta nele. */
   private target: PagePoint | null;
+  /** A leitura a que o ponto pertence; `null` se foi o documento que o pediu. */
+  private reading: ReadingView | null;
   /** Se o pdf.js já sabe o tamanho de todas as páginas. */
   private measured = false;
   private readonly settling = new AbortController();
@@ -28,6 +30,7 @@ export class ReadingMemory {
   ) {
     this.documentId = id;
     this.target = view;
+    this.reading = view;
   }
 
   /** Começa no alto da página `page`: sem leitura guardada, vale a que o documento pede. */
@@ -42,9 +45,7 @@ export class ReadingMemory {
   resume(): void {
     const { target, viewer } = this;
     if (!target || viewer.pagesCount === 0 || viewer.container.clientWidth === 0) return;
-    // O arquivo pode ter encolhido desde então.
-    const page = Math.min(target.page, viewer.pagesCount);
-    this.navigation.show({ page, left: target.left, top: target.top });
+    this.navigation.show(target);
     if (this.measured) this.settle();
     else this.waitForPages();
   }
@@ -81,9 +82,22 @@ export class ReadingMemory {
     this.timer = window.setTimeout(() => void this.save(), PAUSE_MS);
   }
 
+  /** Como a leitura está neste instante; `null` se o documento não apareceu. */
+  now(): ReadingView | null {
+    // A rolagem só chega ao pdf.js no quadro seguinte.
+    this.viewer.update();
+    return this.target ? this.reading : this.current();
+  }
+
+  /** Retoma a leitura em `view`, assim que o documento estiver à vista. */
+  aim(view: ReadingView): void {
+    this.target = view;
+    this.reading = view;
+    this.resume();
+  }
+
   /** Guarda já o que esperava a pausa: a aba está fechando. */
   async flush(): Promise<void> {
-    // A rolagem só chega ao pdf.js no quadro seguinte.
     this.viewer.update();
     await this.save();
   }

@@ -22,11 +22,30 @@ export const COMMANDS = {
   print: { label: "Imprimir…", scope: "document", keys: ["ctrl+p", "ctrl+shift+p"] },
   extractPages: { label: "Extrair páginas…", scope: "document", keys: ["ctrl+shift+e"] },
   joinFiles: { label: "Juntar PDFs…", scope: "app", keys: ["ctrl+shift+j"] },
+  reload: { label: "Recarregar do disco", scope: "document", keys: ["f5"] },
   properties: { label: "Propriedades", scope: "document", keys: ["ctrl+d"] },
 
   closeTab: { label: "Fechar aba", scope: "document", keys: ["ctrl+w", "ctrl+f4"] },
+  reopenTab: { label: "Reabrir aba fechada", scope: "app", keys: ["ctrl+shift+t"] },
   nextTab: { label: "Próxima aba", scope: "app", keys: ["ctrl+tab", "ctrl+pagedown"] },
   previousTab: { label: "Aba anterior", scope: "app", keys: ["ctrl+shift+tab", "ctrl+pageup"] },
+  // Com Ctrl, os números já são do zoom, como nos outros leitores de PDF.
+  goToTab: {
+    label: "Ir para a aba de número",
+    scope: "app",
+    keys: ["alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8"],
+  },
+  lastTab: { label: "Ir para a última aba", scope: "app", keys: ["alt+9"] },
+  moveTabLeft: {
+    label: "Mover a aba para a esquerda",
+    scope: "document",
+    keys: ["ctrl+shift+pageup"],
+  },
+  moveTabRight: {
+    label: "Mover a aba para a direita",
+    scope: "document",
+    keys: ["ctrl+shift+pagedown"],
+  },
 
   goToPage: { label: "Ir para a página", scope: "document", keys: ["ctrl+g"] },
   back: { label: "Voltar", scope: "document", keys: ["alt+arrowleft", "browserback"] },
@@ -77,11 +96,10 @@ export type CommandsOf<S extends CommandScope> = {
 }[CommandId];
 
 /**
- * As teclas do próprio navegador que o app cala: recarregar trocaria a sessão inteira por
- * uma vazia.
+ * As teclas do próprio navegador que o app cala: recarregar a página trocaria a sessão inteira
+ * por uma vazia. O F5 sozinho é do app, e recarrega o documento.
  */
 export const BLOCKED_KEYS: ReadonlySet<string> = new Set([
-  "f5",
   "ctrl+f5",
   "shift+f5",
   "ctrl+shift+f5",
