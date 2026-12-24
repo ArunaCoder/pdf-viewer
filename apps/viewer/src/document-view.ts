@@ -8,6 +8,7 @@ import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
 import { el } from "./dom";
+import { Gestures } from "./gestures";
 import { icon } from "./icons";
 import {
   type DocumentInfo,
@@ -70,6 +71,7 @@ export class DocumentView {
   private readonly viewer: PDFViewer;
   private readonly navigation: Navigation;
   private readonly fit: ViewportFit;
+  private readonly gestures: Gestures;
   private readonly panel: AttachmentsPanel;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
   private loadingTask: PDFDocumentLoadingTask | null = null;
@@ -139,6 +141,7 @@ export class DocumentView {
     });
     this.linkService.setViewer(this.viewer);
     this.fit = new ViewportFit(this.container, this.viewer, () => this.state.scaleValue);
+    this.gestures = new Gestures(this.container, this.viewer);
     this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
       this.state.canGoBack = this.navigation.canGoBack;
       this.state.canGoForward = this.navigation.canGoForward;
@@ -276,6 +279,8 @@ export class DocumentView {
     });
     bus.on("scrollmodechanged", ({ mode }: { mode: number }) => {
       this.state.scrollMode = mode;
+      // O pdf.js marca os outros modos com uma classe, e este não.
+      this.root.classList.toggle("page-by-page", mode === viewerLib.ScrollMode.PAGE);
       this.host.changed(this);
     });
     bus.on("spreadmodechanged", ({ mode }: { mode: number }) => {
@@ -300,17 +305,6 @@ export class DocumentView {
         void this.openLink(anchor.href);
       },
       true,
-    );
-    this.container.addEventListener(
-      "wheel",
-      (event) => {
-        if (!event.ctrlKey) return;
-        event.preventDefault();
-        const origin = [event.clientX, event.clientY];
-        if (event.deltaY < 0) this.viewer.increaseScale({ drawingDelay: 300, origin });
-        else this.viewer.decreaseScale({ drawingDelay: 300, origin });
-      },
-      { passive: false },
     );
   }
 
@@ -415,6 +409,7 @@ export class DocumentView {
   async destroy(): Promise<void> {
     this.destroyed = true;
     this.fit.destroy();
+    this.gestures.destroy();
     this.sidebar?.destroy();
     this.viewer.cleanup();
     this.viewer.setDocument(null);

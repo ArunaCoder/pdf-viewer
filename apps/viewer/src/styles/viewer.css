@@ -49,6 +49,8 @@
   inset: 0;
   overflow: auto;
   outline: none;
+  /* A pinça na tela de toque amplia o documento, e não a janela inteira. */
+  touch-action: pan-x pan-y;
 }
 
 .pdfViewer {
@@ -76,6 +78,18 @@
 
 .pdfViewer.scrollHorizontal .page {
   margin-block: var(--space-1);
+}
+
+/* Uma página por vez: sozinha e no meio da área, sem folga que a obrigasse a rolar. */
+.workspace.page-by-page .pdfViewer {
+  display: grid;
+  align-content: center;
+  min-height: 100%;
+  padding-block: 0;
+}
+
+.workspace.page-by-page .pdfViewer .page {
+  margin-block: 2px;
 }
 
 .viewer-container .textLayer .highlight {
