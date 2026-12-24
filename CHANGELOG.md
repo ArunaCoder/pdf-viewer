@@ -29,6 +29,8 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 
 - O programa se chama Violeta PDF também na lista de aplicativos do Windows, e o instalador fala português.
 - Quem tinha escolhido a versão anterior como leitor padrão precisa escolher de novo, uma vez.
+- A leitura noturna deixa as fotografias como são, e escurece também os campos do formulário.
+- Na busca, um contorno marca a ocorrência atual, e a palavra se lê por baixo do destaque.
 
 ### Consertado
 

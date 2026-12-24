@@ -36,6 +36,7 @@ import {
 import { linkText } from "./link-text";
 import { MarkSpotlight } from "./mark-spotlight";
 import { linkEventBus, Navigation } from "./navigation";
+import { NightPhotos } from "./night-photos";
 import { NO_WISHES, openingWishes } from "./opening-wishes";
 import { watchPageFailures } from "./page-failures";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
@@ -134,6 +135,7 @@ export class DocumentView {
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
   private readonly annotationBar: AnnotationBar;
   private readonly spotlight: MarkSpotlight;
+  private readonly nightPhotos: NightPhotos;
   private readonly bookmarks: Bookmarks;
   /** Existe a partir da primeira vez em que a seção aparece. */
   private comments: CommentsPanel | null = null;
@@ -278,6 +280,9 @@ export class DocumentView {
       l10n: this.l10n,
       viewerAlert: this.announcer,
       annotationEditorHighlightColors: HIGHLIGHT_COLORS,
+      // Faz o pdf.js anotar onde pôs cada imagem (`night-photos.ts`). O que ele oferece com isso,
+      // uma cópia de cada imagem na camada de texto, fica de fora: nenhuma chega a este tamanho.
+      imagesRightClickMinSize: Number.POSITIVE_INFINITY,
     };
     this.viewer = new viewerLib.PDFViewer(options);
     this.annotator = new Annotator(
@@ -316,6 +321,7 @@ export class DocumentView {
       this.state.canGoForward = this.navigation.canGoForward;
       this.host.changed(this);
     });
+    this.nightPhotos = new NightPhotos(this.viewer, this.eventBus);
     this.spotlight = new MarkSpotlight(this.viewer, this.navigation, this.container);
     this.bookmarks = new Bookmarks({
       documentId: info.id,
@@ -933,6 +939,7 @@ export class DocumentView {
       void this.syncSidebar();
     }
     this.root.classList.toggle("night", this.state.nightMode);
+    this.nightPhotos.setOn(this.state.nightMode);
     this.host.changed(this);
   }
 

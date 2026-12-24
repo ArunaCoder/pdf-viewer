@@ -6,6 +6,7 @@
 
 import { el } from "./dom";
 import { type ListShape, listTarget } from "./list-keys";
+import { sparedPhotos } from "./night-photos";
 import type { PDFDocumentProxy, PDFPageProxy } from "./pdfjs";
 
 const THUMB_WIDTH = 148;
@@ -209,12 +210,13 @@ export class ThumbnailList {
       const canvas = el("canvas");
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
-      await page.render({ canvas, viewport }).promise;
+      await page.render({ canvas, viewport, recordImages: true }).promise;
+      const photos = sparedPhotos(page, canvas);
       this.host.thumbnailRendered(pageNumber, page);
       // Girou ou fechou enquanto desenhava: este desenho já não serve.
       if (this.destroyed || rotation !== this.rotation) return;
       frame.style.aspectRatio = `${canvas.width} / ${canvas.height}`;
-      frame.replaceChildren(canvas);
+      frame.replaceChildren(canvas, ...photos);
       frame.classList.add("ready");
     } catch {
       // Página que não desenha fica com o quadro vazio; o visualizador mostra o erro dela.
@@ -238,12 +240,12 @@ export class ThumbnailList {
   private release(page: number): void {
     this.drawn.delete(page);
     const frame = this.thumbs[page - 1]?.frame;
-    const canvas = frame?.querySelector("canvas");
     frame?.classList.remove("ready");
-    if (!canvas) return;
-    // Zerar a tela devolve a memória dela na hora, sem esperar a coleta de lixo.
-    canvas.width = 0;
-    canvas.height = 0;
-    canvas.remove();
+    for (const canvas of frame?.querySelectorAll("canvas") ?? []) {
+      // Zerar a tela devolve a memória dela na hora, sem esperar a coleta de lixo.
+      canvas.width = 0;
+      canvas.height = 0;
+      canvas.remove();
+    }
   }
 }
