@@ -244,7 +244,7 @@ test("os números do diálogo são os do documento, e ele diz que páginas do ar
   await app.page.getByLabel("Página atual").fill("2");
   await app.page.keyboard.press("Enter");
   await app.page.keyboard.press("Control+p");
-  const summary = dialog(app).locator(".print-summary");
+  const summary = dialog(app).locator(".form-summary");
   await dialog(app).getByLabel("Página atual: 2 (5 de 6)").check();
   await expect(summary).toHaveText("Sai 1 página.");
 

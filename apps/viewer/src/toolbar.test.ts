@@ -74,6 +74,8 @@ const ACTIONS: ToolbarActions = {
   saveCopy: vi.fn(),
   showInFolder: vi.fn(),
   print: vi.fn(),
+  extractPages: vi.fn(),
+  joinFiles: vi.fn(),
   toggleFullscreen: vi.fn(),
 };
 

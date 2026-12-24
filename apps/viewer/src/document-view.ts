@@ -6,6 +6,7 @@
 import { AnnotationBar } from "./annotation-bar";
 import { HIGHLIGHT_COLORS } from "./annotation-style";
 import { Annotator } from "./annotations";
+import type { OpenPdf } from "./assembly";
 import { AttachmentsPanel } from "./attachments";
 import { Bookmarks } from "./bookmarks";
 import { CommentSource } from "./comment-source";
@@ -15,6 +16,7 @@ import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
 import { el } from "./dom";
+import { showExtraction } from "./extract-dialog";
 import { Foreground } from "./foreground";
 import { type FormArea, formArea } from "./form-isolation";
 import { formatBytes } from "./format";
@@ -38,10 +40,10 @@ import { watchPageFailures } from "./page-failures";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import { isInternalLink } from "./page-link";
 import {
-  ASSET_OPTIONS,
   createL10n,
   type EventBus,
   IMAGE_RESOURCES_PATH,
+  OPEN_OPTIONS,
   type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
   type PDFLinkService,
@@ -333,7 +335,7 @@ export class DocumentView {
       const bytes = await documentBytes(this.info.id);
       if (this.destroyed) return;
       this.info.size ??= bytes.byteLength;
-      const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes), ...ASSET_OPTIONS });
+      const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes), ...OPEN_OPTIONS });
       this.loadingTask = task;
       task.onPassword = (update: (password: string) => void, reason: number) => {
         this.announce();
@@ -341,6 +343,7 @@ export class DocumentView {
         void this.askPassword(retry).then((password) => {
           if (this.destroyed) return;
           if (password === null) {
+            toast("info", `${this.info.name} foi fechado: a senha não foi informada.`);
             this.host.close(this);
             return;
           }
@@ -879,6 +882,22 @@ export class DocumentView {
     const { page, rotation } = this.state;
     const { pdf, info, pageLabels: labels } = this;
     await printDocument({ pdf, name: info.name, page, labels, rotation });
+  }
+
+  /**
+   * O documento carregado, para tirar páginas dele, já com o que se estava escrevendo ou
+   * desenhando; `null` antes de ele carregar.
+   */
+  async openPdf(): Promise<OpenPdf | null> {
+    await this.annotator.finish();
+    const { pdf, info, password, saver, pageLabels: labels } = this;
+    const { page } = this.state;
+    return pdf && { pdf, info, password, page, labels, isEdited: () => saver.differsFromFile };
+  }
+
+  async extractPages(): Promise<void> {
+    const open = await this.openPdf();
+    if (open) await showExtraction(open);
   }
 
   focus(): void {

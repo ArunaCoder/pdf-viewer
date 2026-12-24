@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Emitter as _, Runtime};
 
+use crate::assembly::ChosenFiles;
 use crate::bookmarks::BookmarkFile;
 use crate::closing::Closing;
 use crate::documents::{DocumentId, Documents, display_name};
@@ -65,6 +66,8 @@ impl<R: Runtime> Page for AppHandle<R> {
 pub struct AppState {
     pub documents: Arc<Documents>,
     pub opened_copies: Arc<OpenedCopies>,
+    /// Os arquivos escolhidos para juntar e os que nasceram daqui.
+    pub chosen_files: Arc<ChosenFiles>,
     /// O que está por salvar, que segura o fechamento da janela.
     pub closing: Closing,
     recent: Arc<Mutex<RecentFiles>>,
@@ -86,6 +89,7 @@ impl AppState {
         Self {
             documents: Arc::default(),
             opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
+            chosen_files: Arc::default(),
             recent: Arc::new(Mutex::new(RecentFiles::new(config_dir.join("recent.json")))),
             bookmarks: Arc::new(Mutex::new(BookmarkFile::new(config_dir.join("bookmarks.json")))),
             settings: Arc::new(Mutex::new(SettingsFile::new(config_dir.join("settings.json")))),
@@ -337,6 +341,16 @@ mod tests {
         }
     }
 
+    impl AppState {
+        /// Espera as leituras em curso terminarem, sem se passar por uma página: a que estiver
+        /// ouvindo quando o documento abre é avisada, e a próxima não o põe mais à frente.
+        pub fn wait_for_readers(&self) {
+            while !self.inbox().opening.is_empty() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
     struct Bench {
         dir: tempfile::TempDir,
         state: AppState,
@@ -376,13 +390,6 @@ mod tests {
             }
         }
 
-        /// Espera, sem página ouvindo, as leituras em curso terminarem.
-        fn wait_for_readers(&self) {
-            while !self.state.inbox().opening.is_empty() {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        }
-
         fn session_names(&self) -> Result<Vec<String>, Box<dyn Error>> {
             let session = self.state.start_session()?;
             Ok(session.documents.into_iter().map(|info| info.name).collect())
@@ -416,7 +423,7 @@ mod tests {
             let path = bench.pdf(name)?;
             bench.state.open_in_background(&bench.page, vec![path]);
         }
-        bench.wait_for_readers();
+        bench.state.wait_for_readers();
         assert_eq!(bench.session_names()?, names);
         assert!(bench.notices.try_recv().is_err(), "sem página, nenhum aviso sai");
         Ok(())
@@ -434,7 +441,7 @@ mod tests {
         // Um arquivo que abre, e um que falha, enquanto a página troca.
         let paths = vec![bench.pdf("c.pdf")?, bench.dir.path().join("sumiu.pdf")];
         bench.state.open_in_background(&bench.page, paths);
-        bench.wait_for_readers();
+        bench.state.wait_for_readers();
 
         let session = bench.state.start_session()?;
         let names: Vec<&str> = session.documents.iter().map(|info| info.name.as_str()).collect();
@@ -505,7 +512,7 @@ mod tests {
         assert_eq!(again, first);
 
         bench.state.open_in_background(&bench.page, vec![path]);
-        bench.wait_for_readers();
+        bench.state.wait_for_readers();
         assert_eq!(bench.session_names()?, ["a.pdf"]);
         Ok(())
     }

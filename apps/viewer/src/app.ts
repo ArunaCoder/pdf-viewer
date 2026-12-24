@@ -35,6 +35,7 @@ import {
   startSession,
   toFailure,
 } from "./ipc";
+import { showJoin } from "./join-dialog";
 import { installLinkHint } from "./link-hint";
 import { OpeningNotice } from "./opening-notice";
 import { viewerLib } from "./pdfjs";
@@ -90,6 +91,8 @@ export class App {
     saveCopy: () => void this.active?.saver.saveCopy(),
     showInFolder: () => void this.showInFolder(),
     print: () => void this.active?.print(),
+    extractPages: () => void this.active?.extractPages(),
+    joinFiles: () => void this.joinFiles(),
     toggleFullscreen: () => void toggleFullscreen(),
   };
   private readonly closer = new WindowCloser<DocumentView>(
@@ -457,6 +460,11 @@ export class App {
     this.historyErased();
   }
 
+  /** Junta PDFs, a começar pelo que está na tela, se houver. */
+  private async joinFiles(): Promise<void> {
+    showJoin((await this.active?.openPdf()) ?? null);
+  }
+
   /** O que o Rust lembrava se foi, e com ele o que a tela ainda oferecia. */
   private historyErased(): void {
     this.dismissOffer?.();
@@ -476,6 +484,8 @@ export class App {
   /** O menu do app, que existe também sem documento aberto. */
   private showAppMenu(anchor: HTMLElement): void {
     showMenu(anchor, [
+      commandEntry("joinFiles", { icon: "merge", run: () => this.actions.joinFiles() }),
+      { separator: true },
       commandEntry("settings", { icon: "settings", run: () => this.showSettings() }),
       commandEntry("shortcuts", { icon: "keyboard", run: showShortcuts }),
       { separator: true },
@@ -597,6 +607,7 @@ export class App {
   /** O que cada comando que dispensa documento faz. */
   private readonly appCommands: Record<CommandsOf<"app">, () => void> = {
     open: () => this.actions.open(),
+    joinFiles: () => this.actions.joinFiles(),
     nextTab: () => this.cycle(1),
     previousTab: () => this.cycle(-1),
     nextArea: () => focusNextArea(this.mount, 1),
@@ -612,6 +623,7 @@ export class App {
       save: () => void this.actions.save(),
       saveCopy: () => this.actions.saveCopy(),
       print: () => this.actions.print(),
+      extractPages: () => this.actions.extractPages(),
       properties: (view) => void view.properties(),
       closeTab: (view) => void this.close(view),
       goToPage: () => this.toolbar.focusPage(),

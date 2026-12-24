@@ -19,6 +19,7 @@
 //! (`pdf-attachments`); aqui ficam o disco, os diálogos e o sistema.
 
 mod about;
+mod assembly;
 mod bookmarks;
 mod closing;
 mod documents;

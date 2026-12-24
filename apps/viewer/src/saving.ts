@@ -188,6 +188,11 @@ export class DocumentSaver {
     return this.pdf !== null && !this.host.untouched();
   }
 
+  /** Se o documento está na tela diferente do arquivo que o Rust leu ao abri-lo. */
+  get differsFromFile(): boolean {
+    return this.hasChanges || this.originalWasWritten;
+  }
+
   /**
    * O Ctrl+S: grava no arquivo original o que falta nele; sem isso a fazer, salva cópia.
    *
@@ -360,7 +365,7 @@ export class DocumentSaver {
 
   private async copy(): Promise<SaveOutcome> {
     // Sem alteração nenhuma, a cópia é a dos bytes que o Rust já tem.
-    const untouched = !this.hasChanges && !this.originalWasWritten;
+    const untouched = !this.differsFromFile;
     let written: { edited: Edited | null; result: SavedFile | null } | null;
     try {
       written = untouched

@@ -8,6 +8,7 @@ import type {
   Attachment,
   AttachmentListing,
   Bookmark,
+  ChosenFile,
   DocumentInfo,
   ReadingView,
   RecentEntry,
@@ -50,6 +51,8 @@ export interface FakeRecent {
 export interface LaunchOptions {
   documents?: FakeDocument[];
   recent?: FakeRecent[];
+  /** Os PDFs que a pessoa escolhe, de uma vez, no seletor de juntar. */
+  toJoin?: Array<{ name: string; bytes: Buffer }>;
   /** As preferências guardadas; as outras ficam no padrão. */
   settings?: SettingsChange;
   /** A imagem que a pessoa escolhe no seletor; sem ela, a pessoa desiste. */
@@ -89,6 +92,7 @@ interface MockSetup {
   /** Os documentos que vieram de um arquivo, e não de um anexo. */
   files: number[];
   recent: Array<RecentEntry & { state: RecentState; bookmarks: number }>;
+  toJoin: ChosenFile[];
   responses: Record<string, unknown>;
   failures: Record<string, string>;
   delays: Record<string, number>;
@@ -222,6 +226,13 @@ function installFakeRust(setup: MockSetup): void {
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
     save_document: () => ({ path: "C:\\Documentos\\original.pdf", original: true }),
     save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
+    pick_files_to_join: () => setup.toJoin,
+    chosen_file_bytes: async ({ fileId }) => {
+      const response = await fetch(`/__chosen/${String(fileId)}`);
+      if (!response.ok) throw { code: "file_not_found", message: "simulated failure" };
+      return response.arrayBuffer();
+    },
+    save_new_file: () => ({ path: "C:\\Documentos\\novo.pdf", id: 90 }),
     close_window: () => ({ state: "closed" }),
     list_signatures: ({ documentId }) => setup.signatures[Number(documentId)] ?? [],
     save_attachment: () => ({
@@ -340,6 +351,7 @@ export class ViewerApp {
   async launch({
     documents = [],
     recent = [],
+    toJoin = [],
     settings = {},
     front,
     interrupted = false,
@@ -367,13 +379,8 @@ export class ViewerApp {
     const signatures = Object.fromEntries(
       documents.map(({ signatures: found }, index) => [index + 1, found ?? []]),
     );
-    await this.page.route("**/__document/*", async (route) => {
-      const id = Number(new URL(route.request().url()).pathname.split("/").pop());
-      const found = documents[id - 1];
-      await route.fulfill(
-        found ? { body: found.bytes, contentType: "application/pdf" } : { status: 404 },
-      );
-    });
+    await this.serve("__document", (id) => documents[id - 1]);
+    await this.serve("__chosen", (id) => toJoin[id]);
     await this.page.route("**/__image", (route) => route.fulfill({ body: image }));
     await this.page.addInitScript(installFakeRust, {
       session: {
@@ -400,12 +407,27 @@ export class ViewerApp {
         state,
         bookmarks,
       })),
+      toJoin: toJoin.map(({ name, bytes }, id) => ({ id, name, size: bytes.length })),
       responses,
       failures,
       delays,
     });
     await this.page.goto("/");
     if (waitForPage) await this.waitForPage();
+  }
+
+  /** Põe os bytes dos PDFs do cenário em `/<folder>/<id>`, de onde o Rust simulado os lê. */
+  private async serve(
+    folder: string,
+    find: (id: number) => { bytes: Buffer } | undefined,
+  ): Promise<void> {
+    await this.page.route(`**/${folder}/*`, async (route) => {
+      const id = Number(new URL(route.request().url()).pathname.split("/").pop());
+      const found = find(id);
+      await route.fulfill(
+        found ? { body: found.bytes, contentType: "application/pdf" } : { status: 404 },
+      );
+    });
   }
 
   /** O Rust entrega o documento `name`, como na segunda instância e no arrastar. */
@@ -437,6 +459,12 @@ export class ViewerApp {
 
   tab(name: string) {
     return this.page.locator(".tab", { hasText: name });
+  }
+
+  /** O texto copiado. O Windows o devolve com a quebra de linha dele, que aqui é uma só. */
+  async clipboard(): Promise<string> {
+    const text = await this.page.evaluate(() => navigator.clipboard.readText());
+    return text.replaceAll("\r\n", "\n");
   }
 
   /** Os comandos que o webview pediu ao Rust, filtrados pelo nome. */

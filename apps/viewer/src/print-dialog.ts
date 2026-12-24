@@ -1,7 +1,7 @@
 // O diálogo de impressão: que páginas, em que folha, e a espera enquanto elas são desenhadas.
 
 import { el } from "./dom";
-import { labelOf, pageName } from "./page-labels";
+import { currentPageText, radio, radioOption, rangeInput, rangeProblem } from "./page-choice";
 import {
   describePositions,
   isPaperName,
@@ -44,12 +44,6 @@ export function explainDenied(name: string): Promise<void> {
   return closed;
 }
 
-function radio(group: string, value: string, checked: boolean): HTMLInputElement {
-  const input = el("input", { attrs: { type: "radio", name: group, value } });
-  input.checked = checked;
-  return input;
-}
-
 function select(
   options: ReadonlyArray<readonly [string, string]>,
   value: string,
@@ -58,7 +52,7 @@ function select(
   const node = el(
     "select",
     {
-      class: "input print-select",
+      class: "input form-select",
       attrs: label === undefined ? {} : { "aria-label": label },
     },
     options.map(([key, text]) => el("option", { text, attrs: { value: key } })),
@@ -73,27 +67,11 @@ export function optionsForm(
   lowOnly: boolean,
   onSubmit: (options: PrintOptions) => void,
 ): { root: HTMLFormElement; focus: () => void } {
-  const { current: currentPage, total, labels } = numbering;
-  const number = (page: number): string => labelOf(labels, page) ?? String(page);
+  const { total, labels } = numbering;
   const all = radio("print-pages", "all", true);
   const current = radio("print-pages", "current", false);
   const range = radio("print-pages", "range", false);
-  const rangeInput = el("input", {
-    class: "input print-range",
-    attrs: {
-      type: "text",
-      placeholder: "1-3, 7",
-      autocomplete: "off",
-      spellcheck: "false",
-      "aria-label": "Intervalo de páginas",
-      "aria-describedby": "print-error",
-    },
-    on: {
-      input: () => {
-        range.checked = true;
-      },
-    },
-  });
+  const typed = rangeInput(range, "print-error");
   const parity = select(
     [
       ["both", "Ímpares e pares"],
@@ -112,23 +90,16 @@ export function optionsForm(
   paper.addEventListener("input", () => {
     fit.checked = true;
   });
-  const summary = el("p", { class: "print-summary", attrs: { role: "status" } });
+  const summary = el("p", { class: "form-summary", attrs: { role: "status" } });
   const problem = el("p", { class: "field-error", attrs: { id: "print-error", role: "alert" } });
 
   const choice = (): { pages: number[] } | { message: string } => {
     const scope: PageScope = range.checked ? "range" : current.checked ? "current" : "all";
     const pages = selectPages(
-      { scope, range: rangeInput.value, parity: parity.value as PageParity },
+      { scope, range: typed.value, parity: parity.value as PageParity },
       numbering,
     );
-    if (pages === null) {
-      return {
-        message:
-          total === 1
-            ? `Este documento só tem a página ${number(1)}.`
-            : `Digite páginas de ${number(1)} a ${number(total)}, separadas por vírgula. O hífen marca uma faixa.`,
-      };
-    }
+    if (pages === null) return { message: rangeProblem(numbering) };
     if (pages.length === 0) {
       return {
         message: `Não há página ${parity.value === "odd" ? "ímpar" : "par"} para imprimir.`,
@@ -149,15 +120,15 @@ export function optionsForm(
     const chosen = choice();
     summary.textContent = summaryOf("pages" in chosen ? chosen.pages : []);
     problem.textContent = "";
-    rangeInput.removeAttribute("aria-invalid");
+    typed.removeAttribute("aria-invalid");
   };
   const submit = (): void => {
     const chosen = choice();
     if ("message" in chosen) {
       problem.textContent = chosen.message;
       if (range.checked) {
-        rangeInput.setAttribute("aria-invalid", "true");
-        rangeInput.focus();
+        typed.setAttribute("aria-invalid", "true");
+        typed.focus();
       }
       return;
     }
@@ -166,12 +137,10 @@ export function optionsForm(
     onSubmit({ pages: chosen.pages, paper: remembered.fit ? remembered.paper : null });
   };
 
-  const option = (input: HTMLInputElement, text: string): HTMLElement =>
-    el("label", { class: "print-option" }, [input, el("span", { text })]);
   const root = el(
     "form",
     {
-      class: "print-form",
+      class: "form",
       attrs: { id: "print-form", novalidate: "" },
       on: {
         input: refresh,
@@ -184,31 +153,26 @@ export function optionsForm(
     [
       lowOnly
         ? el("p", {
-            class: "print-notice",
+            class: "form-notice",
             text: `Quem criou este PDF só permite imprimir em baixa resolução: as páginas saem a ${LOW_RESOLUTION} pontos por polegada.`,
           })
         : null,
-      el("fieldset", { class: "print-group" }, [
+      el("fieldset", { class: "form-group" }, [
         el("legend", { text: "Páginas" }),
-        option(all, total === 1 ? "Todas (1 página)" : `Todas (${total} páginas)`),
-        option(
-          current,
-          number(currentPage) === String(currentPage)
-            ? `Página atual (${currentPage})`
-            : `Página atual: ${pageName(labels, currentPage, total)}`,
-        ),
-        el("div", { class: "print-row" }, [option(range, "Intervalo"), rangeInput]),
-        el("label", { class: "print-row" }, [el("span", { text: "Quais delas" }), parity]),
+        radioOption(all, total === 1 ? "Todas (1 página)" : `Todas (${total} páginas)`),
+        radioOption(current, currentPageText(numbering)),
+        el("div", { class: "form-row" }, [radioOption(range, "Intervalo"), typed]),
+        el("label", { class: "form-row" }, [el("span", { text: "Quais delas" }), parity]),
         problem,
       ]),
-      el("fieldset", { class: "print-group" }, [
+      el("fieldset", { class: "form-group" }, [
         el("legend", { text: "Tamanho" }),
-        el("div", { class: "print-row" }, [option(fit, "Ajustar à folha"), paper]),
-        option(actual, "Tamanho real de cada página"),
+        el("div", { class: "form-row" }, [radioOption(fit, "Ajustar à folha"), paper]),
+        radioOption(actual, "Tamanho real de cada página"),
       ]),
       summary,
       el("p", {
-        class: "print-hint",
+        class: "form-hint",
         text: "A folha gira sozinha para as páginas deitadas. Impressora, cópias e frente e verso ficam na próxima janela.",
       }),
     ],
