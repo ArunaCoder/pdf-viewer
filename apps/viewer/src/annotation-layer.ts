@@ -10,6 +10,8 @@ type LayerOptions = ConstructorParameters<typeof pdfjsLib.AnnotationLayer>[0];
 type RenderOptions = Parameters<pdfjsLib.AnnotationLayer["render"]>[0];
 
 interface AnnotationData {
+  id: string;
+  textContent?: string[] | null;
   annotationType: number;
   name?: unknown;
   creationDate?: unknown;
@@ -59,8 +61,18 @@ export class AnnotationLayer extends pdfjsLib.AnnotationLayer {
   }
 
   override render(options: RenderOptions): Promise<void> {
-    const annotations = (options.annotations as AnnotationData[]).map(presentable);
+    const annotations = (options.annotations as AnnotationData[])
+      .map(presentable)
+      .map((data) => this.current(data));
     return this.unmodified(() => super.render({ ...options, annotations }));
+  }
+
+  /**
+   * O campo que a pessoa já mudou, sem o texto que o arquivo desenha nele: a página redesenhada
+   * o mostraria no lugar do que ela escreveu.
+   */
+  private current(data: AnnotationData): AnnotationData {
+    return data.textContent && this.storage.has(data.id) ? { ...data, textContent: null } : data;
   }
 
   /**

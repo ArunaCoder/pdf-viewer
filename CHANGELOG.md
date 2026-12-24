@@ -10,6 +10,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Lista dos comentários do documento, com autor, data, trecho e respostas, e filtro.
 - Marcadores próprios nas páginas, com nome, guardados neste computador.
 - Formulários: preencher e salvar no próprio arquivo ou numa cópia, com pergunta antes de fechar sem salvar.
+- Formulários que calculam: o total se refaz quando se muda um campo, com número e data à brasileira, e vai para o arquivo e o papel. O valor que o campo não aceita volta ao anterior, com o motivo. Quando a conta não pôde ser feita, o app avisa. Pode ser desligado nas Configurações.
 - Impressão com escolha de páginas, folha e ajuste, com o que foi preenchido no papel.
 - Extrair páginas para um PDF novo e juntar vários PDFs num só, sem mudar os originais.
 - Muitas abas: a faixa rola, uma lista mostra todas, e elas mudam de lugar com o mouse ou o teclado. `Ctrl+Shift+T` reabre a que foi fechada, na mesma página.
@@ -40,12 +41,14 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Gravar nunca deixa um arquivo pela metade, nem passa por cima do que outro programa salvou no meio-tempo.
 - O anexo editado em outro programa não é apagado.
 - Várias abas com o mesmo formulário não se misturam mais.
+- O campo preenchido não volta a mostrar o texto antigo quando se rola para longe e se volta.
 
 ### Segurança
 
 - Anexos que executam código, imagens de disco e documentos do Office com macro não são entregues ao Windows; os de risco pedem confirmação.
 - A página que desenha o PDF só alcança o que usa, e não sai do app.
 - Abrir um PDF tem limite de tempo e de memória.
+- O código que um formulário traz só alcança os campos dele, corre isolado e com limite de tempo e de memória, e nunca ao abrir o documento.
 
 ## [0.1.0] - 2026-11-06
 

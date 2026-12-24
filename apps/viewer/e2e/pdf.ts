@@ -15,8 +15,26 @@ export interface Rect {
 /** Um link da página: para outra página do documento (base 1) ou para um endereço. */
 export type PageLink = { rect: Rect } & ({ page: number } | { url: string });
 
+/** O código de um campo, por momento em que ele roda. */
+export interface FieldScripts {
+  keystroke?: string;
+  validate?: string;
+  calculate?: string;
+  format?: string;
+}
+
 export type FormField = { name: string; rect: Rect } & (
-  | { kind: "text"; value?: string }
+  | {
+      kind: "text";
+      value?: string;
+      /** O texto que o arquivo desenha no campo, quando não é o próprio valor. */
+      drawn?: string;
+      readOnly?: boolean;
+      scripts?: FieldScripts;
+    }
+  | { kind: "check"; exportValue: string }
+  /** O botão que limpa o formulário. */
+  | { kind: "reset" }
   | { kind: "choice"; options: string[]; value: string }
   | { kind: "signature" }
 );
@@ -93,6 +111,12 @@ export interface PdfSpec {
   attachments?: string[];
   /** Traz uma camada que o próprio documento manda esconder. */
   hiddenLayer?: boolean;
+  /** O código que o documento traz para os campos usarem. */
+  scripts?: string[];
+  /** Se quem abre deve refazer o desenho dos campos, em vez de usar o do arquivo; por padrão, sim. */
+  needAppearances?: boolean;
+  /** Os campos calculados, pelo nome, na ordem em que as contas são feitas. */
+  calculationOrder?: string[];
   /** A senha que abre o documento. */
   password?: string;
   /** Além de pedir `password`, cifra de verdade os textos e os conteúdos, com AES-256. */
@@ -164,9 +188,43 @@ function pageContent(lines: string[], height: number): string {
   return `BT /F1 12 Tf 18 TL 60 ${height - 70} Td\n${body}\nET`;
 }
 
-function fieldBody(field: FormField, page: number): string {
+function additionalActions(scripts: FieldScripts): string {
+  const { keystroke, validate, calculate, format } = scripts;
+  const actions = Object.entries({ K: keystroke, V: validate, C: calculate, F: format }).flatMap(
+    ([key, code]) =>
+      code === undefined ? [] : [`/${key} << /S /JavaScript /JS ${literal(code)} >>`],
+  );
+  return `/AA << ${actions.join(" ")} >>`;
+}
+
+/** O desenho de um campo ou de um botão. */
+function appearance(table: ObjectTable, { width, height }: Rect, content: string): string {
+  const box = `/Type /XObject /Subtype /Form /BBox [0 0 ${width} ${height}]`;
+  return `${table.add(stream(content, box))} 0 R`;
+}
+
+function textBody(table: ObjectTable, field: FormField & { kind: "text" }): string {
+  const { value = "", drawn, readOnly, scripts, rect } = field;
+  const text = `/Tx BMC q BT /F1 12 Tf 0 g 2 6 Td ${literal(drawn ?? "")} Tj ET Q EMC`;
+  return [
+    `/FT /Tx /V ${literal(value)}`,
+    readOnly ? "/Ff 1" : "",
+    scripts ? additionalActions(scripts) : "",
+    drawn === undefined ? "" : `/AP << /N ${appearance(table, rect, text)} >>`,
+  ].join(" ");
+}
+
+function fieldBody(table: ObjectTable, field: FormField, page: number): string {
   const base = `/Type /Annot /Subtype /Widget /F 4 /P ${page} 0 R /T ${literal(field.name)} /Rect ${rectangle(field.rect)} /DA (/F1 12 Tf 0 g)`;
-  if (field.kind === "text") return `<< ${base} /FT /Tx /V ${literal(field.value ?? "")} >>`;
+  if (field.kind === "text") return `<< ${base} ${textBody(table, field)} >>`;
+  if (field.kind === "check") {
+    const { exportValue, rect } = field;
+    const on = appearance(table, rect, "q 0 g 4 4 12 12 re f Q");
+    return `<< ${base} /FT /Btn /V /Off /AS /Off /AP << /N << /${exportValue} ${on} /Off ${appearance(table, rect, "")} >> >> >>`;
+  }
+  if (field.kind === "reset") {
+    return `<< ${base} /FT /Btn /Ff 65536 /MK << /CA (Limpar) /BG [0.8] >> /A << /S /ResetForm >> >>`;
+  }
   if (field.kind === "signature") {
     return `<< ${base} /FT /Sig /V << /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <00> >> >>`;
   }
@@ -189,12 +247,20 @@ function embeddedFile(table: ObjectTable, name: string): number {
 function documentEntries(table: ObjectTable, spec: PdfSpec): string[] {
   const parts: string[] = [];
   if (spec.pageLabels) parts.push(`/PageLabels ${spec.pageLabels}`);
+  const names: string[] = [];
   if (spec.attachments) {
-    const names = spec.attachments.map(
+    const files = spec.attachments.map(
       (name) => `${literal(name)} ${embeddedFile(table, name)} 0 R`,
     );
-    parts.push(`/Names << /EmbeddedFiles << /Names [${names.join(" ")}] >> >>`);
+    names.push(`/EmbeddedFiles << /Names [${files.join(" ")}] >>`);
   }
+  if (spec.scripts) {
+    const codes = spec.scripts.map(
+      (code, index) => `(codigo${index}) << /S /JavaScript /JS ${literal(code)} >>`,
+    );
+    names.push(`/JavaScript << /Names [${codes.join(" ")}] >>`);
+  }
+  if (names.length > 0) parts.push(`/Names << ${names.join(" ")} >>`);
   if (spec.hiddenLayer) {
     const layer = table.add("<< /Type /OCG /Name (Rascunho) >>");
     parts.push(`/OCProperties << /OCGs [${layer} 0 R] /D << /OFF [${layer} 0 R] >> >>`);
@@ -328,7 +394,7 @@ export function buildPdf(spec: PdfSpec): Buffer {
     const content = table.add(
       stream(painted ? `q ${width} 0 0 ${height} 0 0 cm /Photo Do Q\n${text}` : text),
     );
-    const fields = (page.fields ?? []).map((field) => table.add(fieldBody(field, own)));
+    const fields = (page.fields ?? []).map((field) => table.add(fieldBody(table, field, own)));
     fieldIds.push(...fields);
     const annotations = [
       ...fields,
@@ -361,11 +427,15 @@ export function buildPdf(spec: PdfSpec): Buffer {
   }
   if (fieldIds.length > 0) {
     const refs = fieldIds.map((id) => `${id} 0 R`).join(" ");
+    const fieldNames = spec.pages.flatMap(({ fields = [] }) => fields.map(({ name }) => name));
+    const order = (spec.calculationOrder ?? [])
+      .map((name) => `${fieldIds[fieldNames.indexOf(name)]} 0 R`)
+      .join(" ");
     const isSigned = spec.pages.some((page) =>
       page.fields?.some(({ kind }) => kind === "signature"),
     );
     parts.push(
-      `/AcroForm << /NeedAppearances true /SigFlags ${isSigned ? 3 : 0}/DA (/F1 12 Tf 0 g) /DR << /Font << /F1 ${font} 0 R >> >> /Fields [${refs}] >>`,
+      `/AcroForm << /NeedAppearances ${spec.needAppearances ?? true} /SigFlags ${isSigned ? 3 : 0}/DA (/F1 12 Tf 0 g) /DR << /Font << /F1 ${font} 0 R >> >> /Fields [${refs}] /CO [${order}] >>`,
     );
   }
   table.set(catalog, `<< ${parts.join(" ")} >>`);

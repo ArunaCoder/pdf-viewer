@@ -1,7 +1,8 @@
-/* ── Faixa do documento assinado ─────────────────────────────────────────── */
+/* ── Faixas de aviso do documento ────────────────────────────────────────── */
 
 .notices {
   grid-row: 1;
+  min-width: 0;
 }
 
 .notice {
@@ -16,6 +17,10 @@
 .notice-icon {
   display: grid;
   color: var(--accent-text);
+}
+
+.notice-icon.attention {
+  color: var(--warning);
 }
 
 .notice-text {

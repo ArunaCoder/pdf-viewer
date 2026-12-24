@@ -163,6 +163,12 @@ function lockedVersion(name: string): string {
   return version;
 }
 
+/** O que o pdf.js traz sem o arquivo de licença, e o arquivo em que ela está. */
+const PDFJS_TEXT_ELSEWHERE = [
+  { title: "QuickJS", file: "quickjs.txt" },
+  { title: "pdf.js.quickjs", file: "quickjs-pdfjs.txt" },
+];
+
 /** O que vem dentro do pdf.js, cada parte com o arquivo de licença que ele traz. */
 function pdfjsResources(): Array<{ title: string; text: string }> {
   const root = join(modules, "pdfjs-dist");
@@ -203,6 +209,7 @@ function render(): string {
     sections.set(key, section);
   };
   for (const { title, text } of pdfjsResources()) add(title, text);
+  for (const { title, file } of PDFJS_TEXT_ELSEWHERE) add(title, read(join(texts, file)));
   const vite = read(join(modules, "vite/LICENSE.md")).split("# Licenses of bundled")[0] ?? "";
   add(`Vite ${lockedVersion("vite")}`, vite.trim());
   add("NSIS", read(join(texts, "nsis.txt")));
@@ -221,12 +228,16 @@ está no programa instalado; depois, os textos das licenças.`,
     `O pdf.js traz dentro dele o Fluent (Apache-2.0, https://github.com/projectfluent/fluent.js) e os
 recursos das pastas cmaps, standard_fonts, wasm e iccs, com as licenças impressas adiante. As
 fontes Liberation estão sob a GPL-2.0, com exceção para os documentos que as usam, e o
-código-fonte delas está em https://github.com/liberationfonts/liberation-1.7-fonts.
+código-fonte delas está em https://github.com/liberationfonts/liberation-1.7-fonts. O
+interpretador dos cálculos de formulário é o QuickJS (MIT, https://github.com/bellard/quickjs),
+na forma que a Mozilla lhe dá (MIT, https://github.com/mozilla/pdf.js.quickjs).
 
-O Violeta PDF altera um arquivo do pdf.js: em pdf.worker.min.mjs, a contagem das páginas de um
-PDF danificado segue adiante depois da página que não se lê, em vez de parar nela. O começo do
-arquivo alterado diz isso, e a mudança está em apps/viewer/vite.config.ts, no repositório do
-Violeta PDF (https://github.com/ArunaCoder/pdf-viewer).
+O Violeta PDF altera dois arquivos do pdf.js. Em pdf.worker.min.mjs, a contagem das páginas de um
+PDF danificado segue adiante depois da página que não se lê, em vez de parar nela, e o número de
+um campo sem desenho sai no formato do campo. Em pdf.sandbox.mjs, os cálculos de formulário leem,
+conferem e escrevem número e data à brasileira. O começo de cada arquivo alterado diz isso, e as
+mudanças estão em apps/viewer/vite.config.ts e apps/viewer/scripts/pdfjs-sandbox.ts, no
+repositório do Violeta PDF (https://github.com/ArunaCoder/pdf-viewer).
 
 O programa que monta estes arquivos, o Vite, deixa neles um trecho seu.`,
     "2. O QUE ESTÁ NO EXECUTÁVEL",
