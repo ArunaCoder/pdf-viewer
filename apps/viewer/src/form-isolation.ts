@@ -16,6 +16,18 @@ const SET_ASIDE = "data-other-element-id";
 
 const areas = new Set<HTMLElement>();
 
+/** O elemento do campo `id` em `root`; `null` se a página dele não está desenhada. */
+export function fieldElement(root: HTMLElement, id: string): Element | null {
+  const name = CSS.escape(id);
+  return root.querySelector(`[${FOUND_BY}="${name}"], [${SET_ASIDE}="${name}"]`);
+}
+
+/** O número do campo que `target` é; `null` se não é um. */
+export function fieldId(target: EventTarget | null): string | null {
+  if (!(target instanceof Element)) return null;
+  return target.getAttribute(FOUND_BY) ?? target.getAttribute(SET_ASIDE);
+}
+
 function rename(area: HTMLElement, from: string, to: string): void {
   for (const field of area.querySelectorAll(`[${from}]`)) {
     field.setAttribute(to, field.getAttribute(from) ?? "");

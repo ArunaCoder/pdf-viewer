@@ -18,6 +18,7 @@ import { hasText } from "./document-text";
 import { el } from "./dom";
 import { showExtraction } from "./extract-dialog";
 import { Foreground } from "./foreground";
+import { FormCalculator } from "./form-calculation";
 import { type FormArea, formArea } from "./form-isolation";
 import { formatBytes } from "./format";
 import { Gestures } from "./gestures";
@@ -120,6 +121,7 @@ export class DocumentView {
   readonly annotator: Annotator;
   private readonly container: HTMLDivElement;
   private readonly area: FormArea;
+  private readonly calculator: FormCalculator;
   private readonly eventBus: EventBus;
   private readonly linkService: PDFLinkService;
   private readonly search: DocumentFind;
@@ -223,7 +225,7 @@ export class DocumentView {
       },
       written: () => this.loadSignatures(),
       signed: () => this.signedState(),
-      finishEditing: () => this.annotator.finish(),
+      finishEditing: () => this.finishEditing(),
       untouched: () => this.annotator.isPristine(),
     });
     const viewerElement = el("div", { class: "pdfViewer" });
@@ -255,10 +257,15 @@ export class DocumentView {
       () => this.setDrawer(false),
     );
     this.area = formArea([this.container, this.loadingNote]);
+    this.calculator = new FormCalculator(this.area.root, {
+      enabled: () => settings().forms.calculate,
+      signed: () => this.signedState(),
+      undone: () => this.saver.undone(),
+    });
     this.root = el("section", { class: "workspace", dataset: { doc: String(info.id) } }, [
       this.sidebarSlot,
       el("div", { class: "viewer-wrap" }, [
-        this.signatureNotice.root,
+        el("div", { class: "notices" }, [this.signatureNotice.root, this.calculator.notice.root]),
         this.annotationBar.root,
         this.area.root,
         this.announcer,
@@ -374,6 +381,7 @@ export class DocumentView {
       }
       this.pdf = pdf;
       this.saver.attach(pdf);
+      this.calculator.attach(pdf);
       if (wishes.page !== null) this.memory.startAt(wishes.page);
       this.state.spreadMode = wishes.spreadMode ?? this.state.spreadMode;
       watchPageFailures(pdf, this.viewer, this.eventBus);
@@ -860,6 +868,17 @@ export class DocumentView {
     if (byKeyboard && this.state.annotating) this.annotationBar.focus();
   }
 
+  /**
+   * Põe no documento o que ainda se escreve ou desenha nele, e os totais que dependem disso;
+   * `null` quando não sobra nada a esperar.
+   */
+  private finishEditing(): Promise<void> | null {
+    const editing = [this.annotator.finish(), this.calculator.finish()].filter(
+      (one) => one !== null,
+    );
+    return editing.length === 0 ? null : Promise.all(editing).then(() => undefined);
+  }
+
   private closeAnnotations(): void {
     this.focus();
     this.annotator.close();
@@ -952,7 +971,7 @@ export class DocumentView {
 
   async print(): Promise<void> {
     if (!this.pdf) return;
-    await this.annotator.finish();
+    await this.finishEditing();
     const { page, rotation } = this.state;
     const { pdf, info, pageLabels: labels } = this;
     await printDocument({ pdf, name: info.name, page, labels, rotation });
@@ -963,7 +982,7 @@ export class DocumentView {
    * desenhando; `null` antes de ele carregar.
    */
   async openPdf(): Promise<OpenPdf | null> {
-    await this.annotator.finish();
+    await this.finishEditing();
     const { pdf, info, password, saver, pageLabels: labels } = this;
     const { page } = this.state;
     return pdf && { pdf, info, password, page, labels, isEdited: () => saver.differsFromFile };
@@ -992,6 +1011,7 @@ export class DocumentView {
     this.dismissNotice?.();
     this.root.remove();
     this.area.destroy();
+    this.calculator.destroy();
     this.fit.destroy();
     this.gestures.destroy();
     this.bookmarks.destroy();

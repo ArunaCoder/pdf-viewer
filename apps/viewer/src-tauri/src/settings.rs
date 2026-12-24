@@ -32,6 +32,7 @@ pub struct Settings {
     pub appearance: Appearance,
     pub reading: Reading,
     pub attachments: Attachments,
+    pub forms: Forms,
     pub annotation: Annotation,
     pub privacy: Privacy,
     pub links: Links,
@@ -161,6 +162,21 @@ pub struct Attachments {
 impl Default for Attachments {
     fn default() -> Self {
         Self { notice: true }
+    }
+}
+
+/// Os formulários preenchidos na tela.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Forms {
+    /// Se fazem as contas que o PDF traz. Nasce ligado porque o código roda isolado, e um total
+    /// que não se refaz vai errado para quem recebe o formulário.
+    pub calculate: bool,
+}
+
+impl Default for Forms {
+    fn default() -> Self {
+        Self { calculate: true }
     }
 }
 
@@ -609,6 +625,7 @@ mod tests {
             r##"{"appearance":{"theme":"system","sidebarWidth":248},
                 "reading":{"zoom":"auto","scrollMode":"vertical","spreadMode":"none","sidebar":true,"nightMode":false},
                 "attachments":{"notice":true},
+                "forms":{"calculate":true},
                 "annotation":{"author":"","highlightColor":"#ffec5c","highlightSize":12,"textColor":"#000000","textSize":14,"drawingColor":"#d41111","drawingSize":3,"drawingOpacity":100},
                 "privacy":{"rememberDocuments":true,"resumeReading":true,"restoreTabs":true},
                 "links":{"trustedSites":[]},
