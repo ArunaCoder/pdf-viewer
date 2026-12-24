@@ -20,7 +20,7 @@ test("as miniaturas que saem de vista devolvem a memória", async ({ app }) => {
 test("arrastar a lista até o fim não deixa uma fila de miniaturas para trás", async ({ app }) => {
   await app.launch({ documents: [{ name: "longo.pdf", bytes: textPdf("Longo", 300) }] });
   await expect(thumb(app, 1).locator("canvas")).toBeVisible();
-  await app.workspace.locator(".sidebar-body").evaluate(async (element) => {
+  await app.workspace.locator(".sidebar-panel:visible").evaluate(async (element) => {
     for (let top = 0; top < element.scrollHeight; top += 1500) {
       element.scrollTo(0, top);
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -86,6 +86,18 @@ test("as miniaturas giram com o documento e conservam a proporção da página",
   expect(await ratio()).toBeCloseTo(595 / 842, 1);
   await app.page.keyboard.press("Control+r");
   await expect.poll(ratio).toBeCloseTo(842 / 595, 1);
+});
+
+test("as setas trocam a seção da barra, e o Tab entra no conteúdo dela", async ({ app }) => {
+  const bytes = textPdf("Manual", 3, { outline: [{ title: "Introdução", page: 1 }] });
+  await app.launch({ documents: [{ name: "manual.pdf", bytes }] });
+  await app.page.getByRole("tab", { name: "Páginas" }).focus();
+  await app.page.keyboard.press("ArrowRight");
+  await expect(app.page.getByRole("tab", { name: "Sumário" })).toBeFocused();
+  await expect(app.page.getByRole("tabpanel", { name: "Sumário" })).toBeVisible();
+  await expect(thumbs(app)).toBeHidden();
+  await app.page.keyboard.press("Tab");
+  await expect(app.page.getByRole("treeitem", { name: "Introdução" })).toBeFocused();
 });
 
 test("o Enter na seta do sumário abre o item, sem sair da página", async ({ app }) => {
