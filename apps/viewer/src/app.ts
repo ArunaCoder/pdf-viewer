@@ -202,7 +202,7 @@ export class App {
 
   private activate(view: DocumentView | null): void {
     this.active = view;
-    for (const v of this.views) v.root.classList.toggle("active", v === view);
+    for (const v of this.views) v.setActive(v === view);
     this.toolbar.bind(view);
     view?.focus();
     void this.refresh();
@@ -489,6 +489,8 @@ export class App {
       goToPage: () => this.toolbar.focusPage(),
       back: (view) => view.goBack(),
       forward: (view) => view.goForward(),
+      annotate: (view) => view.toggleAnnotations({ byKeyboard: true }),
+      highlight: (view) => view.highlight(),
       find: () => this.toolbar.focusSearch(),
       findNext: () => this.toolbar.findNext(false),
       findPrevious: () => this.toolbar.findNext(true),
@@ -522,6 +524,8 @@ export class App {
     scrollRight: (view) => scroll(view, "scrollRight"),
     scrollLeft: (view) => scroll(view, "scrollLeft"),
     selectAll: (view) => void view.selectAll(),
+    undo: (view) => view.annotator.undo(),
+    redo: (view) => view.annotator.redo(),
   };
 
   private onKey(event: KeyboardEvent): void {
@@ -532,7 +536,11 @@ export class App {
       if (BLOCKED_KEYS.has(combo)) event.preventDefault();
     } else if (isCommandOf(id, "reading")) {
       // Quem já tratou a tecla — uma lista, um menu, uma caixa do pdf.js — fica com ela.
-      const taken = event.defaultPrevented || hasLayer() || focusOwnsKey(event.target, combo);
+      const taken =
+        event.defaultPrevented ||
+        hasLayer() ||
+        focusOwnsKey(event.target, combo) ||
+        this.active?.annotator.ownsKey(event) === true;
       if (!taken && this.read(id)) event.preventDefault();
     } else {
       // Mesmo quando não há o que fazer, a tecla não chega ao navegador: ele imprimiria,

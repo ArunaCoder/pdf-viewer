@@ -4,6 +4,10 @@
 // Um ouvinte só, na janela, decide o menu pelo lugar clicado. Onde não há o que oferecer, o
 // clique não faz nada.
 
+import { askComment } from "./annotation-dialogs";
+import { COLORS, chosenStyle } from "./annotation-style";
+import type { AnnotationTarget } from "./annotation-target";
+import { shortcutText } from "./commands";
 import type { DocumentView } from "./document-view";
 import { commandEntry, type MenuEntry, type MenuPoint, showMenu, toast } from "./ui";
 
@@ -47,7 +51,10 @@ function entriesFor(target: Element, pointer: MenuPoint | null, host: ContextHos
   if (!view?.state.loaded || !target.closest(".viewer-container")) {
     return selected === "" ? [] : [copyEntry(true)];
   }
-  if (selected !== "") return selectionEntries(selected, host);
+  if (selected !== "") return [...selectionEntries(selected, host), ...highlightEntries(view)];
+  const point = pointer ?? besideFocus(target);
+  const annotation = view.annotator.at(point.x, point.y);
+  if (annotation && view.annotator.state.allowed) return annotationEntries(view, annotation);
   const link = target.closest("a[href]");
   if (link instanceof HTMLAnchorElement) return linkEntries(link);
   return pageEntries(view);
@@ -80,6 +87,57 @@ function selectionEntries(selected: string, host: ContextHost): MenuEntry[] {
       run: () => host.search(query),
     },
   ];
+}
+
+/** Realçar o trecho, na cor que se quiser; a usada por último é a do atalho. */
+function highlightEntries({ annotator }: DocumentView): MenuEntry[] {
+  if (!annotator.state.allowed || !annotator.hasTextSelection) return [];
+  const last = chosenStyle("highlight").color;
+  return [
+    { separator: true },
+    { heading: "Realçar" },
+    ...COLORS.highlight.map(({ name, value }) => ({
+      label: name,
+      swatch: value,
+      ...(value === last ? { shortcut: shortcutText("highlight") } : {}),
+      run: () => void annotator.highlight(value),
+    })),
+  ];
+}
+
+function annotationEntries({ annotator }: DocumentView, target: AnnotationTarget): MenuEntry[] {
+  const entries: MenuEntry[] = [
+    {
+      label: target.kind === "text" ? "Editar texto" : "Selecionar",
+      icon: target.kind === "text" ? "text" : "cursor",
+      run: () => void annotator.edit(target),
+    },
+    ...(target.kind === "text" ? [] : [commentEntry(annotator, target)]),
+    { label: "Apagar", icon: "trash", run: () => void annotator.removeAt(target) },
+  ];
+  if (target.kind !== "highlight") return entries;
+  return [
+    ...entries,
+    { separator: true },
+    { heading: "Cor do realce" },
+    ...COLORS.highlight.map(({ name, value }) => ({
+      label: name,
+      swatch: value,
+      checked: target.color === value,
+      run: () => void annotator.recolor(target, value),
+    })),
+  ];
+}
+
+function commentEntry(annotator: DocumentView["annotator"], target: AnnotationTarget): MenuEntry {
+  return {
+    label: target.comment === "" ? "Comentar…" : "Editar comentário…",
+    icon: "comment",
+    run: () =>
+      void askComment(target.comment).then((text) => {
+        if (text !== null && text !== target.comment) void annotator.comment(target, text);
+      }),
+  };
 }
 
 function linkEntries(link: HTMLAnchorElement): MenuEntry[] {
@@ -121,6 +179,12 @@ function pageEntries(view: DocumentView): MenuEntry[] {
     commandEntry("rotateRight", { icon: "rotate-cw", run: () => view.rotate(90) }),
     commandEntry("rotateLeft", { icon: "rotate-ccw", run: () => view.rotate(-90) }),
     { separator: true },
+    commandEntry("annotate", {
+      icon: "highlighter",
+      kind: "toggle",
+      checked: view.state.annotating,
+      run: () => view.toggleAnnotations(),
+    }),
     commandEntry("print", { icon: "printer", run: () => void view.print() }),
     commandEntry("properties", { icon: "info", run: () => void view.properties() }),
   ];

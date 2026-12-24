@@ -38,6 +38,8 @@ export interface FakeRecent {
 export interface LaunchOptions {
   documents?: FakeDocument[];
   recent?: FakeRecent[];
+  /** A imagem que a pessoa escolhe no seletor; sem ela, a pessoa desiste. */
+  image?: Buffer;
   /** Respostas fixas por comando, que vencem as da bancada. */
   responses?: Record<string, unknown>;
   /** Comandos que falham, com o código do erro. */
@@ -114,6 +116,7 @@ function installFakeRust(setup: MockSetup): void {
     list_attachments: ({ documentId }) => setup.listings[Number(documentId)] ?? setup.emptyListing,
     attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
     verify_attachment: () => ({ status: "not_declared" }),
+    pick_image: async () => (await fetch("/__image")).arrayBuffer(),
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
     save_document: () => ({ path: "C:\\Documentos\\original.pdf" }),
     save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
@@ -231,6 +234,7 @@ export class ViewerApp {
     responses = {},
     failures = {},
     delays = {},
+    image = Buffer.alloc(0),
     waitForPage = documents.some(({ later }) => !later),
   }: LaunchOptions = {}): Promise<void> {
     this.infos = documents.map(({ name, bytes, fromAttachment }, index) => ({
@@ -254,6 +258,7 @@ export class ViewerApp {
         found ? { body: found.bytes, contentType: "application/pdf" } : { status: 404 },
       );
     });
+    await this.page.route("**/__image", (route) => route.fulfill({ body: image }));
     await this.page.addInitScript(installFakeRust, {
       session: { documents: opened, failed: [], opening: [] },
       listings,

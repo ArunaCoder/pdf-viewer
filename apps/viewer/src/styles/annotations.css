@@ -1,0 +1,154 @@
+/* ── Barra de anotação ───────────────────────────────────────────────────── */
+
+.annotation-bar {
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  min-width: 0;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+  container-type: inline-size;
+}
+
+.annotation-bar[aria-busy="true"] ~ .viewer-area {
+  cursor: progress;
+}
+
+.annotation-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+.annotation-style {
+  gap: var(--space-1) var(--space-4);
+}
+
+.annotation-end {
+  margin-left: auto;
+}
+
+/* Sem lugar para os nomes, ficam os ícones; o nome continua na dica e no leitor de tela. */
+@container (max-width: 1020px) {
+  .annotation-tool span {
+    display: none;
+  }
+
+  .annotation-tool {
+    padding-inline: var(--space-2);
+  }
+}
+
+.swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch,
+.swatch-other {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid var(--surface-1);
+  border-radius: var(--radius-pill);
+  outline: 1px solid var(--control-border);
+  cursor: pointer;
+}
+
+.swatch {
+  background: var(--swatch);
+}
+
+/* A cor que não está na paleta: a do sistema, com o arco-íris de quem abre um seletor. */
+.swatch-other {
+  overflow: hidden;
+  appearance: none;
+  background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red);
+}
+
+.swatch-other::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.swatch-other::-webkit-color-swatch {
+  border: 0;
+  opacity: 0;
+}
+
+.swatch-other.active::-webkit-color-swatch {
+  opacity: 1;
+}
+
+.swatch[aria-pressed="true"],
+.swatch-other.active {
+  outline: 2px solid var(--accent-ring);
+}
+
+.swatch:focus-visible,
+.swatch-other:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+
+.slider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.slider input {
+  width: 96px;
+  accent-color: var(--accent-ring);
+}
+
+.slider-value {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-swatch {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  background: var(--swatch);
+}
+
+.comment-field {
+  height: auto;
+  min-height: 120px;
+  padding-block: var(--space-2);
+  resize: vertical;
+  line-height: 1.5;
+}
+
+/* O que só o leitor de tela recebe. */
+.offscreen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── As anotações na página ──────────────────────────────────────────────── */
+
+/* A barra de anotação já tem a cor e o apagar do que está selecionado, e o menu também. */
+.viewer-container .annotationEditorLayer .editToolbar {
+  display: none;
+}
+
+.viewer-container .annotationEditorLayer {
+  --outline-color: var(--violet-600);
+  --hover-outline-color: var(--violet-400);
+}

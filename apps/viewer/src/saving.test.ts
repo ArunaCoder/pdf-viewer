@@ -29,13 +29,11 @@ class FakePdf implements EditablePdf {
   };
 
   constructor() {
-    const values = this.values;
-    this.annotationStorage = {
-      get size() {
-        return values.size;
-      },
-      resetModified: () => this.reset(),
-    };
+    this.annotationStorage = { resetModified: () => this.reset() };
+  }
+
+  get size(): number {
+    return this.values.size;
   }
 
   fill(field: string, value: string): void {
@@ -66,9 +64,15 @@ class FakePdf implements EditablePdf {
 
 function setup(path: string | null = "C:\\Documentos\\a.pdf", signed: SignedState = "unsigned") {
   const info: DocumentInfo = { id: 7, name: "a.pdf", size: 10, path, parentId: null };
-  const host = { changed: vi.fn(), written: vi.fn(), signed: () => Promise.resolve(signed) };
-  const saver = new DocumentSaver(info, host);
   const pdf = new FakePdf();
+  const host = {
+    changed: vi.fn(),
+    written: vi.fn(),
+    signed: () => Promise.resolve(signed),
+    finishEditing: vi.fn(),
+    untouched: () => pdf.size === 0,
+  };
+  const saver = new DocumentSaver(info, host);
   saver.attach(pdf);
   return { info, host, saver, pdf };
 }

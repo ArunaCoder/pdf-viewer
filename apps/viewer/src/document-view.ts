@@ -3,6 +3,9 @@
 // O pdf.js desenha e busca; o Rust lê os anexos. Os dois leem os mesmos bytes, e por isso
 // a senha que o usuário dá ao pdf.js é repassada ao Rust quando o painel pede a lista.
 
+import { AnnotationBar } from "./annotation-bar";
+import { HIGHLIGHT_COLORS } from "./annotation-style";
+import { Annotator } from "./annotations";
 import { AttachmentsPanel } from "./attachments";
 import { copyDocumentText } from "./copy";
 import { askPassword, showProperties } from "./dialogs";
@@ -65,6 +68,8 @@ export interface ViewState {
   modified: boolean;
   /** Se há o que salvar: alteração por salvar, ou que só está numa cópia. */
   canSave: boolean;
+  /** A barra de anotação está aberta. */
+  annotating: boolean;
   /** O documento tem assinatura digital que o app conseguiu ler. */
   signed: boolean;
   /** `false` quando o documento parece digitalizado; `null` enquanto não se sabe. */
@@ -83,6 +88,7 @@ export class DocumentView {
   readonly state: ViewState;
   readonly findOptions: FindOptions;
   readonly saver: DocumentSaver;
+  readonly annotator: Annotator;
   private readonly container: HTMLDivElement;
   private readonly eventBus: EventBus;
   private readonly linkService: PDFLinkService;
@@ -95,6 +101,9 @@ export class DocumentView {
   private readonly panel: AttachmentsPanel;
   private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
+  private readonly annotationBar: AnnotationBar;
+  /** Onde o pdf.js diz ao leitor de tela o que acabou de entrar na página. */
+  private readonly announcer = el("div", { class: "offscreen", attrs: { role: "status" } });
   private readonly signatureNotice = new SignatureNotice(() => void this.showSignatures());
   private signatures: Promise<SignatureReading> = Promise.resolve([]);
   private loadingTask: PDFDocumentLoadingTask | null = null;
@@ -144,6 +153,7 @@ export class DocumentView {
       attachmentsFailed: false,
       modified: false,
       canSave: false,
+      annotating: false,
       signed: false,
       hasText: null,
       find: this.search.state,
@@ -156,6 +166,8 @@ export class DocumentView {
       },
       written: () => this.loadSignatures(),
       signed: () => this.signedState(),
+      finishEditing: () => this.annotator.finish(),
+      untouched: () => this.annotator.isPristine(),
     });
     const viewerElement = el("div", { class: "pdfViewer" });
     this.container = el(
@@ -167,6 +179,17 @@ export class DocumentView {
       el("span", { class: "spinner" }),
       el("span", { text: `Abrindo ${info.name} · ${formatBytes(info.size)}` }),
     ]);
+    // A barra nasce antes de haver quem a atenda: o `Annotator` precisa do visualizador, e ele
+    // da página em que a barra está.
+    this.annotationBar = new AnnotationBar({
+      use: (tool) => this.annotator.use(tool),
+      setStyle: (change) => this.annotator.setStyle(change),
+      insertImage: () => this.annotator.insertImage(),
+      undo: () => this.annotator.undo(),
+      redo: () => this.annotator.redo(),
+      remove: () => this.annotator.remove(),
+      close: () => this.closeAnnotations(),
+    });
     this.panel = new AttachmentsPanel(
       { documentId: info.id, openDocument: (opened) => host.openDocument(opened) },
       () => this.setDrawer(false),
@@ -175,12 +198,15 @@ export class DocumentView {
       this.sidebarSlot,
       el("div", { class: "viewer-wrap" }, [
         this.signatureNotice.root,
+        this.annotationBar.root,
         el("div", { class: "viewer-area" }, [this.container, this.loadingNote]),
+        this.announcer,
       ]),
       this.panel.root,
     ]);
 
-    this.viewer = new viewerLib.PDFViewer({
+    // O `viewerAlert` falta nos tipos do pdf.js, e o literal passado direto seria recusado.
+    const options = {
       container: this.container,
       viewer: viewerElement,
       eventBus: this.eventBus,
@@ -188,9 +214,27 @@ export class DocumentView {
       findController: this.search.controller,
       imageResourcesPath: IMAGE_RESOURCES_PATH,
       l10n: this.l10n,
-    });
+      viewerAlert: this.announcer,
+      annotationEditorHighlightColors: HIGHLIGHT_COLORS,
+    };
+    this.viewer = new viewerLib.PDFViewer(options);
+    this.annotator = new Annotator(
+      this.eventBus,
+      this.viewer,
+      this.container,
+      {
+        name: info.name,
+        changed: () => this.renderAnnotations(),
+        touched: () => this.saver.touch(),
+        undone: () => this.saver.undone(),
+        quietly: (work) => this.saver.quietly(work),
+        focusDocument: () => this.focus(),
+      },
+      this.lifetime.signal,
+    );
     this.linkService.setViewer(this.viewer);
     void this.l10n.translate(this.container);
+    void this.l10n.translate(this.announcer);
     this.fit = new ViewportFit(this.container, this.viewer, () => this.state.scaleValue);
     this.gestures = new Gestures(this.container, this.viewer);
     this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
@@ -230,6 +274,7 @@ export class DocumentView {
       this.pdf = pdf;
       this.saver.attach(pdf);
       this.viewer.setDocument(pdf);
+      void this.annotator.attach(pdf);
       // A primeira página ilegível falha aqui, depois de o documento já ter sido aceito.
       this.viewer.pagesPromise?.catch((error: unknown) => {
         if (!this.destroyed) this.showLoadError(error);
@@ -513,6 +558,41 @@ export class DocumentView {
     this.search.clear();
   }
 
+  // ── Anotações ─────────────────────────────────────────────────────────────
+
+  /** Abre a barra de anotação ou a fecha; aberta pelo teclado, o foco vai para ela. */
+  toggleAnnotations({ byKeyboard = false } = {}): void {
+    if (this.state.annotating) {
+      this.closeAnnotations();
+      return;
+    }
+    void this.annotator.toggle();
+    if (byKeyboard && this.state.annotating) this.annotationBar.focus();
+  }
+
+  private closeAnnotations(): void {
+    this.focus();
+    this.annotator.close();
+  }
+
+  /** O atalho de realçar: a seleção, se houver, ou a ferramenta para fazê-la. */
+  highlight(): void {
+    if (this.annotator.hasTextSelection) void this.annotator.highlight();
+    else void this.annotator.use("highlight");
+  }
+
+  private renderAnnotations(): void {
+    this.state.annotating = this.annotator.state.tool !== null;
+    this.annotationBar.render(this.annotator.state, { textless: this.state.hasText === false });
+    this.host.changed(this);
+  }
+
+  /** A aba foi para a frente ou saiu dela. */
+  setActive(active: boolean): void {
+    this.root.classList.toggle("active", active);
+    this.annotator.setActive(active);
+  }
+
   /** Copia o texto do documento inteiro, inclusive o das páginas ainda não desenhadas. */
   async copyAll(): Promise<void> {
     if (this.pdf) await copyDocumentText(this.pdf, this.root);
@@ -573,6 +653,7 @@ export class DocumentView {
 
   async print(): Promise<void> {
     if (!this.pdf) return;
+    this.annotator.finish();
     const { page, rotation } = this.state;
     await printDocument({ pdf: this.pdf, name: this.info.name, page, rotation });
   }

@@ -41,6 +41,10 @@ export const COMMANDS = {
   scrollLeft: { label: "Rolar para a esquerda", scope: "reading", keys: ["arrowleft"] },
 
   selectAll: { label: "Selecionar tudo", scope: "reading", keys: ["ctrl+a"] },
+  annotate: { label: "Anotar", scope: "document", keys: ["ctrl+e"] },
+  highlight: { label: "Realçar", scope: "document", keys: ["ctrl+h"] },
+  undo: { label: "Desfazer", scope: "reading", keys: ["ctrl+z"] },
+  redo: { label: "Refazer", scope: "reading", keys: ["ctrl+y", "ctrl+shift+z"] },
   find: { label: "Buscar no documento", scope: "document", keys: ["ctrl+f"] },
   findNext: { label: "Próxima ocorrência", scope: "document", keys: ["f3"] },
   findPrevious: { label: "Ocorrência anterior", scope: "document", keys: ["shift+f3"] },
