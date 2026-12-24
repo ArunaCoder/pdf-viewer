@@ -84,6 +84,22 @@
   box-shadow: var(--shadow-page);
 }
 
+/* No lugar da página que não se conseguiu ler, o motivo (`page-failures.ts`). */
+.pdfViewer .page[data-failure]::after {
+  content: attr(data-failure);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  /* No alto da folha, que é o que se vê ao chegar a ela. */
+  place-content: start center;
+  padding: var(--space-7) var(--space-4);
+  color: var(--paper-muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  text-align: center;
+  overflow: hidden;
+}
+
 .pdfViewer .spread .page {
   margin-inline: var(--space-1);
 }

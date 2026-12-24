@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  describePositions,
   layoutSheet,
+  type Numbering,
   PAPERS,
   parsePageRange,
   printResolution,
@@ -9,39 +11,82 @@ import {
   sheetStyles,
 } from "./print-plan";
 
+/** Um documento sem números próprios. */
+const plain = (total: number, current = 1): Numbering => ({ total, current, labels: null });
+
 describe("intervalo de páginas", () => {
   it("lê páginas soltas e faixas, em ordem e sem repetir", () => {
-    expect(parsePageRange("1-3, 7", 10)).toEqual([1, 2, 3, 7]);
-    expect(parsePageRange("7; 2–3,3", 10)).toEqual([2, 3, 7]);
-    expect(parsePageRange(" 4 ", 10)).toEqual([4]);
-    expect(parsePageRange("1, ", 10)).toEqual([1]);
+    expect(parsePageRange("1-3, 7", plain(10))).toEqual([1, 2, 3, 7]);
+    expect(parsePageRange("7; 2–3,3", plain(10))).toEqual([2, 3, 7]);
+    expect(parsePageRange(" 4 ", plain(10))).toEqual([4]);
+    expect(parsePageRange("1, ", plain(10))).toEqual([1]);
   });
 
   it("completa a ponta vazia com o começo ou o fim do documento", () => {
-    expect(parsePageRange("8-", 10)).toEqual([8, 9, 10]);
-    expect(parsePageRange("-2", 10)).toEqual([1, 2]);
+    expect(parsePageRange("8-", plain(10))).toEqual([8, 9, 10]);
+    expect(parsePageRange("-2", plain(10))).toEqual([1, 2]);
   });
 
   it("recusa o que não entende e a página que não existe", () => {
     for (const text of ["", " , ", "-", "a", "1 3", "1-2-3", "0", "3-1", "11", "9-11", "1.5"]) {
-      expect(parsePageRange(text, 10), text).toBeNull();
+      expect(parsePageRange(text, plain(10)), text).toBeNull();
     }
-    expect(parsePageRange("1-99999999999999999999", 10)).toBeNull();
+    expect(parsePageRange("1-99999999999999999999", plain(10))).toBeNull();
+  });
+
+  it("os números são os do documento, e a posição vale para o que não é número dele", () => {
+    const book: Numbering = {
+      total: 7,
+      current: 1,
+      labels: ["i", "ii", "iii", "1", "2", "3", "A-1"],
+    };
+    expect(parsePageRange("2", book)).toEqual([5]);
+    expect(parsePageRange("1-3", book)).toEqual([4, 5, 6]);
+    expect(parsePageRange("ii-1, 3", book)).toEqual([2, 3, 4, 6]);
+    expect(parsePageRange("II", book)).toEqual([2]);
+    expect(parsePageRange("7", book)).toEqual([7]);
+    expect(parsePageRange("A-1", book)).toEqual([7]);
+    expect(parsePageRange("3-A-1", book)).toEqual([6, 7]);
+    expect(parsePageRange("-i", book)).toEqual([1]);
+    expect(parsePageRange("3-", book)).toEqual([6, 7]);
+    expect(parsePageRange("3-1", book)).toBeNull();
+    expect(parsePageRange("iv", book)).toBeNull();
+  });
+
+  it("na numeração que recomeça, vale a parte que se lê", () => {
+    const labels = ["1", "2", "3", "4", "1", "2", "3", "4"];
+    expect(parsePageRange("2-3", { total: 8, current: 1, labels })).toEqual([2, 3]);
+    expect(parsePageRange("2-3", { total: 8, current: 7, labels })).toEqual([6, 7]);
+    expect(parsePageRange("4-1", { total: 8, current: 1, labels })).toEqual([4, 5]);
   });
 });
 
 describe("escolha das páginas", () => {
   it("todas, só ímpares e só pares", () => {
-    expect(selectPages({ scope: "all", range: "", parity: "both" }, 1, 3)).toEqual([1, 2, 3]);
-    expect(selectPages({ scope: "all", range: "", parity: "odd" }, 1, 5)).toEqual([1, 3, 5]);
-    expect(selectPages({ scope: "all", range: "", parity: "even" }, 1, 5)).toEqual([2, 4]);
+    expect(selectPages({ scope: "all", range: "", parity: "both" }, plain(3, 1))).toEqual([
+      1, 2, 3,
+    ]);
+    expect(selectPages({ scope: "all", range: "", parity: "odd" }, plain(5, 1))).toEqual([1, 3, 5]);
+    expect(selectPages({ scope: "all", range: "", parity: "even" }, plain(5, 1))).toEqual([2, 4]);
   });
 
   it("a paridade vale dentro do intervalo, e não vale para a página atual", () => {
-    expect(selectPages({ scope: "range", range: "2-5", parity: "even" }, 1, 9)).toEqual([2, 4]);
-    expect(selectPages({ scope: "range", range: "3", parity: "even" }, 1, 9)).toEqual([]);
-    expect(selectPages({ scope: "current", range: "", parity: "even" }, 7, 9)).toEqual([7]);
-    expect(selectPages({ scope: "range", range: "x", parity: "odd" }, 1, 9)).toBeNull();
+    expect(selectPages({ scope: "range", range: "2-5", parity: "even" }, plain(9, 1))).toEqual([
+      2, 4,
+    ]);
+    expect(selectPages({ scope: "range", range: "3", parity: "even" }, plain(9, 1))).toEqual([]);
+    expect(selectPages({ scope: "current", range: "", parity: "even" }, plain(9, 7))).toEqual([7]);
+    expect(selectPages({ scope: "range", range: "x", parity: "odd" }, plain(9, 1))).toBeNull();
+  });
+});
+
+describe("posição das páginas em palavras", () => {
+  it("junta as seguidas e resume quando são muitas partes", () => {
+    expect(describePositions([])).toBe("");
+    expect(describePositions([5])).toBe("a 5ª");
+    expect(describePositions([4, 5, 6])).toBe("da 4ª à 6ª");
+    expect(describePositions([1, 2, 5, 7, 8])).toBe("da 1ª à 2ª, a 5ª e da 7ª à 8ª");
+    expect(describePositions([1, 3, 5, 7, 9, 11])).toBe("entre a 1ª e a 11ª");
   });
 });
 

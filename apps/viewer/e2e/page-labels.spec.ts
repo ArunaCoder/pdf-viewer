@@ -1,7 +1,7 @@
 import type { ViewerApp } from "./app";
 import { expect, test } from "./app";
 import { buildPdf, textPdf } from "./pdf";
-import { goToPage, pageField } from "./view";
+import { goToPage, pageField, settle } from "./view";
 
 const thumb = (app: ViewerApp, page: number) =>
   app.workspace.locator(`.thumb[data-page="${page}"]`);
@@ -46,4 +46,23 @@ test("o campo de página vai ao número do documento e, na falta dele, à posiç
   await goToPage(app, "xx");
   await expect(pageField(app)).toHaveAttribute("aria-invalid", "true");
   await expect(total, "sem sair do lugar").toHaveText("(4 de 6)");
+});
+
+test("Enter no campo de página, sem mudar o número, não sai do lugar", async ({ app }) => {
+  // Um contrato de quatro folhas e um anexo de outras quatro, que recomeça no 1.
+  const bytes = textPdf("Contrato", 8, { pageLabels: "<< /Nums [0 << /S /D >> 4 << /S /D >>] >>" });
+  await app.launch({ documents: [{ name: "contrato.pdf", bytes }] });
+  const total = app.page.locator(".page-total");
+  await goToPage(app, "7");
+  await expect(total).toHaveText("(7 de 8)");
+  await expect(pageField(app)).toHaveValue("3");
+  await settle(app);
+
+  await app.page.keyboard.press("Control+g");
+  await app.page.keyboard.press("Enter");
+  await settle(app);
+  await expect(total).toHaveText("(7 de 8)");
+
+  await goToPage(app, "2");
+  await expect(total, "um número repetido é o da parte que se lê").toHaveText("(6 de 8)");
 });

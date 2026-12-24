@@ -1,8 +1,9 @@
 // Os diálogos do documento: a pergunta com alternativas, a senha do PDF protegido e as
 // propriedades.
 
+import { withLocalZone } from "./annotation-data";
 import { el } from "./dom";
-import { formatBytes, formatPdfDate } from "./format";
+import { formatBytes, formatDate } from "./format";
 import type { IconName } from "./icons";
 import { type PDFDocumentProxy, pdfjsLib } from "./pdfjs";
 import { button, modal, toast } from "./ui";
@@ -193,7 +194,7 @@ function text(value: unknown): string | null {
 
 function pdfDate(value: unknown): string | null {
   return typeof value === "string"
-    ? formatPdfDate(value, pdfjsLib.PDFDateString.toDateObject(value))
+    ? formatDate(pdfjsLib.PDFDateString.toDateObject(withLocalZone(value)))
     : null;
 }
 

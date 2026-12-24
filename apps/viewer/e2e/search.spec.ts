@@ -1,6 +1,6 @@
 import type { ViewerApp } from "./app";
 import { expect, test } from "./app";
-import { textPdf } from "./pdf";
+import { buildPdf, textPdf } from "./pdf";
 import { pageField, settle } from "./view";
 
 const field = (app: ViewerApp) => app.page.getByRole("searchbox", { name: "Buscar no documento" });
@@ -94,6 +94,29 @@ test("a volta da busca devolve à página em que se lia", async ({ app }) => {
   await app.launch({ documents: [{ name: "relatorio.pdf", bytes: textPdf("Relatório", 12) }] });
   await field(app).fill("Relatório, página 10");
   await expect(pageField(app)).toHaveValue("10");
+  await settle(app);
+  await app.page.keyboard.press("Alt+ArrowLeft");
+  await expect(pageField(app)).toHaveValue("1");
+});
+
+test("o resultado que chega com a aba oculta aparece quando ela volta", async ({ app }) => {
+  const pages = Array.from({ length: 300 }, (_, index) => ({
+    lines: [index === 289 ? "achado aqui" : `folha ${index + 1}`],
+  }));
+  await app.launch({
+    documents: [
+      { name: "outro.pdf", bytes: textPdf("Outro", 1) },
+      { name: "longo.pdf", bytes: buildPdf({ pages }) },
+    ],
+  });
+  await field(app).fill("achado");
+  await app.tab("outro.pdf").click();
+  // Tempo de a busca terminar sem ninguém ver.
+  await app.page.waitForTimeout(3000);
+  await app.tab("longo.pdf").click();
+  await expect(app.workspace.locator(".highlight.selected")).toBeInViewport();
+  await expect(count(app)).toHaveText("1 de 1");
+  await expect(pageField(app)).toHaveValue("290");
   await settle(app);
   await app.page.keyboard.press("Alt+ArrowLeft");
   await expect(pageField(app)).toHaveValue("1");

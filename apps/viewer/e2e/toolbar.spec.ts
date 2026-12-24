@@ -1,5 +1,6 @@
 import { attachment, expect, listing, test, type ViewerApp } from "./app";
 import { buildPdf, textPdf } from "./pdf";
+import { settle } from "./view";
 
 const attached = listing({
   attachments: Array.from({ length: 12 }, (_, index) =>
@@ -196,4 +197,144 @@ test("falha que ninguém tratou vira aviso, e o aviso de erro espera ser fechado
   await toast.getByRole("button", { name: "Fechar aviso" }).press("Enter");
   await expect(toast).toHaveCount(0);
   await expect(app.workspace.locator(".viewer-container"), "o foco não se perde").toBeFocused();
+});
+
+/** Os botões e avisos da área do documento que `selector` cobre, mesmo em parte. */
+function coveredBy(app: ViewerApp, selector: string): Promise<string[]> {
+  return app.page.evaluate((cover) => {
+    const box = document.querySelector<HTMLElement>(cover);
+    if (!box?.checkVisibility()) return ["o próprio não aparece"];
+    const { left, top, right, bottom } = box.getBoundingClientRect();
+    const others = ".toolbar-group > button, .workspace.active :is(button, .notice, .drawer-title)";
+    return [...document.querySelectorAll<HTMLElement>(others)]
+      .filter((node) => !box.contains(node) && node.checkVisibility({ visibilityProperty: true }))
+      .filter((node) => {
+        const other = node.getBoundingClientRect();
+        const apart =
+          other.right <= left || other.left >= right || other.bottom <= top || other.top >= bottom;
+        return !apart;
+      })
+      .map((node) => node.getAttribute("aria-label") ?? node.textContent ?? node.className);
+  }, selector);
+}
+
+test("em toda largura, a busca e os recados da barra não cobrem botão nem aviso", async ({
+  app,
+}) => {
+  await app.launch({
+    documents: [
+      {
+        name: "assinado.pdf",
+        bytes: textPdf("Relatório", 4),
+        listing: attached,
+        signatures: [
+          {
+            kind: "signature",
+            signer: "Ana Lima",
+            signedAt: null,
+            reason: null,
+            location: null,
+            coverage: "whole_document",
+          },
+        ],
+      },
+    ],
+  });
+  const { page } = app;
+  await page.keyboard.press("Control+Shift+A");
+  await expect(app.workspace.locator(".notice")).toBeVisible();
+  for (const width of [720, 800, 900, 1000, 1100, 1200, 1360, 1920]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.keyboard.press("Control+F");
+    await page.locator(".search-input").fill("inexistente");
+    const note = page.locator(".search-box .toolbar-note");
+    await expect(note).toHaveText("Nenhum resultado.");
+    await settle(app);
+    for (const selector of [".search-box", ".search-box .toolbar-note"]) {
+      expect(await coveredBy(app, selector), `${selector} em ${width} px`).toEqual([]);
+    }
+    await expect(page.locator(".search-input")).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(note).toHaveText("");
+
+    await page.locator(".page-input").fill("99");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".page-field .toolbar-note")).toContainText("Não há página");
+    expect(await coveredBy(app, ".page-field .toolbar-note"), `página, ${width} px`).toEqual([]);
+    await page.keyboard.press("Escape");
+  }
+});
+
+test("a barra não pisca enquanto se digita um termo que não existe", async ({ app }) => {
+  await app.launch({ documents: [{ name: "a.pdf", bytes: textPdf("Relatório", 4) }] });
+  const { page } = app;
+  const field = page.locator(".search-input");
+  await field.fill("inexis");
+  await expect(page.locator(".toolbar")).toHaveClass(/with-note/);
+  await page.evaluate(() => {
+    const seen: number[] = [];
+    const bar = document.querySelector(".toolbar") as HTMLElement;
+    new ResizeObserver(() => seen.push(bar.clientHeight)).observe(bar);
+    Object.assign(window, { heights: seen });
+  });
+  await field.pressSequentially("tente", { delay: 120 });
+  await page.waitForTimeout(600);
+  const heights = await page.evaluate(() => Reflect.get(window, "heights") as number[]);
+  expect(new Set(heights).size).toBe(1);
+});
+
+test("a opção que restringe a busca fica à vista no campo, e explica a falta de resultado", async ({
+  app,
+}) => {
+  await app.launch({ documents: [{ name: "a.pdf", bytes: textPdf("Relatório", 4) }] });
+  const { page } = app;
+  const options = page.getByRole("button", { name: /^Opções de busca/ });
+  const note = page.locator(".search-box").getByRole("status");
+  await page.locator(".search-input").fill("Relató");
+  await expect(page.locator(".search-count")).toHaveText("1 de 4");
+  await expect(options).toHaveAccessibleName("Opções de busca");
+  await expect(options).not.toHaveClass(/active/);
+
+  await options.click();
+  await page.getByRole("menuitemcheckbox", { name: "Palavras inteiras" }).click();
+  await expect(options).toHaveAccessibleName("Opções de busca: Palavras inteiras");
+  await expect(options).toHaveClass(/active/);
+  await expect(note).toHaveText("Nenhum resultado com “Palavras inteiras”.");
+
+  await options.click();
+  await page.getByRole("menuitemcheckbox", { name: "Palavras inteiras" }).click();
+  await expect(options).toHaveAccessibleName("Opções de busca");
+  await expect(note).toHaveText("");
+});
+
+test("o recado que some com o foco não tira do lugar o que se está clicando", async ({ app }) => {
+  // Só um campo de formulário: um documento sem texto, que põe recado na busca.
+  const field = {
+    kind: "text" as const,
+    name: "n",
+    rect: { x: 60, y: 700, width: 300, height: 20 },
+  };
+  await app.launch({
+    documents: [{ name: "a.pdf", bytes: buildPdf({ pages: [{ fields: [field] }] }) }],
+  });
+  const { page } = app;
+  const input = app.workspace.locator(".annotationLayer input");
+  const bar = page.locator(".toolbar");
+  const press = async (): Promise<void> => {
+    await expect(bar).toHaveClass(/with-note/);
+    const box = await input.boundingBox();
+    if (!box) throw new Error("the field is not on screen");
+    // Rente à borda de cima: qualquer deslocamento poria o clique em outro lugar.
+    await page.mouse.move(box.x + 40, box.y + 3);
+    await page.mouse.down();
+    expect(await input.boundingBox(), "com o botão apertado, nada se move").toEqual(box);
+    await page.mouse.up();
+    await expect(input).toBeFocused();
+    await expect(bar, "solto o botão, a linha vazia sai").not.toHaveClass(/with-note/);
+  };
+  await page.locator(".search-input").click();
+  await press();
+  await page.locator(".page-input").fill("99");
+  await page.keyboard.press("Enter");
+  await press();
 });

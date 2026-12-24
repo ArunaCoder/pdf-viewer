@@ -201,6 +201,7 @@ export class App {
       openDocument: (opened) => this.add(opened, true),
       changed: (changed) => this.changed(changed),
       close: (closing) => void this.close(closing),
+      activate: (chosen) => this.activate(chosen),
     });
     this.views.splice(index, 0, view);
     this.stage.append(view.root);
@@ -210,7 +211,7 @@ export class App {
 
   private activate(view: DocumentView | null): void {
     this.active = view;
-    for (const v of this.views) v.root.classList.toggle("active", v === view);
+    for (const v of this.views) v.setShown(v === view);
     this.toolbar.bind(view);
     view?.focus();
     void this.refresh();
@@ -509,7 +510,7 @@ export class App {
       fitWidth: (view) => view.setScale("page-width"),
       rotateRight: (view) => view.rotate(90),
       rotateLeft: (view) => view.rotate(-90),
-      sidebar: (view) => view.setSidebar(!view.state.sidebarOpen),
+      sidebar: (view) => view.setSidebar(!view.state.sidebarShown),
       attachments: (view) => view.setDrawer(!view.state.drawerOpen),
     };
 

@@ -16,19 +16,42 @@ export function labelOf(labels: string[] | null, page: number): string | null {
   return labels?.[page - 1] || null;
 }
 
+/** O número da página como a barra o mostra: `6` ou, com rótulo próprio, `2 (6 de 10)`. */
+export function pageName(labels: string[] | null, page: number, pages: number): string {
+  const label = labelOf(labels, page) ?? String(page);
+  return label === String(page) ? label : `${label} (${page} de ${pages})`;
+}
+
 /**
- * A página que o texto digitado indica: o rótulo do documento vence o número da posição,
- * porque é ele que a pessoa lê no papel. `null` quando não indica nenhuma.
+ * As páginas que o texto digitado indica: o rótulo do documento vence o número da posição,
+ * porque é ele que a pessoa lê no papel. É mais de uma quando a numeração recomeça — a de um
+ * anexo, por exemplo.
  */
-export function pageFromText(text: string, labels: string[] | null, pages: number): number | null {
+export function pagesFromText(text: string, labels: string[] | null, pages: number): number[] {
   const wanted = text.trim();
-  if (wanted === "") return null;
-  const exact = labels?.indexOf(wanted) ?? -1;
-  if (exact >= 0) return exact + 1;
+  if (wanted === "") return [];
+  const named = (matches: (label: string) => boolean): number[] =>
+    (labels ?? []).flatMap((label, index) => (matches(label) ? [index + 1] : []));
+  const exact = named((label) => label === wanted);
+  if (exact.length > 0) return exact;
   const folded = wanted.toLowerCase();
-  const loose = labels?.findIndex((label) => label.toLowerCase() === folded) ?? -1;
-  if (loose >= 0) return loose + 1;
-  if (!/^\d+$/.test(wanted)) return null;
-  const page = Number(wanted);
-  return page >= 1 && page <= pages ? page : null;
+  const loose = named((label) => label.toLowerCase() === folded);
+  if (loose.length > 0) return loose;
+  const position = /^\d+$/.test(wanted) ? Number(wanted) : 0;
+  return position >= 1 && position <= pages ? [position] : [];
+}
+
+/** Das páginas que o texto indica, a mais próxima de `near`; `null` quando não indica nenhuma. */
+export function pageFromText(
+  text: string,
+  labels: string[] | null,
+  pages: number,
+  near: number,
+): number | null {
+  return nearest(pagesFromText(text, labels, pages), near)[0] ?? null;
+}
+
+/** As páginas em ordem de distância de `near`. */
+export function nearest(pages: number[], near: number): number[] {
+  return pages.toSorted((a, b) => Math.abs(a - near) - Math.abs(b - near));
 }
