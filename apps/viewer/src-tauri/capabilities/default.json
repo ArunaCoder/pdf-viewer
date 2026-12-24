@@ -37,6 +37,8 @@
     "allow-save-attachment",
     "allow-save-attachments",
     "allow-open-attachment-externally",
+    "allow-searchable-bytes",
+    "allow-searchable-document",
     "allow-pick-image",
     "allow-list-bookmarks",
     "allow-set-bookmarks",

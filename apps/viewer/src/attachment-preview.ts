@@ -2,6 +2,7 @@
 // outro, e os gestos embaixo.
 
 import { integrityNote, isBlocked, RUNS_CODE, relationshipLabel } from "./attachment-notes";
+import type { FoundIn } from "./attachment-search-view";
 import { renderDocument } from "./document-preview";
 import { append, clear, el } from "./dom";
 import { attachmentMeta, formatBytes, formatIsoDate, originLabel, typeLabel } from "./format";
@@ -16,6 +17,8 @@ import {
   toFailure,
   verifyAttachment,
 } from "./ipc";
+import { PreviewFind } from "./preview-find";
+import { decodeText } from "./text-encoding";
 import { button, modal } from "./ui";
 
 /**
@@ -55,14 +58,18 @@ export interface PreviewHost {
 export class AttachmentPreview {
   private objectUrl: string | null = null;
 
+  private find: PreviewFind | null = null;
+
+  /** Com `found`, a prévia abre no termo que a busca achou no anexo. */
   constructor(
     private readonly host: PreviewHost,
     private readonly attachment: Attachment,
+    private readonly found: FoundIn | null,
   ) {}
 
   open(): void {
-    const { attachment, host } = this;
-    const { body, footer, close, closed } = modal({
+    const { attachment, host, found } = this;
+    const { dialog, body, footer, close, closed } = modal({
       title: attachment.name,
       subtitle: attachmentMeta(attachment),
       icon: attachmentIcon(attachment),
@@ -76,8 +83,9 @@ export class AttachmentPreview {
     body.classList.add("preview");
     const blocked = isBlocked(attachment);
     const refusal = blocked ? warningNote(errorMessage("blocked_executable")) : null;
+    if (found && attachment.kind !== "pdf") this.find = new PreviewFind(found, dialog);
     body.append(
-      stage,
+      this.find ? el("div", { class: "preview-main" }, [this.find.root, stage]) : stage,
       el("aside", { class: "preview-details" }, [refusal, this.details(), integrity]),
     );
 
@@ -185,6 +193,11 @@ export class AttachmentPreview {
         clear(stage);
         stage.classList.add("document");
         stage.append(renderDocument(preview));
+        await this.find?.showDocument(stage);
+        return;
+      }
+      if (this.find) {
+        await this.find.showText(stage);
         return;
       }
       const bytes = await attachmentBytes(documentId, a.id);
@@ -232,6 +245,7 @@ export class AttachmentPreview {
   private release(): void {
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
     this.objectUrl = null;
+    this.find?.close();
   }
 }
 
@@ -243,20 +257,8 @@ function placeholder(iconName: IconName, title: string, text: string): HTMLEleme
   ]);
 }
 
-/** O texto do anexo: UTF-8 quando é, Windows-1252 (o legado dos sistemas brasileiros) quando não. */
-export function decodeText(bytes: ArrayBuffer): string {
-  const view = new Uint8Array(bytes);
-  if (view[0] === 0xff && view[1] === 0xfe) return new TextDecoder("utf-16le").decode(view);
-  if (view[0] === 0xfe && view[1] === 0xff) return new TextDecoder("utf-16be").decode(view);
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(view);
-  } catch {
-    return new TextDecoder("windows-1252").decode(view);
-  }
-}
-
 function showText(stage: HTMLElement, bytes: ArrayBuffer): void {
-  const text = decodeText(bytes);
+  const { text } = decodeText(bytes);
   const truncated = text.length > MAX_PREVIEW_CHARS;
   append(stage, [
     el("pre", { class: "preview-text", text: truncated ? text.slice(0, MAX_PREVIEW_CHARS) : text }),

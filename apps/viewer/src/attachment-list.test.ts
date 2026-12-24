@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  type ContentHits,
   type ListRow,
   listRows,
   listStatus,
+  type RowHit,
   type Sort,
   selectAll,
   selectRange,
@@ -53,6 +55,31 @@ describe("listRows", () => {
     expect(rows(list, "xml"), "o tipo").toEqual(["a.xml"]);
     expect(rows(list, "nota zip"), "todas as palavras no mesmo anexo").toEqual([]);
     expect(rows(list, "  "), "só espaço não filtra").toHaveLength(4);
+  });
+
+  it("junta aos do nome os que têm o termo no conteúdo, com o trecho na linha", () => {
+    const byName = attachment("limite.txt");
+    const byContent = attachment("a.txt", { folder: ["Notas"] });
+    const neither = attachment("b.txt");
+    const excerpt = { before: "o ", match: "limite", after: "" };
+    const found = { text: "1 ocorrência", page: null, excerpt };
+    const none = { text: "nada", page: null, excerpt: null };
+    const hits: ContentHits = new Map<number, RowHit>([
+      [byName.id, none],
+      [byContent.id, found],
+      [neither.id, none],
+    ]);
+    const list = listRows([byName, byContent, neither], {
+      query: "limite",
+      sort: "document",
+      hits,
+    });
+    expect(list.map(text)).toEqual(["limite.txt", "[Notas 1]", "a.txt"]);
+    expect(list.map((row) => (row.kind === "folder" ? null : row.hit))).toEqual([
+      none,
+      null,
+      found,
+    ]);
   });
 
   it("ordena os números do nome como números, e o desconhecido fica no fim", () => {

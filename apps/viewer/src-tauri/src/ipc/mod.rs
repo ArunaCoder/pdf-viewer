@@ -26,6 +26,7 @@
 
 mod app;
 mod assembly;
+mod attachment_search;
 mod attachments;
 mod bookmarks;
 mod documents;
@@ -71,6 +72,8 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         attachments::save_attachment,
         attachments::save_attachments,
         attachments::open_attachment_externally,
+        attachment_search::searchable_bytes,
+        attachment_search::searchable_document,
         documents::pick_image,
         bookmarks::list_bookmarks,
         bookmarks::set_bookmarks,

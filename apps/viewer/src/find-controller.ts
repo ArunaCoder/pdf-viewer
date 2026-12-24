@@ -11,6 +11,8 @@ export class ListingFindController extends viewerLib.PDFFindController {
   readonly results = new FindResults();
   /** Se há uma busca em curso ou terminada: a que foi limpa ainda corre até o fim. */
   private listing = false;
+  /** A próxima busca para na primeira ocorrência do documento, e não na página que se lê. */
+  fromStart = false;
 
   /** `searched` depois de cada página procurada. */
   constructor(
@@ -39,7 +41,16 @@ export class ListingFindController extends viewerLib.PDFFindController {
     if (this._pageMatches?.length === 0) this.results.restart(this._linkService.pagesCount);
     this.results.add(page, text, matches ?? []);
     this.searched();
+    if (this.fromStart && page === 0) this.resumeAtStart();
     return matches;
+  }
+
+  /** O pdf.js espera a página que se lê para escolher a ocorrência; passa a esperar a primeira. */
+  private resumeAtStart(): void {
+    this.fromStart = false;
+    if (this._resumePageIdx === null) return;
+    this._resumePageIdx = 0;
+    Object.assign(this._offset ?? {}, { pageIdx: 0 });
   }
 
   /** A posição, na lista, da ocorrência em destaque; -1 se não há uma. */

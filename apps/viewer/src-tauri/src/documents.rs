@@ -22,6 +22,7 @@ use pdf_attachments::{AttachmentId, AttachmentIndex, ExtractError, ExtractLimits
 use crate::error::{IpcError, IpcErrorCode};
 use crate::file_version::{FileVersion, same_path};
 use crate::saving::is_same_file;
+use crate::search_budget::SearchBudget;
 
 /// O maior PDF que o visualizador carrega. Os bytes ficam na memória do processo e
 /// atravessam o IPC uma vez para o pdf.js; acima disso o custo deixa de ser razoável.
@@ -72,6 +73,8 @@ pub struct OpenDocument {
     /// O que a conferência concluiu de cada anexo já extraído. Conferir é extrair de novo, e
     /// nada muda [`Self::opened_bytes`].
     checked: Arc<Mutex<BTreeMap<AttachmentId, Integrity>>>,
+    /// Quanto a busca nos anexos já extraiu.
+    pub search_budget: Arc<SearchBudget>,
 }
 
 impl std::fmt::Debug for OpenDocument {
@@ -149,7 +152,8 @@ impl OpenDocument {
     }
 }
 
-fn byte_count(bytes: &[u8]) -> u64 {
+/// Quantos bytes há em `bytes`.
+pub fn byte_count(bytes: &[u8]) -> u64 {
     u64::try_from(bytes.len()).unwrap_or(u64::MAX)
 }
 
@@ -305,6 +309,7 @@ impl Documents {
             version: None,
             index: OnceLock::new(),
             checked: Arc::default(),
+            search_budget: Arc::default(),
         };
         self.register(document, room)
     }
@@ -514,6 +519,7 @@ impl Documents {
             version,
             index: document.index.clone(),
             checked: Arc::clone(&document.checked),
+            search_budget: Arc::clone(&document.search_budget),
         });
         drop(entries);
         Ok(())
@@ -600,6 +606,7 @@ fn read_document(id: DocumentId, path: &Path, file: File, version: FileVersion) 
         version: Some(version),
         index: OnceLock::new(),
         checked: Arc::default(),
+        search_budget: Arc::default(),
     })
 }
 

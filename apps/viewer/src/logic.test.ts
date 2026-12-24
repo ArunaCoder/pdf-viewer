@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeText } from "./attachment-preview";
 import { errorMessage, IpcFailure, toFailure } from "./ipc";
 import { comboOf } from "./shortcuts";
 import { cycleIndex, indexAfterClose, insertionIndex, moveItem, restoredOrder } from "./tab-order";
+import { decodeText } from "./text-encoding";
 
 describe("ordem das abas", () => {
   it("ativa a da direita ao fechar, ou a da esquerda quando era a última", () => {
@@ -99,13 +99,15 @@ describe("decodeText", () => {
   const bytes = (values: number[]): ArrayBuffer => new Uint8Array(values).buffer;
 
   it("lê UTF-8 e cai para Windows-1252 quando não é UTF-8", () => {
-    expect(decodeText(new TextEncoder().encode("ação").buffer as ArrayBuffer)).toBe("ação");
+    const utf8 = new TextEncoder().encode("ação").buffer as ArrayBuffer;
+    expect(decodeText(utf8)).toEqual({ text: "ação", encoding: "utf-8" });
     // "ação" em Windows-1252: ç = 0xE7, ã = 0xE3.
-    expect(decodeText(bytes([0x61, 0xe7, 0xe3, 0x6f]))).toBe("ação");
+    const legacy = bytes([0x61, 0xe7, 0xe3, 0x6f]);
+    expect(decodeText(legacy)).toEqual({ text: "ação", encoding: "windows-1252" });
   });
 
   it("respeita o BOM de UTF-16", () => {
-    expect(decodeText(bytes([0xff, 0xfe, 0x61, 0x00]))).toBe("a");
-    expect(decodeText(bytes([0xfe, 0xff, 0x00, 0x61]))).toBe("a");
+    expect(decodeText(bytes([0xff, 0xfe, 0x61, 0x00])).text).toBe("a");
+    expect(decodeText(bytes([0xfe, 0xff, 0x00, 0x61])).text).toBe("a");
   });
 });

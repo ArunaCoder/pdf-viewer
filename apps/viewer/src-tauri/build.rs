@@ -38,6 +38,8 @@ const COMMANDS: &[&str] = &[
     "save_attachment",
     "save_attachments",
     "open_attachment_externally",
+    "searchable_bytes",
+    "searchable_document",
     "pick_image",
     "list_bookmarks",
     "set_bookmarks",
