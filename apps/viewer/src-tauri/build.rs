@@ -41,6 +41,7 @@ const COMMANDS: &[&str] = &[
     "acknowledge_close",
     "close_window",
     "list_signatures",
+    "verify_signatures",
     "pick_files_to_join",
     "chosen_file_bytes",
     "save_new_file",

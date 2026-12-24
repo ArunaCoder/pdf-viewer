@@ -40,6 +40,7 @@
     "allow-acknowledge-close",
     "allow-close-window",
     "allow-list-signatures",
+    "allow-verify-signatures",
     "allow-pick-files-to-join",
     "allow-chosen-file-bytes",
     "allow-save-new-file",

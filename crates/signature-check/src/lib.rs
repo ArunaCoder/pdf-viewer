@@ -183,6 +183,7 @@ impl From<Malformed> for Reason {
 
 impl From<Unavailable> for Reason {
     fn from(error: Unavailable) -> Self {
+        log::warn!("a signature could not be checked: {error}");
         match error {
             Unavailable::TimedOut => Self::TimedOut,
             Unavailable::Failed(_) => Self::Unavailable,
@@ -443,8 +444,12 @@ fn trust(signed: &Signed<'_>, at: Moment, platform: &impl Platform, clock: Clock
             usage,
             deadline: clock.deadline,
         };
-        let Ok(chain) = platform.chain(request) else {
-            return Trust::Unchecked;
+        let chain = match platform.chain(request) {
+            Ok(chain) => chain,
+            Err(error) => {
+                log::warn!("a certificate chain could not be checked: {error}");
+                return Trust::Unchecked;
+            }
         };
         let found = match chain.status {
             ChainStatus::Trusted => return trust_of_links(holder, &chain),

@@ -10,6 +10,8 @@ publish.workspace = true
 pdf-attachments = { path = "../pdf-attachments" }
 # O resumo do que foi assinado. É a versão que o `lopdf` já compila.
 sha2 = "0.11.1"
+# Por que o Windows não respondeu: sem isso, o diagnóstico só diria que ele não respondeu.
+log = { workspace = true }
 thiserror = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]

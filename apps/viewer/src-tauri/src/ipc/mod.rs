@@ -72,6 +72,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         saving::acknowledge_close,
         saving::close_window,
         signatures::list_signatures,
+        signatures::verify_signatures,
         assembly::pick_files_to_join,
         assembly::chosen_file_bytes,
         assembly::save_new_file,
