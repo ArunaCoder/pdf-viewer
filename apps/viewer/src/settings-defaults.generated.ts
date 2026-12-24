@@ -6,6 +6,7 @@ import type { Settings } from "./settings";
 
 export const DEFAULT_SETTINGS: Settings = {
   appearance: {
+    sidebarWidth: 248,
     theme: "system",
   },
   attachments: {
@@ -27,3 +28,6 @@ export const DEFAULT_SETTINGS: Settings = {
     zoom: "auto",
   },
 };
+
+/** A faixa que a largura da barra lateral aceita, em pixels. */
+export const SIDEBAR_WIDTH = { min: 200, max: 420 };

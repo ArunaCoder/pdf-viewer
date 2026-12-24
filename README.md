@@ -5,8 +5,8 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 ## O que ele faz
 
 - **Leitura completa**: rolagem contínua, horizontal, em grade ou página a página; páginas lado a lado; zoom (Ctrl+roda, presets, ajustar à largura/página); rotação; seleção e cópia de texto; links internos.
-- **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) expansível, campo de página, voltar e avançar.
-- **Busca** no texto com destaque de todas as ocorrências, contador, maiúsculas e palavras inteiras.
+- **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) em árvore que marca a seção em leitura, campo de página, voltar e avançar. A barra lateral muda de largura, pelo mouse e pelo teclado, e a lembra.
+- **Busca** no texto com a lista das ocorrências — o trecho em volta e a página de cada uma —, contador, destaque de todas ou só da atual, maiúsculas, acentos e palavras inteiras.
 - **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova, e o que já está aberto volta para a frente. O recente de um pendrive ou servidor fora do ar continua na lista, com o motivo.
 - **Continua de onde parou**: cada documento volta à página, ao zoom e aos modos em que foi deixado, e o app reabre as abas e a janela como estavam. Se ele não fechou direito da última vez, pergunta antes de reabrir. Tudo fica só no computador, pode ser desligado e some com "Limpar recentes".
 - **Links de fora** mostram o destino e só abrem depois de uma pergunta, que avisa quando o texto do link mostra outro endereço. Um site pode ser liberado, e a liberação, desfeita nas Configurações.
@@ -39,6 +39,8 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 | Zoom | `Ctrl +` aumentar · `Ctrl −` diminuir · `Ctrl+0` página inteira · `Ctrl+1` tamanho real · `Ctrl+2` ajustar à largura |
 | Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
 | Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+,` configurações · `F1` lista de atalhos |
+
+Nas listas da barra lateral — miniaturas, sumário e ocorrências da busca —, as setas, `PageUp`, `PageDown`, `Home` e `End` andam pelos itens e `Enter` vai ao escolhido. No sumário, `→` abre um nível, `←` o fecha, e digitar o começo do título o acha. No campo de busca, `↓` desce para a lista.
 
 Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menus, dicas e teclado a leem, e um teste confere esta lista contra ela.
 

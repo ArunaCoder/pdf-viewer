@@ -1,6 +1,9 @@
-// A busca de uma aba: o termo digitado, as opções e a contagem. O pdf.js procura; aqui fica o
-// estado que a barra mostra, e que por isso sobrevive à troca de aba.
+// A busca de uma aba: o termo digitado, as opções, a contagem e as ocorrências. O pdf.js
+// procura; aqui fica o estado que a barra e a lista mostram, e que por isso sobrevive à troca
+// de aba.
 
+import { ListingFindController } from "./find-controller";
+import type { FindResults } from "./find-results";
 import { type EventBus, type PDFFindController, type PDFLinkService, viewerLib } from "./pdfjs";
 
 export type FindStatus = "idle" | "found" | "not_found" | "wrapped" | "pending";
@@ -11,17 +14,35 @@ export interface FindState {
   status: FindStatus;
   current: number;
   total: number;
+  /** Ainda há páginas por procurar, e a contagem pode subir. */
+  searching: boolean;
 }
 
 export interface FindOptions {
   caseSensitive: boolean;
+  matchDiacritics: boolean;
   entireWord: boolean;
+  /** Se todas as ocorrências ficam marcadas na página, ou só a atual. */
+  highlightAll: boolean;
+}
+
+export interface DocumentFindHost {
+  /** Chamado a cada mudança do estado. */
+  changed(): void;
+  /** Uma busca nova achou o primeiro resultado; o documento ainda não rolou até ele. */
+  firstMatch(): void;
+  /** Mais uma página foi procurada. */
+  searched(): void;
+  /** Se a aba está à vista. */
+  visible(): boolean;
 }
 
 interface MatchesCount {
   current: number;
   total: number;
 }
+
+const NOTHING = { status: "idle", current: 0, total: 0, searching: false } as const;
 
 const FIND_STATUS: Record<number, FindStatus> = {
   [viewerLib.FindState.FOUND]: "found",
@@ -35,29 +56,26 @@ function isFound(status: FindStatus): boolean {
 }
 
 export class DocumentFind {
-  readonly controller: PDFFindController;
-  readonly state: FindState = { query: "", status: "idle", current: 0, total: 0 };
-  readonly options: FindOptions = { caseSensitive: false, entireWord: false };
+  readonly state: FindState = { query: "", ...NOTHING };
+  readonly options: Readonly<FindOptions> = {
+    caseSensitive: false,
+    matchDiacritics: false,
+    entireWord: false,
+    highlightAll: true,
+  };
+  private readonly finder: ListingFindController;
   /** O termo que o pdf.js está procurando; vazio quando não há busca. */
   private term = "";
   private matched = false;
   /** O resultado chegou com a aba oculta, onde o documento não rola até ele. */
   private unseen = false;
 
-  /**
-   * `changed` a cada mudança do estado; `firstMatch` quando uma busca nova acha o primeiro
-   * resultado, antes de o documento rolar até ele; `visible` diz se a aba está à vista.
-   */
   constructor(
     private readonly eventBus: EventBus,
     linkService: PDFLinkService,
-    private readonly host: { changed(): void; firstMatch(): void; visible(): boolean },
+    private readonly host: DocumentFindHost,
   ) {
-    this.controller = new viewerLib.PDFFindController({
-      eventBus,
-      linkService,
-      updateMatchesCountOnProgress: true,
-    });
+    this.finder = new ListingFindController({ eventBus, linkService }, () => this.pageSearched());
     eventBus.on("updatefindmatchescount", ({ matchesCount }: { matchesCount: MatchesCount }) => {
       // Até o termo novo achar algo, a contagem que chega ainda é a do anterior.
       if (this.state.status !== "pending") this.update({}, matchesCount);
@@ -72,6 +90,20 @@ export class DocumentFind {
     );
   }
 
+  get controller(): PDFFindController {
+    return this.finder;
+  }
+
+  /** As ocorrências; até a busca nova chegar à primeira página, ainda são as da anterior. */
+  get results(): FindResults {
+    return this.finder.results;
+  }
+
+  /** A posição da ocorrência em destaque na lista; -1 se não há uma. */
+  get current(): number {
+    return this.term === "" ? -1 : this.finder.current;
+  }
+
   /** Procura `query`; com `again`, vai ao resultado seguinte do mesmo termo. */
   run(query: string, { again, previous }: { again: boolean; previous: boolean }): void {
     const term = query.trim();
@@ -84,17 +116,26 @@ export class DocumentFind {
     if (this.term === "") this.matched = false;
     this.term = term;
     this.state.query = query;
-    if (!repeat) Object.assign(this.state, { current: 0, total: 0 });
-    this.eventBus.dispatch("find", {
-      source: this,
-      type: repeat ? "again" : "",
-      query: term,
-      caseSensitive: this.options.caseSensitive,
-      entireWord: this.options.entireWord,
-      highlightAll: true,
-      findPrevious: previous,
-      matchDiacritics: false,
-    });
+    if (!repeat) {
+      this.finder.listen();
+      Object.assign(this.state, { current: 0, total: 0, searching: true });
+    }
+    this.dispatch(repeat ? "again" : "", previous);
+  }
+
+  /** Vai à ocorrência na posição `index` da lista. */
+  goTo(index: number): void {
+    const occurrence = this.results.at(index);
+    if (this.term !== "" && occurrence && this.finder.aimAt(occurrence)) this.dispatch("again");
+  }
+
+  /** Muda uma opção, e refaz a busca com ela. */
+  setOption(name: keyof FindOptions, value: boolean): void {
+    Object.assign(this.options, { [name]: value });
+    if (this.term === "") this.host.changed();
+    // O que muda é só o que está marcado na página: as ocorrências são as mesmas.
+    else if (name === "highlightAll") this.dispatch("highlightallchange");
+    else this.run(this.state.query, { again: false, previous: false });
   }
 
   /** A aba voltou à frente: o resultado que ninguém viu é procurado de novo, e aparece. */
@@ -106,9 +147,26 @@ export class DocumentFind {
 
   clear(): void {
     this.term = "";
-    Object.assign(this.state, { query: "", status: "idle", current: 0, total: 0 });
+    this.finder.forget();
+    Object.assign(this.state, { query: "", ...NOTHING });
     this.eventBus.dispatch("findbarclose", { source: this });
     this.host.changed();
+  }
+
+  private dispatch(type: "" | "again" | "highlightallchange", findPrevious = false): void {
+    this.eventBus.dispatch("find", {
+      source: this,
+      type,
+      query: this.term,
+      ...this.options,
+      findPrevious,
+    });
+  }
+
+  private pageSearched(): void {
+    this.state.searching = !this.results.done;
+    if (!this.state.searching) this.host.changed();
+    this.host.searched();
   }
 
   /**
