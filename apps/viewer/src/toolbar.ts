@@ -176,7 +176,7 @@ export class Toolbar {
 
   bind(view: DocumentView | null): void {
     this.view = view;
-    this.searchInput.value = "";
+    this.searchInput.value = view?.state.find.query ?? "";
     this.render();
   }
 

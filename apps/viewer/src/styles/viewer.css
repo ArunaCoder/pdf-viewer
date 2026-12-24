@@ -78,7 +78,7 @@
   margin-block: var(--space-1);
 }
 
-.viewer-container .textLayer {
+.viewer-container .textLayer .highlight {
   --highlight-bg-color: rgb(168 85 247 / 0.32);
   --highlight-selected-bg-color: rgb(217 70 239 / 0.62);
 }

@@ -5,6 +5,7 @@
 
 import { AttachmentsPanel } from "./attachments";
 import { askPassword, showProperties } from "./dialogs";
+import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { el } from "./dom";
 import { icon } from "./icons";
 import {
@@ -21,7 +22,6 @@ import {
   type EventBus,
   type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
-  type PDFFindController,
   type PDFLinkService,
   type PDFViewer,
   pdfjsLib,
@@ -30,8 +30,6 @@ import {
 import { Sidebar } from "./sidebar";
 import { button, toast } from "./ui";
 import { ViewportFit } from "./viewport-fit";
-
-export type FindStatus = "idle" | "found" | "not_found" | "wrapped" | "pending";
 
 export interface ViewState {
   loaded: boolean;
@@ -49,12 +47,7 @@ export interface ViewState {
   nightMode: boolean;
   attachmentCount: number | null;
   attachmentsFailed: boolean;
-  find: { status: FindStatus; current: number; total: number };
-}
-
-export interface FindOptions {
-  caseSensitive: boolean;
-  entireWord: boolean;
+  find: FindState;
 }
 
 export interface DocumentHost {
@@ -63,21 +56,14 @@ export interface DocumentHost {
   close(view: DocumentView): void;
 }
 
-const FIND_STATUS: Record<number, FindStatus> = {
-  [viewerLib.FindState.FOUND]: "found",
-  [viewerLib.FindState.NOT_FOUND]: "not_found",
-  [viewerLib.FindState.WRAPPED]: "wrapped",
-  [viewerLib.FindState.PENDING]: "pending",
-};
-
 export class DocumentView {
   readonly root: HTMLElement;
   readonly state: ViewState;
-  readonly findOptions: FindOptions = { caseSensitive: false, entireWord: false };
+  readonly findOptions: FindOptions;
   private readonly container: HTMLDivElement;
   private readonly eventBus: EventBus;
   private readonly linkService: PDFLinkService;
-  private readonly findController: PDFFindController;
+  private readonly search: DocumentFind;
   private readonly viewer: PDFViewer;
   private readonly navigation: Navigation;
   private readonly fit: ViewportFit;
@@ -87,13 +73,22 @@ export class DocumentView {
   private pdf: PDFDocumentProxy | null = null;
   private sidebar: Sidebar | null = null;
   private password: string | null = null;
-  private lastQuery = "";
   private destroyed = false;
 
   constructor(
     readonly info: DocumentInfo,
     private readonly host: DocumentHost,
   ) {
+    this.eventBus = new viewerLib.EventBus();
+    this.linkService = new viewerLib.PDFLinkService({
+      eventBus: linkEventBus(this.eventBus),
+      externalLinkTarget: viewerLib.LinkTarget.NONE,
+    });
+    this.search = new DocumentFind(this.eventBus, this.linkService, {
+      changed: () => this.host.changed(this),
+      firstMatch: () => this.navigation.leave(),
+    });
+    this.findOptions = this.search.options;
     this.state = {
       loaded: false,
       page: 1,
@@ -110,7 +105,7 @@ export class DocumentView {
       nightMode: false,
       attachmentCount: null,
       attachmentsFailed: false,
-      find: { status: "idle", current: 0, total: 0 },
+      find: this.search.state,
     };
     const viewerElement = el("div", { class: "pdfViewer" });
     this.container = el(
@@ -128,22 +123,12 @@ export class DocumentView {
       this.panel.root,
     ]);
 
-    this.eventBus = new viewerLib.EventBus();
-    this.linkService = new viewerLib.PDFLinkService({
-      eventBus: linkEventBus(this.eventBus),
-      externalLinkTarget: viewerLib.LinkTarget.NONE,
-    });
-    this.findController = new viewerLib.PDFFindController({
-      eventBus: this.eventBus,
-      linkService: this.linkService,
-      updateMatchesCountOnProgress: true,
-    });
     this.viewer = new viewerLib.PDFViewer({
       container: this.container,
       viewer: viewerElement,
       eventBus: this.eventBus,
       linkService: this.linkService,
-      findController: this.findController,
+      findController: this.search.controller,
     });
     this.linkService.setViewer(this.viewer);
     this.fit = new ViewportFit(this.container, this.viewer, () => this.state.scaleValue);
@@ -267,29 +252,6 @@ export class DocumentView {
       this.state.spreadMode = mode;
       this.host.changed(this);
     });
-    bus.on(
-      "updatefindmatchescount",
-      ({ matchesCount }: { matchesCount: { current: number; total: number } }) => {
-        this.state.find.current = matchesCount.current;
-        this.state.find.total = matchesCount.total;
-        this.host.changed(this);
-      },
-    );
-    bus.on(
-      "updatefindcontrolstate",
-      ({
-        state,
-        matchesCount,
-      }: {
-        state: number;
-        matchesCount: { current: number; total: number };
-      }) => {
-        this.state.find.status = FIND_STATUS[state] ?? "idle";
-        this.state.find.current = matchesCount.current;
-        this.state.find.total = matchesCount.total;
-        this.host.changed(this);
-      },
-    );
     // O clipe de papel desenhado na página: o anexo dele está no painel.
     bus.on("fileattachmentannotation", () => this.setDrawer(true));
 
@@ -382,30 +344,11 @@ export class DocumentView {
   }
 
   find(query: string, options: { again: boolean; previous: boolean }): void {
-    const trimmed = query.trim();
-    if (trimmed.length === 0) {
-      this.clearFind();
-      return;
-    }
-    const again = options.again && trimmed === this.lastQuery;
-    this.lastQuery = trimmed;
-    this.eventBus.dispatch("find", {
-      source: this,
-      type: again ? "again" : "",
-      query: trimmed,
-      caseSensitive: this.findOptions.caseSensitive,
-      entireWord: this.findOptions.entireWord,
-      highlightAll: true,
-      findPrevious: options.previous,
-      matchDiacritics: false,
-    });
+    this.search.run(query, options);
   }
 
   clearFind(): void {
-    this.lastQuery = "";
-    this.eventBus.dispatch("findbarclose", { source: this });
-    this.state.find = { status: "idle", current: 0, total: 0 };
-    this.host.changed(this);
+    this.search.clear();
   }
 
   setSidebar(open: boolean): void {
