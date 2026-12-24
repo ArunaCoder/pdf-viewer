@@ -608,7 +608,8 @@ export class DocumentView {
   async print(): Promise<void> {
     if (!this.pdf) return;
     const { page, rotation } = this.state;
-    await printDocument({ pdf: this.pdf, name: this.info.name, page, rotation });
+    const { pdf, info, pageLabels: labels } = this;
+    await printDocument({ pdf, name: info.name, page, labels, rotation });
   }
 
   focus(): void {

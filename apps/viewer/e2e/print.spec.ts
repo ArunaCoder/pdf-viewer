@@ -228,6 +228,40 @@ test("imprime só as páginas do intervalo e da paridade escolhidos", async ({ a
   expect(sizes(await printed(app.page))).toEqual(["320x500", "340x500", "380x500"]);
 });
 
+test("os números do diálogo são os do documento, e ele diz que páginas do arquivo saem", async ({
+  app,
+}) => {
+  // Folhas i, ii, iii, 1, 2 e 3; a largura identifica a posição: 310 é a primeira.
+  await open(app, {
+    pages: Array.from({ length: 6 }, (_, index) => ({
+      size: [310 + index * 10, 500] as [number, number],
+      lines: [`folha ${index + 1}`],
+    })),
+    pageLabels: "<< /Nums [0 << /S /r >> 3 << /S /D >>] >>",
+  });
+  await app.page.getByLabel("Página atual").fill("2");
+  await app.page.keyboard.press("Enter");
+  await app.page.keyboard.press("Control+p");
+  const summary = dialog(app).locator(".print-summary");
+  await dialog(app).getByLabel("Página atual: 2 (5 de 6)").check();
+  await expect(summary).toHaveText("Sai 1 página.");
+
+  const interval = dialog(app).getByLabel("Intervalo de páginas");
+  await interval.fill("ii");
+  await expect(summary).toHaveText("Sai 1 página: a 2ª do arquivo.");
+  await interval.fill("iv");
+  await interval.press("Enter");
+  await expect(dialog(app).getByRole("alert")).toHaveText(
+    "Digite páginas de i a 3, separadas por vírgula. O hífen marca uma faixa.",
+  );
+  await interval.fill("2-3");
+  await expect(summary).toHaveText("Saem 2 páginas: da 5ª à 6ª do arquivo.");
+  await dialog(app).getByLabel("Tamanho real de cada página").check();
+  await interval.press("Enter");
+  await waitForPrinter(app);
+  expect(sizes(await printed(app.page))).toEqual(["350x500", "360x500"]);
+});
+
 test("a página atual é a que está à vista", async ({ app }) => {
   await open(app, MIXED);
   await app.page.getByLabel("Página atual").fill("2");
