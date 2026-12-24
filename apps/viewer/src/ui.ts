@@ -144,14 +144,39 @@ function placeToasts(): ToastStack {
     const alert = toastList("alert");
     const root = el("div", { class: "toast-stack", attrs: { popover: "manual" } }, [alert, status]);
     toastStack = { root, status, alert };
+    clearance.observe(root);
+    window.addEventListener("resize", dockToasts);
   }
   const { root } = toastStack;
   const host = topDialog() ?? document.body;
   if (root.parentElement !== host) {
+    root.classList.remove("docked");
+    root.popover = "manual";
     host.append(root);
     root.showPopover();
   }
   return toastStack;
+}
+
+/** Os avisos e o diálogo mudam de tamanho, e o que não se tocava passa a se tocar. */
+const clearance = new ResizeObserver(() => dockToasts());
+
+/**
+ * Na janela pequena, o canto dos avisos cai sobre o diálogo, e eles esconderiam os botões
+ * dele: ali a pilha vira uma faixa do próprio diálogo, acima do rodapé, até ele fechar.
+ */
+function dockToasts(): void {
+  const dialog = topDialog();
+  const footer = dialog?.querySelector(":scope > .modal-footer");
+  if (!dialog || !footer || !toastStack) return;
+  const { root } = toastStack;
+  if (root.parentElement !== dialog || root.classList.contains("docked")) return;
+  const notes = root.getBoundingClientRect();
+  const box = dialog.getBoundingClientRect();
+  if (notes.height === 0 || notes.left >= box.right || notes.top >= box.bottom) return;
+  root.popover = null;
+  root.classList.add("docked");
+  footer.before(root);
 }
 
 /**
@@ -166,8 +191,15 @@ export function mountToasts(): void {
  * Uma notificação no canto da tela. Passa sozinha, menos a de erro, que espera ser fechada;
  * com o mouse ou o foco nela, o tempo para. Devolve como tirá-la antes, quando ela perde o
  * sentido.
+ *
+ * Com `refused`, a notificação é uma pergunta: espera a resposta, e fechá-la é responder não.
  */
-export function toast(kind: ToastKind, message: string, action?: ToastAction): () => void {
+export function toast(
+  kind: ToastKind,
+  message: string,
+  action?: ToastAction,
+  question?: { refused: () => void },
+): () => void {
   const { root, status, alert } = placeToasts();
   for (const other of root.querySelectorAll<HTMLElement>(".toast")) {
     // O mesmo aviso de novo não diz nada de novo: toma o lugar do que já estava lá.
@@ -186,7 +218,7 @@ export function toast(kind: ToastKind, message: string, action?: ToastAction): (
   };
   const start = (): void => {
     window.clearTimeout(timer);
-    if (kind === "error") return;
+    if (kind === "error" || question) return;
     timer = window.setTimeout(dismiss, action ? TOAST_ACTION_MS : TOAST_MS);
   };
   const pause = (): void => window.clearTimeout(timer);
@@ -209,7 +241,17 @@ export function toast(kind: ToastKind, message: string, action?: ToastAction): (
       }),
     );
   }
-  item.append(button({ icon: "x", title: "Fechar aviso", size: "sm", onClick: dismiss }));
+  item.append(
+    button({
+      icon: "x",
+      title: "Fechar aviso",
+      size: "sm",
+      onClick: () => {
+        dismiss();
+        question?.refused();
+      },
+    }),
+  );
   (kind === "error" ? alert : status).append(item);
   dropOldest(root);
   start();
@@ -591,6 +633,7 @@ export function modal(options: {
   if (options.dismissible !== false) closeOnBackdrop(dialog, close);
   const closed = new Promise<void>((resolve) => {
     dialog.addEventListener("close", () => {
+      clearance.unobserve(dialog);
       dialog.remove();
       placeToasts();
       // Quem abriu o diálogo pode não estar mais na tela para receber o foco de volta.
@@ -605,6 +648,7 @@ export function modal(options: {
   // se ainda estiver apertada, não aciona nada.
   dialog.focus();
   placeToasts();
+  clearance.observe(dialog);
   return { dialog, body, footer, close, closed };
 }
 

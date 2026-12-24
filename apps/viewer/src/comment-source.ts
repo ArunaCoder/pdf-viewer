@@ -1,6 +1,7 @@
 // De onde vêm os comentários do painel: as anotações do arquivo, lidas pelo pdf.js, com o que
 // se fez, mudou ou apagou desde que ele abriu por cima.
 
+import { withLocalZone } from "./annotation-data";
 import type { AnnotationKind } from "./annotation-style";
 import type { EditedMark } from "./annotations";
 import {
@@ -12,7 +13,7 @@ import {
 } from "./comment-list";
 import { quoteUnder, type TextPiece, type Word, wordsOf } from "./comment-quotes";
 import { el } from "./dom";
-import { formatDate, formatPdfDate } from "./format";
+import { formatDate } from "./format";
 import { type PDFDocumentProxy, type PDFPageProxy, pdfjsLib } from "./pdfjs";
 
 /** O que se anotou desde que o documento abriu. */
@@ -230,7 +231,7 @@ function markOf({ id, born, page, kind, text, color, rect, quads }: EditedMark):
 
 function dateOf(raw: string | null): MarkDate | null {
   if (raw === null) return null;
-  const date = pdfjsLib.PDFDateString.toDateObject(raw);
-  const text = formatPdfDate(raw, date);
+  const date = pdfjsLib.PDFDateString.toDateObject(withLocalZone(raw));
+  const text = formatDate(date);
   return date && text !== null ? { text, time: date.getTime() } : null;
 }

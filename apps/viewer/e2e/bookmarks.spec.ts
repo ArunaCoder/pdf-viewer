@@ -162,8 +162,51 @@ test("no PDF que veio de um anexo, os marcadores valem enquanto ele está aberto
   await expect(section(app)).toContainText("valem enquanto ele estiver aberto");
   await app.page.keyboard.press("Control+b");
   await expect(rows(app)).toHaveCount(1);
-  expect(await app.calls("set_bookmarks")).toEqual([]);
-  expect(await app.calls("list_bookmarks")).toEqual([]);
+  await expect(section(app)).toContainText("valem enquanto ele estiver aberto");
+});
+
+test("apagar o histórico avisa dos marcadores, e os da aba aberta duram só com ela", async ({
+  app,
+}) => {
+  await app.launch({ documents: [file({ bookmarks: [{ page: 9, name: "Assinaturas" }] })] });
+  await openOutline(app);
+  await expect(rows(app)).toHaveCount(1);
+  await app.page.keyboard.press("Control+,");
+  await app.page.getByRole("button", { name: "Apagar o histórico de leitura" }).click();
+  const question = app.page.getByRole("dialog", { name: "Apagar o histórico de leitura?" });
+  await expect(question).toContainText("O marcador que você fez nos seus documentos também é");
+  await question.getByRole("button", { name: "Cancelar" }).click();
+  await expect(question).toBeHidden();
+  expect(await app.calls("clear_recent")).toEqual([]);
+
+  await app.page.getByRole("button", { name: "Apagar o histórico de leitura" }).click();
+  await question.getByRole("button", { name: "Apagar" }).click();
+  await expect(app.page.locator(".toast-success")).toContainText("apagado");
+  await app.page.keyboard.press("Escape");
+  await expect(rows(app), "o que está na tela é da pessoa").toHaveCount(1);
+  await expect(section(app)).toContainText("O Violeta não está lembrando este documento");
+});
+
+test("deixar de lembrar os documentos pergunta antes de levar os marcadores", async ({ app }) => {
+  await app.launch({
+    recent: [{ name: "contrato.pdf", folder: "C:\\Documentos", bookmarks: 2 }],
+  });
+  await expect(app.page.locator(".recent-row")).toHaveCount(1);
+  await app.page.keyboard.press("Control+,");
+  const remember = app.page.getByLabel("Lembrar os documentos abertos");
+  const question = app.page.getByRole("dialog", { name: "Deixar de lembrar os documentos?" });
+  await remember.click();
+  await expect(question).toContainText("Os 2 marcadores que você fez nos seus documentos");
+  await question.getByRole("button", { name: "Cancelar" }).click();
+  await expect(remember, "sem a confirmação, tudo fica como estava").toBeChecked();
+  expect(await app.calls("update_settings")).toEqual([]);
+
+  await remember.click();
+  await question.getByRole("button", { name: "Desligar" }).click();
+  await expect(remember).not.toBeChecked();
+  expect((await app.calls("update_settings")).map(({ args }) => args.changes)).toEqual([
+    { privacy: { rememberDocuments: false } },
+  ]);
 });
 
 test("os marcadores seguem os números de página do documento e o arquivo que encolheu", async ({

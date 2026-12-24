@@ -10,8 +10,8 @@ import { button, toast } from "./ui";
 
 export interface BookmarksHost {
   readonly documentId: number;
-  /** O documento tem arquivo próprio; sem ele, não há onde os marcadores fiquem. */
-  readonly onDisk: boolean;
+  /** O documento veio de dentro de outro, e não de um arquivo. */
+  readonly attached: boolean;
   /** Quantas páginas o documento tem. */
   pages(): number;
   /** O número da página como o documento o mostra. */
@@ -26,7 +26,9 @@ export interface BookmarksHost {
 const NOTES = {
   empty:
     "Marque uma página para voltar a ela depois. O marcador fica neste computador; o PDF não muda.",
-  temporary: "Este PDF veio de um anexo: os marcadores valem enquanto ele estiver aberto.",
+  attached: "Este PDF veio de um anexo: os marcadores valem enquanto ele estiver aberto.",
+  forgotten:
+    "O Violeta não está lembrando este documento: os marcadores valem enquanto ele estiver aberto.",
   unread: "Não foi possível ler os marcadores deste documento.",
 };
 
@@ -49,6 +51,8 @@ export class Bookmarks {
   private naming: { page: number; field: HTMLInputElement } | null = null;
   private loading: Promise<boolean> | null = null;
   private failed = false;
+  /** Se o Rust guarda os marcadores para a próxima vez. */
+  private kept = true;
   /** As gravações, uma depois da outra: a última é a que fica. */
   private saving: Promise<void> = Promise.resolve();
   /** Tira da tela o aviso que oferece mexer no marcador. */
@@ -73,10 +77,10 @@ export class Bookmarks {
    * de agora apagaria os de antes.
    */
   load(): Promise<boolean> {
-    if (!this.host.onDisk) return Promise.resolve(true);
     this.loading ??= listBookmarks(this.host.documentId).then(
-      (list) => {
-        this.list = list;
+      ({ bookmarks, kept }) => {
+        this.list = bookmarks;
+        this.kept = kept;
         this.failed = false;
         this.render();
         return true;
@@ -89,6 +93,20 @@ export class Bookmarks {
       },
     );
     return this.loading;
+  }
+
+  /**
+   * O que o app lembra da leitura foi apagado ou voltou a ser guardado. Os marcadores da tela
+   * são da pessoa e continuam nela; o que muda é se ficam para a próxima vez.
+   */
+  async historyChanged(): Promise<void> {
+    if (!this.loading || !(await this.loading)) return;
+    const found = await listBookmarks(this.host.documentId).catch(() => null);
+    if (found === null || found.kept === this.kept) return;
+    const { kept } = found;
+    this.kept = kept;
+    if (kept && this.list.length > 0) this.save(this.list);
+    else this.renderNote();
   }
 
   has(page: number): boolean {
@@ -167,9 +185,13 @@ export class Bookmarks {
   private save(list: readonly Bookmark[]): void {
     this.list = list;
     this.render();
-    if (!this.host.onDisk) return;
     this.saving = this.saving
-      .then(() => setBookmarks(this.host.documentId, this.list))
+      .then(async () => {
+        const kept = await setBookmarks(this.host.documentId, this.list);
+        if (kept === this.kept) return;
+        this.kept = kept;
+        this.renderNote();
+      })
       .catch((error: unknown) => {
         const reason = toFailure(error).message;
         toast(
@@ -185,16 +207,20 @@ export class Bookmarks {
 
   // ── A lista ───────────────────────────────────────────────────────────────
 
-  private render(): void {
-    const note = this.failed
-      ? NOTES.unread
-      : !this.host.onDisk
-        ? NOTES.temporary
-        : this.list.length === 0
-          ? NOTES.empty
-          : "";
+  private renderNote(): void {
+    const note = this.noteNow();
     this.note.textContent = note;
     this.note.hidden = note === "";
+  }
+
+  private noteNow(): string {
+    if (this.failed) return NOTES.unread;
+    if (!this.kept) return this.host.attached ? NOTES.attached : NOTES.forgotten;
+    return this.list.length === 0 ? NOTES.empty : "";
+  }
+
+  private render(): void {
+    this.renderNote();
     replaceChildren(
       this.rows,
       this.list.map((bookmark) => this.row(bookmark)),

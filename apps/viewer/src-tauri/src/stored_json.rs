@@ -5,6 +5,7 @@
 //! existisse, e o arquivo é posto de lado com o sufixo `.corrupt`, em vez de perdido na próxima
 //! gravação.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,15 +21,15 @@ pub fn read<T>(file: &Path, parse: impl FnOnce(&[u8]) -> Result<T, String>) -> O
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
         Err(error) => {
-            log::warn!("could not read {}: {error}", file.display());
+            log::warn!("could not read {}: {error}", name_of(file));
             return None;
         }
     };
     parse(&bytes)
         .inspect_err(|reason| {
-            log::warn!("setting aside {}: {reason}", file.display());
+            log::warn!("setting aside {}: {reason}", name_of(file));
             if let Err(error) = fs::rename(file, set_aside_path(file)) {
-                log::warn!("could not set aside {}: {error}", file.display());
+                log::warn!("could not set aside {}: {error}", name_of(file));
             }
         })
         .ok()
@@ -48,6 +49,26 @@ pub fn write(file: &Path, value: &impl Serialize) -> io::Result<()> {
     write_replacing(file, &bytes)
 }
 
+/// Apaga `file` e o que tiver sido posto de lado no lugar dele.
+///
+/// # Errors
+///
+/// A falha de apagar; o arquivo que não existe não é uma.
+pub fn erase(file: &Path) -> io::Result<()> {
+    let erase = |path: &Path| match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    };
+    // Os dois, mesmo que um falhe.
+    let erased = erase(&set_aside_path(file));
+    erase(file).and(erased)
+}
+
+/// O nome do arquivo, para o log: a pasta tem o nome da pessoa no meio.
+fn name_of(file: &Path) -> Cow<'_, str> {
+    file.file_name().unwrap_or_default().to_string_lossy()
+}
+
 /// Onde fica o arquivo que não se conseguiu interpretar.
 fn set_aside_path(file: &Path) -> PathBuf {
     let mut path = file.as_os_str().to_owned();
@@ -60,7 +81,7 @@ mod tests {
     use std::error::Error;
     use std::fs;
 
-    use super::{read, write};
+    use super::{erase, read, write};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -84,6 +105,11 @@ mod tests {
         assert_eq!(read::<()>(&file, |_| Err("não fecha".to_owned())), None);
         assert!(!file.exists());
         assert_eq!(fs::read(dir.path().join("x.json.corrupt"))?, b"{");
+
+        write(&file, &1)?;
+        erase(&file)?;
+        assert_eq!(fs::read_dir(dir.path())?.count(), 0, "apagar leva os dois");
+        erase(&file)?;
         Ok(())
     }
 }

@@ -99,3 +99,21 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+
+/* Sobre um diálogo que chega até o canto, os avisos são uma faixa dele, acima do rodapé. */
+.toast-stack.docked {
+  position: static;
+  flex: none;
+  width: auto;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.toast-stack.docked:has(.toast) {
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.toast-stack.docked .toast {
+  box-shadow: none;
+}

@@ -13,10 +13,15 @@ const rust = vi.hoisted(() => ({
 }));
 const ask = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => vi.fn());
+const showProgress = vi.hoisted(() => vi.fn());
 
 vi.mock("./ipc", async (original) => ({ ...(await original<object>()), ...rust }));
 vi.mock("./dialogs", () => ({ ask }));
-vi.mock("./ui", () => ({ toast, withProgress: (_: string, work: unknown) => work }));
+vi.mock("./ui", () => ({
+  toast,
+  showProgress,
+  withProgress: (_: string, work: unknown) => work,
+}));
 
 /** Imita o `annotationStorage`: avisa só da primeira alteração desde a última limpeza. */
 class FakePdf implements EditablePdf {
@@ -63,7 +68,7 @@ class FakePdf implements EditablePdf {
 }
 
 function setup(path: string | null = "C:\\Documentos\\a.pdf", signed: SignedState = "unsigned") {
-  const info: DocumentInfo = { id: 7, name: "a.pdf", size: 10, path, parentId: null };
+  const info: DocumentInfo = { id: 7, name: "a.pdf", size: 10, path, parentId: null, view: null };
   const pdf = new FakePdf();
   const host = {
     changed: vi.fn(),
@@ -77,15 +82,33 @@ function setup(path: string | null = "C:\\Documentos\\a.pdf", signed: SignedStat
   return { info, host, saver, pdf };
 }
 
+/** Um disco em que cada gravação do original espera o teste mandar terminar. */
+function slowDisk() {
+  const contents: string[] = [];
+  let finish = (): void => undefined;
+  rust.saveDocument.mockImplementation((_: number, bytes: Uint8Array) => {
+    contents.push(text(bytes));
+    return new Promise((resolve) => {
+      finish = () => resolve({ path: "C:\\Documentos\\a.pdf", original: true });
+    });
+  });
+  return {
+    contents,
+    writing: (count: number) => vi.waitFor(() => expect(contents).toHaveLength(count)),
+    finish: () => finish(),
+  };
+}
+
 const text = (bytes: unknown): string => new TextDecoder().decode(bytes as Uint8Array);
-const saved: SavedFile = { path: "D:\\copia.pdf" };
+const saved: SavedFile = { path: "D:\\copia.pdf", original: false };
 
 beforeEach(() => {
   vi.resetAllMocks();
   for (const command of Object.values(rust)) command.mockResolvedValue(undefined);
-  rust.saveDocument.mockResolvedValue({ path: "C:\\Documentos\\a.pdf" });
+  rust.saveDocument.mockResolvedValue({ path: "C:\\Documentos\\a.pdf", original: true });
   rust.saveEditedCopy.mockResolvedValue(saved);
   rust.saveDocumentCopy.mockResolvedValue(saved);
+  rust.closeWindow.mockResolvedValue({ state: "closed" });
 });
 
 describe("o que está por salvar", () => {
@@ -186,11 +209,13 @@ describe("salvar", () => {
 
   it("a cópia por cima do próprio arquivo é uma gravação no original", async () => {
     const { saver, pdf, info, host } = setup();
-    rust.saveEditedCopy.mockResolvedValue({ path: info.path });
+    // A mesma pasta, por uma unidade de rede: quem reconhece o arquivo é o Rust.
+    rust.saveEditedCopy.mockResolvedValue({ path: "Z:\\a.pdf", original: true });
     pdf.fill("nome", "Ana");
     await saver.saveCopy();
     expect(saver.canSave).toBe(false);
     expect(host.written).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenLastCalledWith("success", `Alterações salvas em ${info.name}.`);
   });
 
   it("depois de gravado, a cópia leva o arquivo novo, e não o que foi aberto", async () => {
@@ -234,6 +259,53 @@ describe("salvar", () => {
   });
 });
 
+describe("salvar durante uma gravação", () => {
+  it("o segundo pedido leva o que se digitou depois do primeiro, e só então está tudo salvo", async () => {
+    const { saver, pdf } = setup();
+    const disk = slowDisk();
+    pdf.fill("nome", "Ana");
+    const first = saver.save();
+    await disk.writing(1);
+    pdf.fill("nome", "Ana Lima");
+    const second = saver.save();
+    const third = saver.save();
+    disk.finish();
+    expect(await first).toBe("saved");
+    await disk.writing(2);
+    expect(toast, "ainda falta o que veio depois").not.toHaveBeenCalled();
+    disk.finish();
+    expect(await Promise.all([second, third])).toEqual(["saved", "saved"]);
+
+    expect(disk.contents).toEqual(["Ana", "Ana Lima"]);
+    expect(saver.modified).toBe(false);
+    expect(saver.saving).toBe(false);
+    expect(toast.mock.calls).toEqual([["success", "Alterações salvas em a.pdf."]]);
+  });
+
+  it("sem segundo pedido, o que ficou de fora é dito", async () => {
+    const { saver, pdf } = setup();
+    const disk = slowDisk();
+    pdf.fill("nome", "Ana");
+    const saving = saver.save();
+    await disk.writing(1);
+    pdf.fill("nome", "Ana Lima");
+    disk.finish();
+    expect(await saving).toBe("saved");
+    expect(disk.contents).toEqual(["Ana"]);
+    expect(saver.modified).toBe(true);
+    expect(toast.mock.calls).toEqual([["warning", expect.stringContaining("Salve de novo")]]);
+  });
+
+  it("pedido durante a cópia, grava no original mesmo sem alteração nova", async () => {
+    const { saver, pdf } = setup();
+    pdf.fill("nome", "Ana");
+    await Promise.all([saver.saveCopy(), saver.save()]);
+    expect(rust.saveEditedCopy).toHaveBeenCalledTimes(1);
+    expect(rust.saveDocument).toHaveBeenCalledTimes(1);
+    expect(saver.canSave).toBe(false);
+  });
+});
+
 describe("documento assinado", () => {
   it.each(["signed", "unknown"] as const)(
     "pergunta antes de gravar no original (%s)",
@@ -271,6 +343,37 @@ describe("fechar", () => {
     ask.mockResolvedValue("save");
     rust.saveEditedCopy.mockResolvedValue(null);
     expect(await saver.confirmClose()).toBe(false);
+    expect(saver.modified).toBe(true);
+  });
+
+  it("o que se digita enquanto o fechamento salva também vai para o arquivo", async () => {
+    const { saver, pdf } = setup();
+    const disk = slowDisk();
+    pdf.fill("nome", "Ana");
+    ask.mockResolvedValue("save");
+    const closing = saver.confirmClose();
+    await disk.writing(1);
+    pdf.fill("nome", "Ana Lima");
+    disk.finish();
+    await disk.writing(2);
+    disk.finish();
+    expect(await closing).toBe(true);
+    expect(disk.contents).toEqual(["Ana", "Ana Lima"]);
+    expect(saver.modified).toBe(false);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("a cópia pergunta de novo pelo que se digitou enquanto ela era gravada", async () => {
+    const { saver, pdf } = setup(null);
+    pdf.fill("nome", "Ana");
+    ask.mockResolvedValueOnce("save").mockResolvedValueOnce(null);
+    rust.saveEditedCopy.mockImplementation(async () => {
+      pdf.fill("nome", "Ana Lima");
+      return saved;
+    });
+    expect(await saver.confirmClose(), "cancelar a segunda pergunta mantém a aba").toBe(false);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(rust.saveEditedCopy).toHaveBeenCalledTimes(1);
     expect(saver.modified).toBe(true);
   });
 
@@ -315,6 +418,114 @@ describe("fechar a janela", () => {
     await closer.run();
     expect(rust.saveDocument).toHaveBeenCalledTimes(2);
     expect(rust.closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("a alteração feita num documento já resolvido, enquanto outro grava, é outra pergunta", async () => {
+    const [one, two] = [setup(), setup()];
+    one.pdf.fill("nome", "Ana");
+    two.pdf.fill("nome", "Bruno");
+    const closer = new WindowCloser(
+      () => [one, two],
+      () => one,
+      () => undefined,
+    );
+    const answers: string[] = [];
+    ask.mockImplementation(async () => {
+      const answer = answers.length === 1 ? "save" : "discard";
+      answers.push(answer);
+      return answer;
+    });
+    rust.saveDocument.mockImplementation(async () => {
+      one.saver.touch();
+      return { path: "C:\\Documentos\\a.pdf", original: true };
+    });
+    await closer.run();
+    expect(answers, "o primeiro, o segundo e o primeiro outra vez").toEqual([
+      "discard",
+      "save",
+      "discard",
+    ]);
+    expect(rust.closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  describe("com um arquivo sendo gravado", () => {
+    const writing = { state: "writing", names: ["contrato.pdf"] };
+    const ended = vi.fn();
+
+    beforeEach(() => showProgress.mockReturnValue({ update: vi.fn(), end: ended }));
+
+    function closerOf(...tabs: ReturnType<typeof setup>[]): WindowCloser<ReturnType<typeof setup>> {
+      return new WindowCloser(
+        () => tabs,
+        () => tabs[0] ?? null,
+        () => undefined,
+      );
+    }
+
+    it("a gravação que termina logo não vira pergunta", async () => {
+      rust.closeWindow.mockResolvedValueOnce({ state: "retry" });
+      await closerOf(setup()).run();
+      expect(rust.closeWindow.mock.calls).toEqual([[false], [false]]);
+      expect(ask).not.toHaveBeenCalled();
+    });
+
+    it("o que se altera enquanto se espera por ela também é perguntado", async () => {
+      const tab = setup();
+      rust.closeWindow.mockImplementationOnce(async () => {
+        tab.pdf.fill("nome", "Ana");
+        return { state: "retry" };
+      });
+      ask.mockResolvedValue(null);
+      await closerOf(tab).run();
+      expect(ask).toHaveBeenCalledTimes(1);
+      expect(rust.closeWindow).toHaveBeenCalledTimes(1);
+    });
+
+    it("a que falhou deixa a janela aberta, com o aviso dela", async () => {
+      rust.closeWindow.mockResolvedValue({ state: "failed" });
+      await closerOf(setup()).run();
+      expect(rust.closeWindow.mock.calls).toEqual([[false]]);
+      expect(ask).not.toHaveBeenCalled();
+    });
+
+    it("a demorada diz o que grava, e a pessoa escolhe esperar, interromper ou ficar", async () => {
+      rust.closeWindow
+        .mockResolvedValueOnce(writing)
+        .mockResolvedValueOnce(writing)
+        .mockResolvedValueOnce({ state: "retry" });
+      ask.mockResolvedValueOnce("wait");
+      const closer = closerOf(setup());
+      await closer.run();
+      expect(ask.mock.calls[0]?.[0].subtitle).toBe("contrato.pdf");
+      expect(ask, "quem escolheu esperar não é perguntado de novo").toHaveBeenCalledTimes(1);
+      expect(showProgress.mock.calls[0]?.[0]).toContain("contrato.pdf");
+      expect(ended).toHaveBeenCalled();
+      expect(rust.closeWindow.mock.calls).toEqual([[false], [false], [false], [false]]);
+
+      rust.closeWindow.mockClear();
+      rust.closeWindow.mockResolvedValueOnce(writing);
+      ask.mockResolvedValueOnce("interrupt");
+      await closer.run();
+      expect(rust.closeWindow.mock.calls).toEqual([[false], [true]]);
+
+      rust.closeWindow.mockClear();
+      rust.closeWindow.mockResolvedValueOnce(writing);
+      ask.mockResolvedValueOnce(null);
+      await closer.run();
+      expect(rust.closeWindow.mock.calls).toEqual([[false]]);
+    });
+
+    it("insistir em fechar enquanto se espera pergunta outra vez", async () => {
+      const closer = closerOf(setup());
+      rust.closeWindow.mockResolvedValueOnce(writing).mockImplementationOnce(async () => {
+        await closer.run();
+        return writing;
+      });
+      ask.mockResolvedValueOnce("wait").mockResolvedValueOnce("interrupt");
+      await closer.run();
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(rust.closeWindow.mock.calls).toEqual([[false], [false], [true]]);
+    });
   });
 });
 

@@ -9,38 +9,40 @@ import { showAbout } from "./about-dialog";
 import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf, shortcutText } from "./commands";
 import { copyText, installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
-import { ask } from "./dialogs";
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
+import { confirmForgetting } from "./forgetting";
 import { oncePerFrame } from "./frame";
 import { icon } from "./icons";
 import {
   clearRecent,
   closeDocument,
-  countBookmarks,
   type DocumentInfo,
   type OpenFailure,
   type OpenOutcome,
   onCloseRequested,
   onDocumentsOpened,
   onDocumentsOpening,
+  onSettingsChanged,
   openRecent,
   pickDocuments,
   type RecentEntry,
   recentDocuments,
   removeRecent,
+  restoreTabs,
   type Session,
   showInFolder,
   startSession,
   toFailure,
 } from "./ipc";
+import { installLinkHint } from "./link-hint";
 import { OpeningNotice } from "./opening-notice";
 import { viewerLib } from "./pdfjs";
 import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
 import { recentSection } from "./recents";
 import { focusNextArea } from "./regions";
 import { WindowCloser } from "./saving";
-import { rememberedTabs, rememberTabs } from "./session-tabs";
+import { rememberTabs } from "./session-tabs";
 import { changeSettings, receiveSettings } from "./settings";
 import { showSettings } from "./settings-dialog";
 import { comboOf } from "./shortcuts";
@@ -95,7 +97,11 @@ export class App {
     () => this.active,
     (view) => this.activate(view),
   );
+  /** Quantas vezes o Rust já entregou cada documento, o que ele confere ao fechar um. */
+  private readonly deliveries = new Map<number, number>();
   private windowTitle = "";
+  /** Tira da tela a oferta das abas da última vez. */
+  private dismissOffer: (() => void) | null = null;
   /** Tira da tela o aviso de que um recente não abriu. */
   private dismissRecentFailure: (() => void) | null = null;
   private readonly toolbar: Toolbar;
@@ -139,7 +145,7 @@ export class App {
             icon: "settings",
             title: "Configurações e ajuda",
             attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
-            onClick: (event) => showAppMenu(event.currentTarget as HTMLElement),
+            onClick: (event) => this.showAppMenu(event.currentTarget as HTMLElement),
           }),
         ]),
         this.toolbar.root,
@@ -149,6 +155,7 @@ export class App {
     );
     this.stage.append(this.welcome);
     mountToasts();
+    installLinkHint();
     setFocusHome(() => this.active?.focus());
     window.addEventListener("keydown", (event) => this.onKey(event));
     // Como a pessoa anda pela janela: o estilo mostra o contorno do documento só a quem usa
@@ -176,6 +183,7 @@ export class App {
     });
     await onCloseRequested(() => void this.closer.run());
     await onDocumentsOpened((outcome) => void restored.then(() => this.receive(outcome)));
+    await onSettingsChanged(receiveSettings);
     await onDocumentsOpening((names) => void restored.then(() => this.opening.update(names)));
     this.restore(await startSession());
     ready();
@@ -189,11 +197,48 @@ export class App {
     receiveSettings(session.settings);
     this.opening.update(session.opening);
     session.failed.forEach(reportFailure);
-    const saved = rememberedTabs();
-    for (const info of restoredOrder(session.documents, saved)) {
+    for (const info of session.documents) this.countDelivery(info);
+    for (const info of restoredOrder(session.documents, session.tabs)) {
       this.insert(info, this.views.length);
     }
-    const front = this.views.find((view) => view.info.id === saved.active) ?? this.views.at(-1);
+    this.activateOr(session.tabs.active, this.views.at(-1));
+    if (session.interrupted > 0) this.offerTabs(session.interrupted);
+  }
+
+  /**
+   * As abas de uma sessão que não terminou bem. Uma delas pode ter derrubado o app, e por
+   * isso quem as reabre é a pessoa.
+   */
+  private offerTabs(count: number): void {
+    this.dismissOffer = toast(
+      "warning",
+      "O Violeta não fechou direito da última vez.",
+      {
+        label: count === 1 ? "Reabrir a aba" : `Reabrir as ${count} abas`,
+        run: () => void this.reopenTabs(),
+      },
+      { refused: () => void restoreTabs(false).catch(() => undefined) },
+    );
+  }
+
+  private async reopenTabs(): Promise<void> {
+    try {
+      const { documents, active } = await restoreTabs(true);
+      for (const info of documents) {
+        this.countDelivery(info);
+        if (!this.views.some((view) => view.info.id === info.id)) {
+          this.insert(info, this.views.length);
+        }
+      }
+      this.activateOr(active, this.active ?? this.views.at(-1));
+    } catch (error) {
+      toast("error", toFailure(error).message);
+    }
+  }
+
+  /** Põe à frente a aba do documento `id` ou, sem ela, `other`. */
+  private activateOr(id: number | null, other: DocumentView | undefined): void {
+    const front = this.views.find((view) => view.info.id === id) ?? other;
     if (front) this.activate(front);
   }
 
@@ -204,11 +249,32 @@ export class App {
 
   /** A aba do documento: a que já existe, se ele já está aberto, ou uma nova. */
   private add(info: DocumentInfo, activate: boolean): void {
+    this.countDelivery(info);
     const open = this.views.find((view) => view.info.id === info.id);
     const tabs = this.views.map((view) => view.info);
     const view = open ?? this.insert(info, insertionIndex(info, tabs));
     if (activate || !this.active) this.activate(view);
     else void this.refresh();
+    if (!open && activate) void this.tellResumed(view);
+  }
+
+  /** O documento que não abre na primeira página diz por quê, e como ir a ela. */
+  private async tellResumed(view: DocumentView): Promise<void> {
+    await view.load();
+    const page = Math.min(view.info.view?.page ?? 1, view.state.pages);
+    if (page <= 1 || !view.state.loaded || !this.views.includes(view)) return;
+    toast("info", `Continuando da página ${page}.`, {
+      label: "Ir para o início",
+      run: () => {
+        if (!this.views.includes(view)) return;
+        this.activate(view);
+        view.goToPage(1);
+      },
+    });
+  }
+
+  private countDelivery({ id }: DocumentInfo): void {
+    this.deliveries.set(id, (this.deliveries.get(id) ?? 0) + 1);
   }
 
   private insert(info: DocumentInfo, index: number): DocumentView {
@@ -216,17 +282,20 @@ export class App {
       openDocument: (opened) => this.add(opened, true),
       changed: (changed) => this.changed(changed),
       close: (closing) => void this.close(closing),
+      activate: (chosen) => this.activate(chosen),
     });
     this.views.splice(index, 0, view);
     this.stage.append(view.root);
-    void view.load();
+    // A aba que voltou da última vez espera ser escolhida para ir ao disco.
+    if (info.size !== null) void view.load();
     return view;
   }
 
   private activate(view: DocumentView | null): void {
     this.active = view;
-    for (const v of this.views) v.setActive(v === view);
+    for (const v of this.views) v.setShown(v === view);
     this.toolbar.bind(view);
+    void view?.load();
     view?.focus();
     void this.refresh();
   }
@@ -247,9 +316,15 @@ export class App {
       void this.refresh();
     }
     // O Rust fica sabendo já, antes de a aba terminar de se desfazer: o mesmo arquivo pedido
-    // de novo tem de abrir, e não voltar para o documento que está saindo. A falha de
-    // liberar os bytes só pesa na memória.
-    const released = closeDocument(view.info.id).catch(() => undefined);
+    // de novo tem de abrir, e não voltar para o documento que está saindo. Se ele já respondeu
+    // com este, a conta das entregas, que é a deste instante, não fecha, e o documento fica
+    // para a aba que vem. A falha de liberar os bytes só pesa na memória.
+    const { id } = view.info;
+    const seen = this.deliveries.get(id) ?? 0;
+    const released = view
+      .rememberReading()
+      .then(() => closeDocument(id, seen))
+      .catch(() => undefined);
     await view.destroy();
     await released;
     return true;
@@ -350,8 +425,13 @@ export class App {
     const rows = [...this.welcome.querySelectorAll<HTMLElement>(".recent-row")];
     const position = rows.findIndex((row) => row.dataset.recent === String(entry.id));
     try {
-      const lost = await countBookmarks(entry.id);
-      if (lost > 0 && !(await confirmForgetting(lost, entry.name))) return;
+      const accepted = await confirmForgetting({
+        recentId: entry.id,
+        title: "Tirar da lista?",
+        action: "Tirar da lista",
+        subtitle: entry.name,
+      });
+      if (!accepted) return;
       await removeRecent(entry.id);
     } catch (error) {
       toast("error", toFailure(error).message);
@@ -369,13 +449,19 @@ export class App {
 
   private async clearRecent(): Promise<void> {
     try {
-      const lost = await countBookmarks(null);
-      if (lost > 0 && !(await confirmForgetting(lost, null))) return;
+      if (!(await confirmForgetting({ title: "Limpar os recentes?", action: "Limpar" }))) return;
       await clearRecent();
     } catch (error) {
       toast("error", toFailure(error).message);
     }
-    await this.refreshRecent();
+    this.historyErased();
+  }
+
+  /** O que o Rust lembrava se foi, e com ele o que a tela ainda oferecia. */
+  private historyErased(): void {
+    this.dismissOffer?.();
+    for (const view of this.views) void view.historyChanged();
+    void this.refreshRecent();
   }
 
   private async showInFolder(view = this.active): Promise<void> {
@@ -385,6 +471,20 @@ export class App {
     } catch (error) {
       toast("error", toFailure(error).message);
     }
+  }
+
+  /** O menu do app, que existe também sem documento aberto. */
+  private showAppMenu(anchor: HTMLElement): void {
+    showMenu(anchor, [
+      commandEntry("settings", { icon: "settings", run: () => this.showSettings() }),
+      commandEntry("shortcuts", { icon: "keyboard", run: showShortcuts }),
+      { separator: true },
+      { label: "Sobre o Violeta PDF", icon: "info", run: () => void showAbout() },
+    ]);
+  }
+
+  private showSettings(): void {
+    showSettings(() => this.historyErased());
   }
 
   private toggleTheme(): void {
@@ -502,7 +602,7 @@ export class App {
     nextArea: () => focusNextArea(this.mount, 1),
     previousArea: () => focusNextArea(this.mount, -1),
     fullscreen: () => this.actions.toggleFullscreen(),
-    settings: showSettings,
+    settings: () => this.showSettings(),
     shortcuts: showShortcuts,
   };
 
@@ -530,7 +630,7 @@ export class App {
       fitWidth: (view) => view.setScale("page-width"),
       rotateRight: (view) => view.rotate(90),
       rotateLeft: (view) => view.rotate(-90),
-      sidebar: (view) => view.setSidebar(!view.state.sidebarOpen),
+      sidebar: (view) => view.setSidebar(!view.state.sidebarShown),
       attachments: (view) => view.setDrawer(!view.state.drawerOpen),
     };
 
@@ -615,40 +715,8 @@ export class App {
   }
 }
 
-/** O menu do app, que existe também sem documento aberto. */
-function showAppMenu(anchor: HTMLElement): void {
-  showMenu(anchor, [
-    commandEntry("settings", { icon: "settings", run: showSettings }),
-    commandEntry("shortcuts", { icon: "keyboard", run: showShortcuts }),
-    { separator: true },
-    { label: "Sobre o Violeta PDF", icon: "info", run: () => void showAbout() },
-  ]);
-}
-
 function reportFailure(failure: OpenFailure): void {
   toast("error", `${failure.name}: ${toFailure(failure.error).message}`);
-}
-
-/**
- * Tirar um documento dos recentes apaga os marcadores que a pessoa fez nele, e isso não se
- * desfaz. `name` é o do documento; `null`, todos.
- */
-async function confirmForgetting(bookmarks: number, name: string | null): Promise<boolean> {
-  const many = bookmarks !== 1;
-  const where = name === null ? "nos seus documentos" : "neste documento";
-  const answer = await ask({
-    title: name === null ? "Limpar os recentes?" : "Tirar da lista?",
-    subtitle: name ?? "Todos os documentos da lista",
-    icon: "bookmark",
-    text: [
-      many
-        ? `Os ${bookmarks} marcadores que você fez ${where} também são apagados.`
-        : `O marcador que você fez ${where} também é apagado.`,
-      name === null ? "Os arquivos PDF não mudam." : "O arquivo PDF não muda.",
-    ],
-    choices: [{ label: name === null ? "Limpar" : "Tirar da lista", value: "yes", primary: true }],
-  });
-  return answer === "yes";
 }
 
 function scroll(view: DocumentView, gesture: ScrollGesture): boolean {

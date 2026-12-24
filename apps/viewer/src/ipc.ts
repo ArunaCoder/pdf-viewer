@@ -8,22 +8,47 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type { IpcErrorCode } from "./ipc-error-codes.generated";
-import type { Settings, SettingsChange } from "./settings";
+import type { ScrollModeName, Settings, SettingsChange, SpreadModeName } from "./settings";
+import type { SavedTabs } from "./tab-order";
 
 export type { IpcErrorCode };
 
 export interface DocumentInfo {
   id: number;
   name: string;
-  size: number;
+  /** Em bytes; `null` enquanto o Rust não leu o arquivo, que é quando alguém escolhe a aba. */
+  size: number | null;
   path: string | null;
   parentId: number | null;
+  /** Como ele foi deixado da última vez, se há o que retomar. */
+  view: ReadingView | null;
+}
+
+/** O ponto de leitura e o modo de exibição de um documento. */
+export interface ReadingView {
+  page: number;
+  /** O canto visível da página, em pontos do PDF. */
+  left: number;
+  top: number;
+  /** Um ajuste (`page-width`) ou uma escala (`1.25`). */
+  zoom: string;
+  rotation: number;
+  scrollMode: ScrollModeName;
+  spreadMode: SpreadModeName;
+  sidebar: boolean;
 }
 
 /** Uma página que a pessoa marcou, com o nome que lhe deu. */
 export interface Bookmark {
   page: number;
   name: string;
+}
+
+export interface DocumentBookmarks {
+  /** Na ordem das páginas. */
+  bookmarks: Bookmark[];
+  /** Se eles ficam guardados; se não, duram o que a aba durar. */
+  kept: boolean;
 }
 
 export interface IpcErrorPayload {
@@ -51,6 +76,16 @@ export interface Session {
   /** Os nomes dos arquivos que ainda estão abrindo. */
   opening: string[];
   settings: Settings;
+  /** As abas de antes da recarga ou, na partida, as da última vez. */
+  tabs: SavedTabs;
+  /** Quantas abas ficaram de uma sessão que não terminou bem, para oferecer. */
+  interrupted: number;
+}
+
+/** As abas que a pessoa aceitou reabrir. */
+export interface Reopened {
+  documents: DocumentInfo[];
+  active: number | null;
 }
 
 /** As versões que a tela Sobre mostra. */
@@ -65,7 +100,7 @@ export type Origin = { kind: "document" } | { kind: "page"; number: number };
 export type AttachmentKind = "pdf" | "image" | "text" | "document" | "other";
 
 /** Por que um tipo de arquivo pede confirmação antes de abrir. */
-export type OpenRisk = "web_page" | "archive" | "office";
+export type OpenRisk = "web_page" | "archive" | "office" | "windows_feature";
 
 /**
  * O que acontece ao abrir o anexo com o programa padrão. A régua é do Rust, que a aplica de
@@ -233,9 +268,12 @@ export type RecentState = "available" | "missing" | "unreachable";
 
 export interface SavedFile {
   path: string;
+  /** Se é o arquivo de onde o documento veio, por mais que o caminho se escreva diferente. */
+  original: boolean;
 }
 
-export interface SavedAttachment extends SavedFile {
+export interface SavedAttachment {
+  path: string;
   /** Se o arquivo leva a marca de "veio da internet", que faz o Windows avisar ao abri-lo. */
   marked: boolean;
   integrity: Integrity;
@@ -367,6 +405,8 @@ export function errorMessage(code: IpcErrorCode): string {
       return "Este documento veio de um anexo e não está em nenhuma pasta. Salve uma cópia primeiro.";
     case "file_changed":
       return "O arquivo foi alterado por outro programa depois de aberto aqui.";
+    case "original_set_aside":
+      return "A gravação parou no meio, e o arquivo original ficou na mesma pasta com outro nome, que começa com “.violeta-”. Suas alterações continuam aqui: salve uma cópia.";
     case "read_only_file":
       return "O arquivo é somente leitura.";
     case "edit_mismatch":
@@ -416,8 +456,22 @@ export const clearRecent = (): Promise<void> => call("clear_recent");
 export const documentBytes = (documentId: number): Promise<ArrayBuffer> =>
   call("document_bytes", { documentId });
 
-export const closeDocument = (documentId: number): Promise<void> =>
-  call("close_document", { documentId });
+/** O documento apareceu, ou a tela disse por que não: ele não travou o app. */
+export const documentShown = (documentId: number): Promise<void> =>
+  call("document_shown", { documentId });
+
+export const rememberView = (documentId: number, view: ReadingView): Promise<void> =>
+  call("remember_view", { documentId, view });
+
+export const setTabs = (tabs: SavedTabs): Promise<void> => call("set_tabs", { tabs });
+
+/** Reabre as abas de uma sessão que não terminou bem, ou as esquece. */
+export const restoreTabs = (accepted: boolean): Promise<Reopened> =>
+  call("restore_tabs", { accepted });
+
+/** Fecha o documento. `seen` é quantas vezes ele já foi recebido: com outra a caminho, ele fica. */
+export const closeDocument = (documentId: number, seen: number): Promise<void> =>
+  call("close_document", { documentId, seen });
 
 /** A imagem que a pessoa escolheu no seletor, já conferida; `null` se ela desistiu. */
 export async function pickImage(): Promise<ArrayBuffer | null> {
@@ -425,15 +479,17 @@ export async function pickImage(): Promise<ArrayBuffer | null> {
   return bytes.byteLength > 0 ? bytes : null;
 }
 
-/** Os marcadores que a pessoa pôs no documento, na ordem das páginas. */
-export const listBookmarks = (documentId: number): Promise<Bookmark[]> =>
+/** Os marcadores que a pessoa pôs no documento. */
+export const listBookmarks = (documentId: number): Promise<DocumentBookmarks> =>
   call("list_bookmarks", { documentId });
 
-/** Guarda os marcadores do documento no lugar dos que havia. */
-export const setBookmarks = (documentId: number, bookmarks: readonly Bookmark[]): Promise<void> =>
-  call("set_bookmarks", { documentId, bookmarks });
+/** Troca os marcadores do documento; `false` se eles só duram o que a aba durar. */
+export const setBookmarks = (
+  documentId: number,
+  bookmarks: readonly Bookmark[],
+): Promise<boolean> => call("set_bookmarks", { documentId, bookmarks });
 
-/** Quantos marcadores se perdem com o recente `recentId` ou, sem ele, com a lista inteira. */
+/** Quantos marcadores se perdem com o recente `recentId` ou, sem ele, com o histórico inteiro. */
 export const countBookmarks = (recentId: number | null): Promise<number> =>
   call("count_bookmarks", { recentId });
 
@@ -456,12 +512,25 @@ export const listSignatures = (documentId: number, password: string | null): Pro
 
 export const acknowledgeClose = (): Promise<void> => call("acknowledge_close");
 
-export const closeWindow = (): Promise<void> => call("close_window");
+/** O que veio do pedido de fechar a janela. */
+export type CloseOutcome =
+  | { state: "closed" }
+  /** Uma gravação terminou enquanto se esperava: dá para pedir de novo. */
+  | { state: "retry" }
+  /** Uma gravação terminou mal, e a janela fica para a pessoa ler o aviso dela. */
+  | { state: "failed" }
+  | { state: "writing"; names: string[] };
+
+/** Fecha a janela; o que estiver sendo gravado só é interrompido com `interrupt`. */
+export const closeWindow = (interrupt: boolean): Promise<CloseOutcome> =>
+  call("close_window", { interrupt });
 
 export const showInFolder = (documentId: number): Promise<void> =>
   call("show_in_folder", { documentId });
 
-export const openExternalLink = (url: string): Promise<void> => call("open_external_link", { url });
+/** Pergunta à pessoa e abre `url`; `label` é o que o link diz na página. */
+export const openExternalLink = (url: string, label: string): Promise<void> =>
+  call("open_external_link", { url, label });
 
 export const listAttachments = (
   documentId: number,
@@ -510,6 +579,10 @@ export const onDocumentsOpened = (handler: (outcome: OpenOutcome) => void): Prom
 /** Os nomes dos arquivos que estão abrindo agora, a cada mudança; vazio quando não há nenhum. */
 export const onDocumentsOpening = (handler: (names: string[]) => void): Promise<UnlistenFn> =>
   listen<string[]>("documents-opening", (event) => handler(event.payload));
+
+/** O Rust mudou uma preferência por conta própria. */
+export const onSettingsChanged = (handler: (settings: Settings) => void): Promise<UnlistenFn> =>
+  listen<Settings>("settings-changed", (event) => handler(event.payload));
 
 /** A janela foi mandada fechar com alterações por salvar (`src-tauri/src/closing.rs`). */
 export const onCloseRequested = (handler: () => void): Promise<UnlistenFn> =>

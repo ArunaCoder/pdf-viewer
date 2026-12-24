@@ -7,7 +7,7 @@ import type { SidebarContent } from "./sidebar-sections";
 
 export interface OutlineHost {
   goToDestination(dest: unknown): void;
-  openLink(url: string): void;
+  openLink(url: string, label: string): void;
 }
 
 interface OutlineItem {
@@ -76,7 +76,8 @@ export class Outline implements SidebarContent {
       {
         class: "outline-item",
         attrs: { role: "treeitem", tabindex: "0" },
-        title: item.title,
+        title: item.url ? `${item.title}\n${item.url}` : item.title,
+        dataset: item.url ? { destination: item.url } : {},
         on: {
           click: () => this.follow(item),
           keydown: (event) => {
@@ -96,7 +97,7 @@ export class Outline implements SidebarContent {
     if (item.dest !== null && item.dest !== undefined) {
       this.host.goToDestination(item.dest);
     } else if (item.url) {
-      this.host.openLink(item.url);
+      this.host.openLink(item.url, item.title);
     }
   }
 }

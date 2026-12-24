@@ -47,7 +47,15 @@ tauri-plugin-single-instance = { workspace = true }
 # versão e com as features que ele escolhe.
 rfd = { version = "0.16.0", default-features = false }
 
+# Dar o nome final a um arquivo só se ninguém o tiver: a `std` só sabe renomear por cima. Já
+# vinha nos testes, e as dependências dela já estão na árvore do Windows com o Tauri.
+tempfile = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
+# O `ReplaceFile`, por uma função sem `unsafe`: é a única troca que mantém as permissões, a data
+# de criação e os fluxos do arquivo trocado. Sem dependências nem código C; só a feature
+# `kernel`, que é a da `kernel32.dll`.
+winsafe = { version = "0.0.29", features = ["kernel"] }
 # O volume e o número do arquivo no NTFS, por uma função sem `unsafe`: é como se sabe que
 # dois caminhos são o mesmo arquivo. Já vem na árvore com o `tauri-utils` (`walkdir`).
 winapi-util = "0.1.11"
@@ -58,7 +66,6 @@ windows-version = "0.1.7"
 # Monta os PDFs de teste dos comandos de anexo.
 lopdf = { workspace = true }
 strum = { workspace = true }
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

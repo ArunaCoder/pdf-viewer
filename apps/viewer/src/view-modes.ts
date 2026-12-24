@@ -13,6 +13,12 @@ export const SCROLL_MODES: Record<ScrollModeName, number> = {
   page: ScrollMode.PAGE,
 };
 
+/** O nome do modo `mode` numa das tabelas daqui. */
+export function modeName<Name extends string>(modes: Record<Name, number>, mode: number): Name {
+  const names = Object.keys(modes) as [Name, ...Name[]];
+  return names.find((name) => modes[name] === mode) ?? names[0];
+}
+
 export const SPREAD_MODES: Record<SpreadModeName, number> = {
   none: SpreadMode.NONE,
   odd: SpreadMode.ODD,

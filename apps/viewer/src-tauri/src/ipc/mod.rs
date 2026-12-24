@@ -11,9 +11,8 @@
 //!   abertos com o programa padrão, que o app esvazia do que ninguém editou.
 //! - **Nenhum executável entregue ao sistema**, e nenhum anexo de tipo arriscado sem a
 //!   confirmação do usuário no pedido ([`pdf_attachments::kind::open_verdict`]).
-//! - **Nenhum link fora de `http`, `https` e `mailto`** — um `file:` ou um protocolo
-//!   registrado por outro programa (`ms-msdt:`, `search-ms:`) é o vetor clássico de PDF
-//!   malicioso.
+//! - **Nenhum link fora de `http`, `https` e `mailto`**, e nenhum sem a pessoa ver antes para
+//!   onde ele leva, numa pergunta que é feita daqui ([`crate::links`]).
 //!
 //! # Comando novo
 //!
@@ -48,6 +47,10 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         documents::remove_recent,
         documents::clear_recent,
         documents::document_bytes,
+        documents::document_shown,
+        documents::remember_view,
+        documents::set_tabs,
+        documents::restore_tabs,
         documents::close_document,
         documents::save_document_copy,
         documents::show_in_folder,
@@ -144,16 +147,28 @@ mod tests {
         );
 
         let capability: serde_json::Value = serde_json::from_str(include_str!("../../capabilities/default.json"))?;
-        let allowed: BTreeSet<String> = capability["permissions"]
+        let (commands, others): (Vec<&str>, Vec<&str>) = capability["permissions"]
             .as_array()
             .ok_or("permissions")?
             .iter()
-            .filter_map(|permission| {
-                permission
-                    .as_str()?
-                    .strip_prefix("allow-")
-                    .map(|name| name.replace('-', "_"))
-            })
+            .filter_map(serde_json::Value::as_str)
+            .partition(|permission| permission.starts_with("allow-"));
+        assert_eq!(
+            others,
+            [
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
+                "core:window:allow-set-title",
+                "core:window:allow-set-fullscreen",
+                "core:window:allow-is-fullscreen",
+                "log:allow-log",
+            ],
+            "do Tauri e dos plugins, a página só alcança o que usa"
+        );
+        let allowed: BTreeSet<String> = commands
+            .iter()
+            .filter_map(|permission| permission.strip_prefix("allow-"))
+            .map(|name| name.replace('-', "_"))
             .collect();
         let expected: BTreeSet<String> = registered.iter().map(|&name| name.to_owned()).collect();
         assert_eq!(

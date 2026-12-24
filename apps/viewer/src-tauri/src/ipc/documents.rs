@@ -4,19 +4,19 @@ use std::path::{Path, PathBuf};
 
 use pdf_attachments::file_name::safe_file_name;
 use tauri::ipc::Response;
-use tauri::{AppHandle, Runtime, Url};
+use tauri::{AppHandle, Runtime};
 use tauri_plugin_opener::OpenerExt as _;
 
-use super::dto::{DocumentInfo, RecentDto, RecentStateDto, SavedFile, Session};
+use super::dto::{DocumentInfo, RecentDto, RecentStateDto, Reopened, SavedFile, Session};
 use super::{blocking, file_dialog, state_of};
-use crate::documents::{DocumentId, OpenDocument, Source};
+use crate::documents::{DocumentId, OpenDocument, Source, display_name};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::image_file;
+use crate::links;
+use crate::reading::ReadingView;
 use crate::recent::RecentId;
 use crate::saving::copy_unchanged;
-
-/// Os esquemas de link que o app entrega ao sistema.
-const OPENABLE_SCHEMES: &[&str] = &["http", "https", "mailto"];
+use crate::session::Tabs;
 
 /// O seletor nativo de PDFs, com seleção múltipla. Só pede: cada arquivo escolhido chega ao
 /// webview quando abre, pelo mesmo caminho do que é arrastado para a janela.
@@ -52,8 +52,7 @@ pub async fn recent_documents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Recen
         let state = state_of(&app);
         let mut recent = state.recent()?;
         Ok(recent
-            .items()
-            .iter()
+            .listed()
             .map(|item| RecentDto {
                 id: item.id,
                 name: item.entry.name.clone(),
@@ -89,7 +88,7 @@ pub async fn remove_recent<R: Runtime>(recent_id: RecentId, app: AppHandle<R>) -
     blocking(move || state_of(&app).forget_recent(recent_id)).await
 }
 
-/// Esvazia a lista de recentes e apaga o que o app guarda dos documentos.
+/// Esvazia a lista de recentes, e com ela tudo o que o app guarda sobre a leitura.
 #[tauri::command]
 pub async fn clear_recent<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcError> {
     blocking(move || state_of(&app).forget_documents()).await
@@ -120,7 +119,9 @@ fn file_state(path: &Path) -> RecentStateDto {
 #[tauri::command]
 pub async fn document_bytes<R: Runtime>(document_id: DocumentId, app: AppHandle<R>) -> Result<Response, IpcError> {
     blocking(move || {
-        let document = state_of(&app).documents.get(document_id)?;
+        let state = state_of(&app);
+        let document = state.documents.get(document_id)?;
+        state.session()?.loading(document_id);
         Ok(Response::new(document.bytes.to_vec()))
     })
     .await
@@ -143,13 +144,56 @@ pub async fn pick_image<R: Runtime>(app: AppHandle<R>) -> Result<Response, IpcEr
     .await
 }
 
-/// Fecha o documento e libera os bytes dele.
+/// O documento apareceu na tela, ou a página mostrou por que não.
 #[tauri::command]
-pub async fn close_document<R: Runtime>(document_id: DocumentId, app: AppHandle<R>) -> Result<(), IpcError> {
+pub async fn document_shown<R: Runtime>(document_id: DocumentId, app: AppHandle<R>) -> Result<(), IpcError> {
+    blocking(move || {
+        state_of(&app).session()?.loaded(document_id);
+        Ok(())
+    })
+    .await
+}
+
+/// Guarda como a pessoa está vendo o documento.
+#[tauri::command]
+pub async fn remember_view<R: Runtime>(
+    document_id: DocumentId,
+    view: ReadingView,
+    app: AppHandle<R>,
+) -> Result<(), IpcError> {
+    blocking(move || state_of(&app).remember_view(document_id, view)).await
+}
+
+/// Guarda quais são as abas, na ordem da tela, e a que está à frente.
+#[tauri::command]
+pub async fn set_tabs<R: Runtime>(tabs: Tabs, app: AppHandle<R>) -> Result<(), IpcError> {
+    blocking(move || state_of(&app).set_tabs(tabs)).await
+}
+
+/// A resposta da pessoa às abas de uma sessão que não terminou bem: reabri-las, ou esquecê-las.
+#[tauri::command]
+pub async fn restore_tabs<R: Runtime>(accepted: bool, app: AppHandle<R>) -> Result<Reopened, IpcError> {
+    blocking(move || {
+        let state = state_of(&app);
+        if accepted {
+            state.reopen_offered()
+        } else {
+            state.refuse_offered()?;
+            Ok(Reopened::default())
+        }
+    })
+    .await
+}
+
+/// Fecha o documento e libera os bytes dele. `seen` é quantas vezes a página já o recebeu
+/// (vide [`crate::documents::Documents::close`]).
+#[tauri::command]
+pub async fn close_document<R: Runtime>(document_id: DocumentId, seen: u32, app: AppHandle<R>) -> Result<(), IpcError> {
     blocking(move || {
         let state = state_of(&app);
         state.closing.set_unsaved(document_id, false);
-        if state.documents.close(document_id)? {
+        state.document_closed(document_id)?;
+        if state.documents.close(document_id, seen)? {
             log::info!("closed document {document_id}");
         }
         Ok(())
@@ -165,14 +209,17 @@ pub async fn save_document_copy<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Option<SavedFile>, IpcError> {
     blocking(move || {
-        let documents = state_of(&app).documents;
-        let document = documents.get(document_id)?;
+        let state = state_of(&app);
+        let document = state.documents.get(document_id)?;
         let Some(path) = pick_copy_path(&app, &document) else {
             return Ok(None);
         };
-        copy_unchanged(&documents, &document, &path)?;
+        let writing = state.closing.writing(display_name(&path));
+        let original = copy_unchanged(&state.documents, document_id, &path)?;
+        writing.done();
         Ok(Some(SavedFile {
             path: path.display().to_string(),
+            original,
         }))
     })
     .await
@@ -200,48 +247,24 @@ pub async fn show_in_folder<R: Runtime>(document_id: DocumentId, app: AppHandle<
         };
         app.opener()
             .reveal_item_in_dir(path)
-            .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("revealing {}: {error}", path.display())))
+            .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("revealing a file: {error}")))
     })
     .await
 }
 
-/// Abre um link do documento no programa do sistema, se o esquema for um dos que o app
-/// entrega (vide o `//!` de `ipc`).
+/// Abre um link do documento no programa do sistema, depois de a pessoa ver para onde ele leva
+/// (vide [`links`]). `label` é o texto do link na página.
 #[tauri::command]
-pub async fn open_external_link<R: Runtime>(url: String, app: AppHandle<R>) -> Result<(), IpcError> {
-    blocking(move || {
-        let parsed = checked_link(&url)?;
-        app.opener()
-            .open_url(parsed.as_str(), None::<&str>)
-            .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("opening a link: {error}")))
-    })
-    .await
-}
-
-/// O link, se for de esquema que o app abre fora dele.
-fn checked_link(url: &str) -> Result<Url, IpcError> {
-    let unsupported = || {
-        IpcError::new(
-            IpcErrorCode::UnsupportedLink,
-            "the link scheme is not opened outside the app",
-        )
-    };
-    let parsed = Url::parse(url.trim()).map_err(|_| unsupported())?;
-    if OPENABLE_SCHEMES.contains(&parsed.scheme()) {
-        Ok(parsed)
-    } else {
-        Err(unsupported())
-    }
+pub async fn open_external_link<R: Runtime>(url: String, label: String, app: AppHandle<R>) -> Result<(), IpcError> {
+    blocking(move || links::follow(&app, &state_of(&app), &url, &label)).await
 }
 
 #[cfg(test)]
 mod tests {
-    use std::assert_matches;
     use std::error::Error;
     use std::fs;
 
-    use super::{checked_link, file_state};
-    use crate::error::IpcErrorCode;
+    use super::file_state;
     use crate::ipc::dto::RecentStateDto;
 
     #[test]
@@ -257,27 +280,5 @@ mod tests {
             RecentStateDto::Missing
         );
         Ok(())
-    }
-
-    #[test]
-    fn only_web_and_mail_links_leave_the_app() {
-        for url in [
-            "https://example.com/a?b=1",
-            "http://example.com",
-            "mailto:ana@example.com",
-            "  HTTPS://EXAMPLE.COM ",
-        ] {
-            assert!(checked_link(url).is_ok(), "{url} abre");
-        }
-        for url in [
-            "file:///C:/Windows/System32/calc.exe",
-            "ms-msdt:/id PCWDiagnostic",
-            "search-ms:query=x",
-            "javascript:alert(1)",
-            "\\\\servidor\\share\\x.exe",
-            "",
-        ] {
-            assert_matches!(checked_link(url), Err(error) if error.code == IpcErrorCode::UnsupportedLink, "{url} não abre");
-        }
     }
 }

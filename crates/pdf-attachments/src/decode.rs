@@ -1,10 +1,11 @@
 //! A decodificação dos bytes de um anexo, com a notícia de quando eles saíram danificados.
 //!
-//! O `lopdf` decodifica os filtros, mas engole o erro do Flate e devolve o que conseguiu:
-//! serve para desenhar uma página, e não para um arquivo que o usuário vai guardar achando
-//! que está inteiro. Aqui o Flate — o filtro de quase todo anexo — é lido de forma estrita,
-//! até o marcador de fim e a soma de verificação dele; os outros filtros são do `lopdf`, uma
-//! camada por vez.
+//! O `lopdf` decodifica os filtros, mas devolve o que conseguiu sem dizer que o conteúdo
+//! acabou antes da hora: serve para desenhar uma página, e não para um arquivo que o usuário
+//! vai guardar achando que está inteiro. Aqui o Flate — o filtro de quase todo anexo — é lido
+//! de forma estrita, até o marcador de fim e a soma de verificação dele, e o LZW, até o código
+//! de fim. Os outros são do `lopdf`, uma camada por vez, e a marca de fim de cada um é
+//! conferida à parte.
 //!
 //! O que se recuperou de um conteúdo danificado ainda é entregue, porque pode ser útil. Quem
 //! recebe é que precisa saber.
@@ -14,8 +15,10 @@ use std::borrow::Cow;
 use flate2::{Decompress, FlushDecompress, Status};
 use lopdf::filters::png;
 use lopdf::{DecompressError, Dictionary, Document, Object, Stream, dictionary};
+use weezl::{BitOrder, LzwStatus};
 
 use crate::collect::resolve_array;
+use crate::reader::Reader;
 
 /// O máximo de filtros empilhados num stream. Um anexo real tem um ou dois, e cada camada a
 /// mais é uma descompressão inteira que o autor do PDF pede ao leitor.
@@ -54,51 +57,99 @@ pub struct Decoded {
     pub damaged: bool,
 }
 
+/// O que um filtro produziu.
+struct Output {
+    bytes: Vec<u8>,
+    extent: Extent,
+}
+
+/// O que se sabe da inteireza do que um filtro produziu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Extent {
+    /// Chegou ao fim, e a soma de verificação confere.
+    Proven,
+    /// Chegou à marca de fim.
+    Whole,
+    /// Parou antes dela, ou o que saiu não confere.
+    Cut,
+}
+
 /// O conteúdo de um anexo como está no PDF — decifrado, mas ainda codificado — e o caminho
 /// para decodificá-lo.
 pub struct EncodedFile {
     content: Vec<u8>,
-    layers: Vec<Layer>,
+    /// `None` quando o stream pede mais filtros do que se aceita.
+    layers: Option<Vec<Layer>>,
     /// Se o fim do conteúdo é um palpite, porque o PDF não diz o tamanho dele.
     has_guessed_end: bool,
 }
 
 /// Um filtro e os parâmetros dele, com as referências já seguidas.
 struct Layer {
-    filter: Vec<u8>,
-    params: Dictionary,
+    filter: Filter,
+    params: Params,
+}
+
+/// Os filtros que se desfazem. Os de imagem ficam de fora: um arquivo anexado não os usa.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    Flate,
+    Lzw,
+    Ascii85,
+    AsciiHex,
+    RunLength,
+    Brotli,
+    Unknown,
+}
+
+/// Os parâmetros que mudam a decodificação de algum dos filtros.
+#[derive(Default)]
+struct Params {
+    predictor: Option<i64>,
+    columns: Option<i64>,
+    colors: Option<i64>,
+    bits_per_component: Option<i64>,
+    early_change: Option<i64>,
 }
 
 impl EncodedFile {
     /// O conteúdo de `stream`. `source` são os bytes do PDF, quando dá para voltar a eles:
     /// sem `/Length`, o leitor não sabe onde o conteúdo acaba e entrega o stream vazio.
-    pub fn new(document: &Document, stream: &Stream, source: Option<&[u8]>) -> Self {
+    pub fn new(reader: &Reader<'_>, stream: &Stream, source: Option<&[u8]>) -> Self {
         let recovered = source
-            .filter(|_| stream.content.is_empty() && !has_length(document, &stream.dict))
+            .filter(|_| stream.content.is_empty() && !has_length(reader.document, &stream.dict))
             .zip(stream.start_position)
-            .and_then(|(source, start)| content_until_endstream(source, start));
+            .and_then(|(source, start)| content_until_endstream(reader, source, start));
+        let content = recovered.unwrap_or(&stream.content);
+        reader.charge(content.len());
         Self {
             has_guessed_end: recovered.is_some(),
-            content: recovered.unwrap_or(&stream.content).to_vec(),
-            layers: layers(document, &stream.dict),
+            content: content.to_vec(),
+            layers: layers(reader, &stream.dict),
         }
     }
 
     /// Desfaz os filtros, na ordem em que o PDF os lista, sem deixar nenhuma camada passar
     /// de `max_output` bytes.
     pub fn decode(&self, max_output: usize) -> Result<Decoded, DecodeError> {
-        if self.content.len() > max_output && self.layers.is_empty() {
+        let Some(layers) = &self.layers else {
+            return Err(invalid("too many filters in the stream"));
+        };
+        if self.content.len() > max_output && layers.is_empty() {
             return Err(DecodeError::TooLarge);
         }
-        if self.layers.len() > MAX_FILTERS {
-            return Err(invalid("too many filters in the stream"));
-        }
         // Sem filtro, só o tamanho diria onde o conteúdo acaba.
-        let mut damaged = self.has_guessed_end && self.layers.is_empty();
+        let mut damaged = self.has_guessed_end && layers.is_empty();
         let mut bytes = Cow::Borrowed(self.content.as_slice());
-        for layer in &self.layers {
+        for layer in layers {
             let output = layer.decode(bytes, max_output)?;
-            damaged |= output.damaged;
+            damaged = match output.extent {
+                // A soma vale também pelas camadas de fora: uma delas pode ter perdido a marca
+                // de fim, e nenhum dado.
+                Extent::Proven => false,
+                Extent::Whole => damaged,
+                Extent::Cut => true,
+            };
             bytes = Cow::Owned(output.bytes);
         }
         Ok(Decoded {
@@ -109,40 +160,112 @@ impl EncodedFile {
 }
 
 impl Layer {
-    fn decode(&self, input: Cow<'_, [u8]>, max_output: usize) -> Result<Decoded, DecodeError> {
-        let has_predictor = matches!(self.filter.as_slice(), b"FlateDecode" | b"LZWDecode");
-        let output = if self.filter == b"FlateDecode" {
-            inflate(&input, max_output)?
-        } else {
-            Decoded {
-                bytes: self.decode_with_lopdf(input.into_owned(), max_output)?,
-                damaged: false,
+    fn decode(&self, input: Cow<'_, [u8]>, max_output: usize) -> Result<Output, DecodeError> {
+        if input.is_empty() {
+            return Ok(Output {
+                bytes: Vec::new(),
+                extent: Extent::Whole,
+            });
+        }
+        let output = match self.filter {
+            Filter::Flate => inflate(&input, max_output)?,
+            Filter::Lzw => unpack_lzw(&input, self.params.early_change != Some(0), max_output)?,
+            filter => {
+                let has_end = filter.has_end_mark(&input);
+                return Ok(Output {
+                    bytes: self.decode_with_lopdf(input.into_owned(), max_output)?,
+                    extent: if has_end { Extent::Whole } else { Extent::Cut },
+                });
             }
         };
-        if !has_predictor {
-            return Ok(output);
-        }
-        Ok(Decoded {
+        Ok(Output {
             bytes: undo_predictor(output.bytes, &self.params)?,
-            damaged: output.damaged,
+            extent: output.extent,
         })
     }
 
-    /// Um filtro só, pelo `lopdf`. O preditor fica de fora: ele reservaria a linha que os
-    /// parâmetros pedem sem conferir se há dados para ela.
+    /// Um filtro só, pelo `lopdf`.
     fn decode_with_lopdf(&self, mut input: Vec<u8>, max_output: usize) -> Result<Vec<u8>, DecodeError> {
-        if self.filter == b"ASCII85Decode"
-            && let Some(rest) = input.trim_ascii_start().strip_prefix(b"<~")
-        {
-            // A marca de início é do Ascii85 fora do PDF, e o PDF não a prevê.
-            input = rest.to_vec();
+        if self.filter == Filter::Ascii85 {
+            input = without_ascii85_start(&input).to_vec();
         }
-        let mut dict = dictionary! { "Filter" => Object::Name(self.filter.clone()) };
-        if let Ok(early_change) = self.params.get(b"EarlyChange") {
-            dict.set("DecodeParms", dictionary! { "EarlyChange" => early_change.clone() });
-        }
+        let dict = dictionary! { "Filter" => Object::Name(self.filter.name().to_vec()) };
         Ok(Stream::new(dict, input).decompressed_content_with_limit(max_output)?)
     }
+}
+
+impl Filter {
+    /// O filtro de nome `name`, por extenso ou na abreviação que a especificação só admite em
+    /// imagem embutida no texto da página, e que há produtor que usa em qualquer stream.
+    fn from_name(name: &[u8]) -> Self {
+        match name {
+            b"FlateDecode" | b"Fl" => Self::Flate,
+            b"LZWDecode" | b"LZW" => Self::Lzw,
+            b"ASCII85Decode" | b"A85" => Self::Ascii85,
+            b"ASCIIHexDecode" | b"AHx" => Self::AsciiHex,
+            b"RunLengthDecode" | b"RL" => Self::RunLength,
+            b"BrotliDecode" => Self::Brotli,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// Se o conteúdo codificado em `input` vai até a marca de fim do filtro (PDF 32000-1
+    /// §7.4). O Brotli não precisa dela: cortado, o `lopdf` não o decodifica.
+    fn has_end_mark(self, input: &[u8]) -> bool {
+        match self {
+            Self::AsciiHex => input.contains(&b'>'),
+            Self::Ascii85 => {
+                let mut mark = without_ascii85_start(input)
+                    .iter()
+                    .filter(|byte| !byte.is_ascii_whitespace())
+                    .skip_while(|byte| matches!(byte, b'!'..=b'u' | b'z'));
+                mark.next() == Some(&b'~') && mark.next() == Some(&b'>')
+            }
+            Self::RunLength => {
+                let mut position = 0;
+                while let Some(&length) = input.get(position) {
+                    position += match length {
+                        128 => return true,
+                        // O próprio tamanho e os `length + 1` bytes que ele anuncia.
+                        0..=127 => usize::from(length) + 2,
+                        _ => 2,
+                    };
+                }
+                false
+            }
+            Self::Flate | Self::Lzw | Self::Brotli | Self::Unknown => true,
+        }
+    }
+
+    const fn name(self) -> &'static [u8] {
+        match self {
+            Self::Flate => b"FlateDecode",
+            Self::Lzw => b"LZWDecode",
+            Self::Ascii85 => b"ASCII85Decode",
+            Self::AsciiHex => b"ASCIIHexDecode",
+            Self::RunLength => b"RunLengthDecode",
+            Self::Brotli => b"BrotliDecode",
+            Self::Unknown => b"",
+        }
+    }
+}
+
+impl Params {
+    fn read(reader: &Reader<'_>, dict: &Dictionary) -> Self {
+        let number = |key: &[u8]| reader.value(dict, key)?.as_i64().ok();
+        Self {
+            predictor: number(b"Predictor"),
+            columns: number(b"Columns"),
+            colors: number(b"Colors"),
+            bits_per_component: number(b"BitsPerComponent"),
+            early_change: number(b"EarlyChange"),
+        }
+    }
+}
+
+/// O Ascii85 sem a marca de início, que é dele fora do PDF e que o PDF não prevê.
+fn without_ascii85_start(input: &[u8]) -> &[u8] {
+    input.trim_ascii_start().strip_prefix(b"<~").unwrap_or(input)
 }
 
 fn invalid(message: impl Into<String>) -> DecodeError {
@@ -157,68 +280,47 @@ fn has_length(document: &Document, dict: &Dictionary) -> bool {
 
 /// Os bytes de `source` do começo do stream até o `endstream`, sem a quebra de linha que o
 /// antecede. `start` só vale se a palavra `stream` estiver mesmo logo antes dele.
-fn content_until_endstream(source: &[u8], start: usize) -> Option<&[u8]> {
+fn content_until_endstream<'s>(reader: &Reader<'_>, source: &'s [u8], start: usize) -> Option<&'s [u8]> {
     const END: &[u8] = b"endstream";
     let (before, after) = source.split_at_checked(start)?;
     if !before.trim_ascii_end().ends_with(b"stream") {
         return None;
     }
-    let end = after.windows(END.len()).position(|window| window == END)?;
+    let Some(end) = after.windows(END.len()).position(|window| window == END) else {
+        // Nada foi copiado, mas a procura foi até o fim do arquivo.
+        reader.charge(after.len());
+        return None;
+    };
     let content = after.get(..end)?;
     let content = content.strip_suffix(b"\n").unwrap_or(content);
     Some(content.strip_suffix(b"\r").unwrap_or(content))
 }
 
-/// Os filtros do stream na ordem de decodificação, com nome por extenso e parâmetros sem
-/// referência. O `/Crypt` não entra: ele descreve a cifra, e o documento já está decifrado.
-fn layers(document: &Document, dict: &Dictionary) -> Vec<Layer> {
-    let params = resolve(document, dict.get(b"DecodeParms").ok());
-    let filter = dict.get(b"Filter").ok();
-    let filters = resolve_array(document, filter)
-        .or_else(|| resolve(document, filter).map(std::slice::from_ref))
+/// Os filtros do stream na ordem de decodificação, ou `None` se passam de [`MAX_FILTERS`].
+/// O `/Crypt` não entra: ele descreve a cifra, e o documento já está decifrado.
+fn layers(reader: &Reader<'_>, dict: &Dictionary) -> Option<Vec<Layer>> {
+    let params = reader.value(dict, b"DecodeParms");
+    let filters = resolve_array(reader.document, dict.get(b"Filter").ok())
+        .or_else(|| reader.value(dict, b"Filter").map(std::slice::from_ref))
         .unwrap_or_default();
-    filters
-        .iter()
-        .enumerate()
-        .map(|(index, filter)| Layer {
-            filter: resolve(document, Some(filter))
-                .and_then(|filter| filter.as_name().ok())
-                .map(full_filter_name)
-                .unwrap_or_default()
-                .to_vec(),
-            params: match params {
-                Some(Object::Array(params)) => resolve(document, params.get(index)),
-                shared => shared,
-            }
-            .and_then(|params| params.as_dict().ok())
-            .map(|params| without_references(document, params))
-            .unwrap_or_default(),
-        })
-        .filter(|layer| layer.filter != b"Crypt")
-        .collect()
-}
-
-fn resolve<'a>(document: &'a Document, object: Option<&'a Object>) -> Option<&'a Object> {
-    Some(document.dereference(object?).ok()?.1)
-}
-
-fn without_references(document: &Document, dict: &Dictionary) -> Dictionary {
-    dict.iter()
-        .filter_map(|(key, value)| Some((key.clone(), resolve(document, Some(value))?.clone())))
-        .collect()
-}
-
-/// O nome por extenso das abreviações que a especificação só admite em imagem embutida no
-/// texto da página, e que há produtor que usa em qualquer stream.
-fn full_filter_name(name: &[u8]) -> &[u8] {
-    match name {
-        b"Fl" => b"FlateDecode",
-        b"LZW" => b"LZWDecode",
-        b"A85" => b"ASCII85Decode",
-        b"AHx" => b"ASCIIHexDecode",
-        b"RL" => b"RunLengthDecode",
-        other => other,
+    if filters.len() > MAX_FILTERS {
+        return None;
     }
+    let layers = filters.iter().enumerate().filter_map(|(index, filter)| {
+        let name = reader.resolve(filter).and_then(|filter| filter.as_name().ok());
+        let params = match params {
+            Some(Object::Array(params)) => params.get(index).and_then(|params| reader.resolve(params)),
+            shared => shared,
+        };
+        (name != Some(b"Crypt")).then(|| Layer {
+            filter: Filter::from_name(name.unwrap_or_default()),
+            params: params
+                .and_then(|params| params.as_dict().ok())
+                .map(|params| Params::read(reader, params))
+                .unwrap_or_default(),
+        })
+    });
+    Some(layers.collect())
 }
 
 /// O que uma leitura do Flate produziu e até onde ela foi.
@@ -237,47 +339,59 @@ struct Inflated {
 /// Além do zlib em ordem, duas formas comuns também contam como inteiras, porque o último
 /// bloco delas chega ao fim: a que perdeu só a soma de verificação, e a que nunca teve
 /// envelope zlib. Fora disso, fica a leitura que recuperou mais, marcada como danificada.
-fn inflate(input: &[u8], max_output: usize) -> Result<Decoded, DecodeError> {
+fn inflate(input: &[u8], max_output: usize) -> Result<Output, DecodeError> {
     // Uma quebra de linha a mais depois de `stream` não é dado: nenhum cabeçalho zlib
     // começa com espaço em branco.
     let input = input.trim_ascii_start();
     if input.is_empty() {
-        return Ok(Decoded {
+        return Ok(Output {
             bytes: Vec::new(),
-            damaged: false,
+            extent: Extent::Whole,
         });
     }
     let strict = inflate_pass(input, true, max_output)?;
     if strict.finished {
-        return Ok(Decoded {
+        return Ok(Output {
             bytes: strict.bytes,
-            damaged: false,
+            extent: Extent::Proven,
         });
     }
+    // Cada leitura pode ter o tamanho máximo de um anexo, e só uma fica na memória por vez: a
+    // que recuperou mais se refaz no fim.
+    let (strict_size, is_starved) = (strict.bytes.len(), strict.starved);
+    drop(strict);
     let after_header = input.get(ZLIB_HEADER_BYTES..).unwrap_or_default();
     let unwrapped = inflate_pass(after_header, false, max_output)?;
-    if unwrapped.finished && strict.starved {
-        return Ok(Decoded {
+    if unwrapped.finished && is_starved {
+        return Ok(Output {
             bytes: unwrapped.bytes,
-            damaged: false,
+            extent: Extent::Whole,
         });
     }
+    let unwrapped_size = unwrapped.bytes.len();
+    drop(unwrapped);
     let raw = inflate_pass(input, false, max_output)?;
     // Dado qualquer pode, por acaso, terminar cedo como se fosse um bloco; só vale como
     // stream sem envelope o que usou a entrada toda.
     if raw.finished && raw.consumed + ZLIB_CHECKSUM_BYTES >= input.len() {
-        return Ok(Decoded {
+        return Ok(Output {
             bytes: raw.bytes,
-            damaged: false,
+            extent: Extent::Whole,
         });
     }
-    [strict, unwrapped]
-        .into_iter()
-        .map(|pass| pass.bytes)
-        .max_by_key(Vec::len)
-        .filter(|bytes| !bytes.is_empty())
-        .map(|bytes| Decoded { bytes, damaged: true })
-        .ok_or_else(|| invalid("corrupt deflate stream"))
+    drop(raw);
+    if strict_size.max(unwrapped_size) == 0 {
+        return Err(invalid("corrupt deflate stream"));
+    }
+    let best = if strict_size > unwrapped_size {
+        inflate_pass(input, true, max_output)?
+    } else {
+        inflate_pass(after_header, false, max_output)?
+    };
+    Ok(Output {
+        bytes: best.bytes,
+        extent: Extent::Cut,
+    })
 }
 
 fn inflate_pass(input: &[u8], has_envelope: bool, max_output: usize) -> Result<Inflated, DecodeError> {
@@ -307,25 +421,53 @@ fn inflate_pass(input: &[u8], has_envelope: bool, max_output: usize) -> Result<I
     })
 }
 
+/// Descomprime um stream LZW até o código de fim. `switches_early` é o `/EarlyChange` do PDF:
+/// se o tamanho do código cresce uma posição antes da hora, como no TIFF.
+fn unpack_lzw(input: &[u8], switches_early: bool, max_output: usize) -> Result<Output, DecodeError> {
+    const SYMBOL_BITS: u8 = 8;
+    let mut decoder = if switches_early {
+        weezl::decode::Decoder::with_tiff_size_switch(BitOrder::Msb, SYMBOL_BITS)
+    } else {
+        weezl::decode::Decoder::new(BitOrder::Msb, SYMBOL_BITS)
+    };
+    let mut buffer = vec![0; OUTPUT_STEP];
+    let mut bytes = Vec::new();
+    let mut rest = input;
+    let extent = loop {
+        let step = decoder.decode_bytes(rest, &mut buffer);
+        let produced = buffer.get(..step.consumed_out).unwrap_or_default();
+        bytes.try_reserve(produced.len()).map_err(|_| DecodeError::TooLarge)?;
+        bytes.extend_from_slice(produced);
+        if bytes.len() > max_output {
+            return Err(DecodeError::TooLarge);
+        }
+        rest = rest.get(step.consumed_in..).unwrap_or_default();
+        match step.status {
+            Ok(LzwStatus::Ok) => {}
+            Ok(LzwStatus::Done) => break Extent::Whole,
+            Ok(LzwStatus::NoProgress) | Err(_) => break Extent::Cut,
+        }
+    };
+    if extent == Extent::Cut && bytes.is_empty() {
+        return Err(invalid("corrupt LZW stream"));
+    }
+    Ok(Output { bytes, extent })
+}
+
 /// Desfaz o preditor de `/DecodeParms`, a diferença entre linhas que alguns produtores
 /// aplicam antes de comprimir (PDF 32000-1 §7.4.4.4).
 ///
 /// O tamanho da linha vem do PDF e é só um número: maior que os dados, ele não descreve
 /// nada, e reservá-lo esgotaria a memória.
-fn undo_predictor(data: Vec<u8>, params: &Dictionary) -> Result<Vec<u8>, DecodeError> {
-    let number = |key: &[u8], default: usize| {
-        params
-            .get(key)
-            .and_then(Object::as_i64)
-            .map_or(Some(default), |value| usize::try_from(value).ok())
-    };
-    let predictor = number(b"Predictor", 1).unwrap_or(1);
+fn undo_predictor(data: Vec<u8>, params: &Params) -> Result<Vec<u8>, DecodeError> {
+    let number = |value: Option<i64>, default: usize| value.map_or(Some(default), |value| usize::try_from(value).ok());
+    let predictor = number(params.predictor, 1).unwrap_or(1);
     if predictor <= 1 || data.is_empty() {
         return Ok(data);
     }
-    let sizes = number(b"Columns", 1)
-        .zip(number(b"Colors", 1))
-        .zip(number(b"BitsPerComponent", 8));
+    let sizes = number(params.columns, 1)
+        .zip(number(params.colors, 1))
+        .zip(number(params.bits_per_component, 8));
     let row = sizes.and_then(|((columns, colors), bits)| {
         let pixel_bits = colors.checked_mul(bits)?;
         let row_bytes = columns.checked_mul(pixel_bits)?.div_ceil(8);
@@ -379,13 +521,15 @@ fn undo_tiff_predictor(mut data: Vec<u8>, row: &Row) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{self, Write};
+    use std::error::Error;
+    use std::fmt::Write as _;
+    use std::io::{self, Write as _};
 
     use flate2::Compression;
     use flate2::write::ZlibEncoder;
     use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 
-    use super::{DecodeError, Decoded, EncodedFile, MAX_FILTERS};
+    use super::{DecodeError, Decoded, EncodedFile, MAX_FILTERS, Reader};
 
     const LIMIT: usize = 1 << 20;
 
@@ -396,7 +540,9 @@ mod tests {
     }
 
     fn decode(dict: Dictionary, content: Vec<u8>) -> Result<Decoded, DecodeError> {
-        EncodedFile::new(&Document::new(), &Stream::new(dict, content), None).decode(LIMIT)
+        let document = Document::new();
+        let reader = Reader::new(&document, LIMIT);
+        EncodedFile::new(&reader, &Stream::new(dict, content), None).decode(LIMIT)
     }
 
     fn inflate(content: Vec<u8>) -> Option<(Vec<u8>, bool)> {
@@ -454,6 +600,83 @@ mod tests {
         Ok(())
     }
 
+    fn lzw(content: &[u8]) -> Result<Vec<u8>, weezl::LzwError> {
+        weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8).encode(content)
+    }
+
+    /// Nos filtros que não são o Flate, só a marca de fim diz que o conteúdo acabou ali.
+    #[test]
+    fn a_stream_cut_before_its_end_mark_is_damaged_in_every_filter() -> Result<(), Box<dyn Error>> {
+        let content = text();
+        let hex = content.iter().fold(String::new(), |mut hex, byte| {
+            // Escrever numa `String` não falha.
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+        let mut literal_runs: Vec<u8> = content
+            .chunks(100)
+            .flat_map(|run| std::iter::once(u8::try_from(run.len() - 1).unwrap_or(0)).chain(run.to_vec()))
+            .collect();
+        literal_runs.push(128);
+        for (filter, encoded) in [
+            ("ASCIIHexDecode", format!("{hex}>").into_bytes()),
+            ("RunLengthDecode", literal_runs),
+            ("LZWDecode", lzw(&content)?),
+        ] {
+            let decoded = |bytes: &[u8]| {
+                decode(dictionary! { "Filter" => filter }, bytes.to_vec())
+                    .ok()
+                    .map(|decoded| (decoded.bytes, decoded.damaged))
+            };
+            assert_eq!(decoded(&encoded), Some((content.clone(), false)), "{filter} inteiro");
+            let with_line_break = [encoded.as_slice(), b"\r\n"].concat();
+            assert_eq!(decoded(&with_line_break), Some((content.clone(), false)), "{filter}");
+            assert_eq!(decoded(b""), Some((Vec::new(), false)), "{filter} vazio");
+            for size in [encoded.len() / 3, encoded.len() / 2, encoded.len() - 2] {
+                let (bytes, damaged) = decoded(encoded.get(..size).unwrap_or_default()).ok_or(filter)?;
+                assert!(damaged, "{filter} cortado em {size}");
+                assert!(!bytes.is_empty() && bytes.len() <= content.len(), "{filter}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ascii85_ends_only_at_its_own_mark() {
+        let decoded = |encoded: &str| {
+            decode(dictionary! { "Filter" => "ASCII85Decode" }, encoded.into())
+                .ok()
+                .map(|decoded| (decoded.bytes, decoded.damaged))
+        };
+        for whole in ["87cURDZ~>", "<~87cURDZ~>", "87cU\nRDZ~\n>", "87cURDZ~>\r\n"] {
+            assert_eq!(decoded(whole), Some((b"Hello".to_vec(), false)), "{whole:?}");
+        }
+        for (cut, rest) in [("87cURDZ", "Hello"), ("87cURDZ~", "Hello"), ("87cUR|DZ~>", "Hell")] {
+            assert_eq!(decoded(cut), Some((rest.into(), true)), "{cut:?}");
+        }
+    }
+
+    /// Quem só esqueceu a marca de fim do texto não perdeu nada, e a soma do Flate prova isso.
+    #[test]
+    fn a_checksum_inside_vouches_for_the_layers_around_it() -> io::Result<()> {
+        let packed = zlib(&text())?;
+        let hex = packed
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .concat();
+        let filters: Vec<Object> = vec!["ASCIIHexDecode".into(), "FlateDecode".into()];
+        let decoded = |hex: &str| {
+            decode(dictionary! { "Filter" => filters.clone() }, hex.into())
+                .ok()
+                .map(|decoded| (decoded.bytes, decoded.damaged))
+        };
+        assert_eq!(decoded(&hex), Some((text(), false)), "sem o `>`");
+        let cut = decoded(hex.get(..hex.len() / 2).unwrap_or_default());
+        assert_eq!(cut.map(|(_, damaged)| damaged), Some(true));
+        Ok(())
+    }
+
     #[test]
     fn the_limit_holds_for_every_layer() -> io::Result<()> {
         let bomb = zlib(&vec![0; LIMIT + 1])?;
@@ -465,6 +688,9 @@ mod tests {
         let too_many: Vec<Object> = vec!["FlateDecode".into(); MAX_FILTERS + 1];
         let refused = decode(dictionary! { "Filter" => too_many }, zlib(b"x")?);
         assert!(matches!(refused, Err(DecodeError::Invalid(_))));
+        let repeated = lzw(&vec![0; LIMIT + 1]).map_err(io::Error::other)?;
+        let in_lzw = decode(dictionary! { "Filter" => "LZWDecode" }, repeated);
+        assert!(matches!(in_lzw, Err(DecodeError::TooLarge)));
         assert!(matches!(
             decode(Dictionary::new(), vec![0; LIMIT + 1]),
             Err(DecodeError::TooLarge)

@@ -28,11 +28,16 @@ mod file_version;
 mod fs_ops;
 mod image_file;
 mod ipc;
+mod links;
 mod logger;
+mod memory;
 mod navigation;
 mod opened_copies;
+mod placement;
+mod reading;
 mod recent;
 mod saving;
+mod session;
 mod settings;
 mod state;
 mod stored_json;
@@ -58,7 +63,12 @@ pub fn run() {
         .plugin(logger::plugin())
         .plugin(navigation::guard())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        // Só o Rust abre links: o script que o plugin poria na página para isso não entra.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .setup(|app| {
             if let Err(error) = setup(app) {
                 stop(&error);
@@ -72,8 +82,10 @@ pub fn run() {
     match built {
         Ok(app) => app.run(|app, event| {
             if matches!(event, RunEvent::Exit) {
-                let copies = app.state::<AppState>().opened_copies.clone();
-                copies.clean(&copies.receipts());
+                let state = app.state::<AppState>();
+                state.finish();
+                state.opened_copies.clean(&state.opened_copies.settled_receipts());
+                fs_ops::discard_unfinished();
             }
         }),
         Err(error) => stop(&error),
@@ -110,6 +122,10 @@ fn state_plugin<R: Runtime>() -> TauriPlugin<R> {
 fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let state = app.state::<AppState>().inner().clone();
     clean_leftovers(&state);
+    // Antes dos arquivos pedidos agora, que ficam depois das abas da última vez.
+    if let Err(error) = state.begin_session() {
+        log::warn!("could not restore the last session: {error}");
+    }
     // Antes da janela, para a primeira aba já estar a caminho enquanto o WebView2 sobe.
     let cwd = std::env::current_dir().unwrap_or_default();
     let paths = document_paths(std::env::args_os().skip(1), &cwd);
@@ -166,6 +182,7 @@ fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
                 window::paint_background(&window);
             }
         }
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => window::observe(window),
         _ => {}
     }
 }

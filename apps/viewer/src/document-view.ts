@@ -15,21 +15,28 @@ import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
 import { el } from "./dom";
+import { Foreground } from "./foreground";
+import { type FormArea, formArea } from "./form-isolation";
 import { formatBytes } from "./format";
 import { Gestures } from "./gestures";
 import { icon } from "./icons";
 import {
   type DocumentInfo,
   documentBytes,
+  documentShown,
   type IpcFailure,
   listAttachments,
   listSignatures,
   openExternalLink,
+  type ReadingView,
   toFailure,
 } from "./ipc";
+import { linkText } from "./link-text";
 import { MarkSpotlight } from "./mark-spotlight";
 import { linkEventBus, Navigation } from "./navigation";
+import { watchPageFailures } from "./page-failures";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
+import { isInternalLink } from "./page-link";
 import {
   ASSET_OPTIONS,
   createL10n,
@@ -43,13 +50,14 @@ import {
   viewerLib,
 } from "./pdfjs";
 import { printDocument } from "./print";
+import { ReadingMemory } from "./reading-memory";
 import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
 import { settings } from "./settings";
 import { Sidebar, type SidebarHost } from "./sidebar";
 import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
-import { SCROLL_MODES, SPREAD_MODES } from "./view-modes";
+import { modeName, SCROLL_MODES, SPREAD_MODES } from "./view-modes";
 import { ViewportFit } from "./viewport-fit";
 
 export interface ViewState {
@@ -65,7 +73,10 @@ export interface ViewState {
   rotation: number;
   scrollMode: number;
   spreadMode: number;
+  /** A barra lateral foi pedida; na janela estreita, a gaveta aberta toma o lugar dela. */
   sidebarOpen: boolean;
+  /** A barra lateral está à vista. */
+  sidebarShown: boolean;
   drawerOpen: boolean;
   nightMode: boolean;
   attachmentCount: number | null;
@@ -89,6 +100,8 @@ export interface DocumentHost {
   openDocument(info: DocumentInfo): void;
   changed(view: DocumentView): void;
   close(view: DocumentView): void;
+  /** Traz a aba para a frente. */
+  activate(view: DocumentView): void;
 }
 
 export class DocumentView {
@@ -98,6 +111,7 @@ export class DocumentView {
   readonly saver: DocumentSaver;
   readonly annotator: Annotator;
   private readonly container: HTMLDivElement;
+  private readonly area: FormArea;
   private readonly eventBus: EventBus;
   private readonly linkService: PDFLinkService;
   private readonly search: DocumentFind;
@@ -105,6 +119,7 @@ export class DocumentView {
   private readonly navigation: Navigation;
   private readonly fit: ViewportFit;
   private readonly gestures: Gestures;
+  private readonly memory: ReadingMemory;
   private readonly l10n = createL10n();
   private readonly panel: AttachmentsPanel;
   private readonly loadingNote: HTMLElement;
@@ -123,9 +138,17 @@ export class DocumentView {
   private sidebar: Sidebar | null = null;
   private pageLabels: string[] | null = null;
   private password: string | null = null;
+  private loading: Promise<void> | null = null;
+  /** Se a pessoa quer o painel lateral, que numa janela estreita começa fechado mesmo assim. */
+  private sidebarWanted: boolean;
+  /** Se o Rust ainda espera saber que o documento apareceu. */
+  private unannounced = true;
   private destroyed = false;
   /** Acaba com a aba: o que ainda perguntava algo sobre o documento desiste. */
   private readonly lifetime = new AbortController();
+  private readonly foreground = new Foreground();
+  /** A janela é estreita demais para a barra lateral e a gaveta ao mesmo tempo. */
+  private readonly onePanel = window.matchMedia("(max-width: 1100px)");
   /** Tira da tela o aviso de que há anexos. */
   private dismissNotice: (() => void) | null = null;
 
@@ -139,6 +162,7 @@ export class DocumentView {
       externalLinkTarget: viewerLib.LinkTarget.NONE,
     });
     this.search = new DocumentFind(this.eventBus, this.linkService, {
+      visible: () => this.foreground.active,
       changed: () => this.host.changed(this),
       firstMatch: () => {
         this.setHasText(true);
@@ -147,6 +171,8 @@ export class DocumentView {
     });
     this.findOptions = this.search.options;
     const { reading } = settings();
+    const { view } = info;
+    this.sidebarWanted = view?.sidebar ?? reading.sidebar;
     this.state = {
       loaded: false,
       page: 1,
@@ -155,11 +181,12 @@ export class DocumentView {
       canGoBack: false,
       canGoForward: false,
       scale: 1,
-      scaleValue: reading.zoom,
-      rotation: 0,
-      scrollMode: SCROLL_MODES[reading.scrollMode],
-      spreadMode: SPREAD_MODES[reading.spreadMode],
-      sidebarOpen: reading.sidebar && window.innerWidth >= 1100,
+      scaleValue: view?.zoom ?? reading.zoom,
+      rotation: view?.rotation ?? 0,
+      scrollMode: SCROLL_MODES[view?.scrollMode ?? reading.scrollMode],
+      spreadMode: SPREAD_MODES[view?.spreadMode ?? reading.spreadMode],
+      sidebarOpen: this.sidebarWanted && window.innerWidth >= 1100,
+      sidebarShown: false,
       drawerOpen: false,
       nightMode: reading.nightMode,
       attachmentCount: null,
@@ -191,7 +218,9 @@ export class DocumentView {
     );
     this.loadingNote = el("div", { class: "load-note", attrs: { role: "status" } }, [
       el("span", { class: "spinner" }),
-      el("span", { text: `Abrindo ${info.name} · ${formatBytes(info.size)}` }),
+      el("span", {
+        text: `Abrindo ${info.name}${info.size === null ? "" : ` · ${formatBytes(info.size)}`}`,
+      }),
     ]);
     // A barra nasce antes de haver quem a atenda: o `Annotator` precisa do visualizador, e ele
     // da página em que a barra está.
@@ -209,12 +238,13 @@ export class DocumentView {
       { documentId: info.id, openDocument: (opened) => host.openDocument(opened) },
       () => this.setDrawer(false),
     );
+    this.area = formArea([this.container, this.loadingNote]);
     this.root = el("section", { class: "workspace", dataset: { doc: String(info.id) } }, [
       this.sidebarSlot,
       el("div", { class: "viewer-wrap" }, [
         this.signatureNotice.root,
         this.annotationBar.root,
-        el("div", { class: "viewer-area" }, [this.container, this.loadingNote]),
+        this.area.root,
         this.announcer,
       ]),
       this.panel.root,
@@ -261,6 +291,7 @@ export class DocumentView {
       this.viewer,
       () => this.state.scaleValue,
       () => this.annotator.isBusy,
+      (visible) => (visible ? this.memory.resume() : this.leftScreen()),
     );
     this.gestures = new Gestures(this.container, this.viewer);
     this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
@@ -271,7 +302,7 @@ export class DocumentView {
     this.spotlight = new MarkSpotlight(this.viewer, this.navigation, this.container);
     this.bookmarks = new Bookmarks({
       documentId: info.id,
-      onDisk: info.path !== null,
+      attached: info.path === null,
       pages: () => this.state.pages,
       pageName: (page) => this.pageName(page),
       goToPage: (page) => this.goToPage(page),
@@ -281,21 +312,33 @@ export class DocumentView {
       },
       changed: () => this.renderBookmarked(),
     });
+    this.memory = new ReadingMemory(info, this.viewer, this.navigation, () => this.readingView());
     this.wireEvents();
     this.applyLayout();
+    const { signal } = this.lifetime;
+    this.onePanel.addEventListener("change", () => this.applyLayout(), { signal });
   }
 
   // ── Carga ─────────────────────────────────────────────────────────────────
 
-  async load(): Promise<void> {
+  /** Carrega o documento, uma vez só. */
+  load(): Promise<void> {
+    this.loading ??= this.fetchAndShow();
+    return this.loading;
+  }
+
+  private async fetchAndShow(): Promise<void> {
+    this.unannounced = true;
     try {
       const bytes = await documentBytes(this.info.id);
       if (this.destroyed) return;
+      this.info.size ??= bytes.byteLength;
       const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes), ...ASSET_OPTIONS });
       this.loadingTask = task;
       task.onPassword = (update: (password: string) => void, reason: number) => {
+        this.announce();
         const retry = reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD;
-        void askPassword(this.info.name, retry, this.lifetime.signal).then((password) => {
+        void this.askPassword(retry).then((password) => {
           if (this.destroyed) return;
           if (password === null) {
             this.host.close(this);
@@ -312,6 +355,7 @@ export class DocumentView {
       }
       this.pdf = pdf;
       this.saver.attach(pdf);
+      watchPageFailures(pdf, this.viewer, this.eventBus);
       this.viewer.setDocument(pdf);
       void this.annotator.attach(pdf);
       // A primeira página ilegível falha aqui, depois de o documento já ter sido aceito.
@@ -325,7 +369,7 @@ export class DocumentView {
       const host: SidebarHost = {
         goToPage: (page) => this.goToPage(page),
         goToDestination: (dest) => void this.linkService.goToDestination(dest as string),
-        openLink: (url) => void this.openLink(url),
+        openLink: (url, label) => void this.openLink(url, label),
         // O visualizador solta os dados da página, se não a estiver mostrando.
         thumbnailRendered: (pageNumber, pdfPage) =>
           this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
@@ -345,9 +389,11 @@ export class DocumentView {
         },
       });
       this.sidebarSlot.append(this.sidebar.root);
-      this.sidebar.setOpen(this.state.sidebarOpen);
+      this.sidebar.setOpen(this.state.sidebarShown);
       this.host.changed(this);
       void this.bookmarks.load();
+      if (this.container.clientWidth === 0) this.announce();
+      else void this.viewer.onePageRendered.then(() => this.announce());
       void this.loadAttachments();
       void this.loadPageLabels(pdf);
       void this.probeText(pdf);
@@ -356,6 +402,19 @@ export class DocumentView {
       if (this.destroyed) return;
       this.panel.setFailure(toFailure(isIpcFailure(error) ? error : UNREADABLE));
       this.showLoadError(error);
+    }
+  }
+
+  /**
+   * Pede a senha com a aba à vista, para o pedido ser sempre do documento que está na tela. Se
+   * ela sai da frente, ele se recolhe, e volta com ela.
+   */
+  private async askPassword(retry: boolean): Promise<string | null> {
+    for (;;) {
+      const leaving = await this.foreground.arrival();
+      const signal = AbortSignal.any([leaving, this.lifetime.signal]);
+      const password = await askPassword(this.info.name, retry, signal);
+      if (password !== null || !leaving.aborted || this.destroyed) return password;
     }
   }
 
@@ -411,7 +470,10 @@ export class DocumentView {
           `${this.info.name} tem ${count === 1 ? "1 anexo" : `${count} anexos`}.`,
           {
             label: "Ver anexos",
-            run: () => this.setDrawer(true),
+            run: () => {
+              this.host.activate(this);
+              this.setDrawer(true);
+            },
           },
         );
       }
@@ -450,6 +512,7 @@ export class DocumentView {
   }
 
   private showLoadError(error: unknown): void {
+    this.announce();
     this.loadingNote.remove();
     this.state.loaded = false;
     this.host.changed(this);
@@ -459,14 +522,56 @@ export class DocumentView {
       : isIpcFailure(error)
         ? toFailure(error).message
         : "Não foi possível abrir este documento.";
+    const pages = [...this.container.childNodes];
+    const retry = (): void => {
+      this.container.replaceChildren(...pages);
+      this.container.after(this.loadingNote);
+      this.focus();
+      this.loading = this.fetchAndShow();
+    };
     this.container.replaceChildren(
       el("div", { class: "load-error", attrs: { role: "alert" } }, [
         el("span", { class: "empty-icon" }, [icon("alert", 30)]),
         el("strong", { text: "Não foi possível abrir" }),
         el("p", { text: message }),
-        button({ label: "Fechar aba", variant: "soft", onClick: () => this.host.close(this) }),
+        el("div", { class: "load-error-actions" }, [
+          // O arquivo que o Rust não leu pode voltar com a unidade; o PDF danificado, não.
+          isIpcFailure(error)
+            ? button({ label: "Tentar de novo", variant: "primary", onClick: retry })
+            : null,
+          button({ label: "Fechar aba", variant: "soft", onClick: () => this.host.close(this) }),
+        ]),
       ]),
     );
+  }
+
+  /** Conta ao Rust, uma vez, que o documento não travou o app (vide `src-tauri/src/session.rs`). */
+  private announce(): void {
+    if (!this.unannounced || this.destroyed) return;
+    this.unannounced = false;
+    void documentShown(this.info.id).catch(() => undefined);
+  }
+
+  /** A aba saiu da tela. O documento já lido não trava mais nada, mesmo sem ter sido desenhado. */
+  private leftScreen(): void {
+    if (this.state.loaded) this.announce();
+  }
+
+  /** Como a aba está, para retomar noutro dia; `null` enquanto o documento não apareceu. */
+  private readingView(): ReadingView | null {
+    const { place } = this.navigation;
+    if (this.destroyed || !place) return null;
+    const { scaleValue, rotation, scrollMode, spreadMode } = this.state;
+    return {
+      page: place.page,
+      left: Math.round(place.left),
+      top: Math.round(place.top),
+      zoom: scaleValue,
+      rotation,
+      scrollMode: modeName(SCROLL_MODES, scrollMode),
+      spreadMode: modeName(SPREAD_MODES, spreadMode),
+      sidebar: this.sidebarWanted,
+    };
   }
 
   // ── Eventos do pdf.js ─────────────────────────────────────────────────────
@@ -475,10 +580,15 @@ export class DocumentView {
     const bus = this.eventBus;
     // O pdf.js começa cada documento com os modos dele, e só os aceita a partir daqui.
     bus.on("pagesinit", () => {
-      this.viewer.scrollMode = this.state.scrollMode;
-      this.viewer.spreadMode = this.state.spreadMode;
+      const { scrollMode, spreadMode, rotation } = this.state;
+      this.viewer.scrollMode = scrollMode;
+      this.viewer.spreadMode = spreadMode;
+      this.viewer.pagesRotation = rotation;
       this.fit.apply();
+      this.memory.resume();
     });
+    // Rolagem, zoom e giro.
+    bus.on("updateviewarea", () => this.memory.changed());
     bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => {
       this.state.page = pageNumber;
       this.state.pageLabel = labelOf(this.pageLabels, pageNumber);
@@ -491,19 +601,26 @@ export class DocumentView {
       this.state.scaleValue = presetValue ?? String(scale);
       this.host.changed(this);
     });
-    bus.on("rotationchanging", ({ pagesRotation }: { pagesRotation: number }) => {
-      this.state.rotation = pagesRotation;
-      this.sidebar?.setRotation(pagesRotation);
-      this.host.changed(this);
-    });
+    bus.on(
+      "rotationchanging",
+      ({ pagesRotation, pageNumber }: { pagesRotation: number; pageNumber: number }) => {
+        this.state.rotation = pagesRotation;
+        this.sidebar?.setRotation(pagesRotation);
+        // As páginas mudaram de altura, e a rolagem, que ficou onde estava, cairia em outra.
+        this.viewer.currentPageNumber = pageNumber;
+        this.host.changed(this);
+      },
+    );
     bus.on("scrollmodechanged", ({ mode }: { mode: number }) => {
       this.state.scrollMode = mode;
       // O pdf.js marca os outros modos com uma classe, e este não.
       this.root.classList.toggle("page-by-page", mode === viewerLib.ScrollMode.PAGE);
+      this.memory.changed();
       this.host.changed(this);
     });
     bus.on("spreadmodechanged", ({ mode }: { mode: number }) => {
       this.state.spreadMode = mode;
+      this.memory.changed();
       this.host.changed(this);
     });
     // O pdf.js avisa quando desenha um clipe na página, não quando alguém o aciona: o gesto
@@ -524,30 +641,43 @@ export class DocumentView {
       },
     );
 
-    // Link para fora do documento: o pdf.js o desenha como `<a href>`, e seguir o href
-    // trocaria a janela do app por uma página da web. Ele é entregue ao Rust, que só abre
-    // http, https e mailto, no navegador do sistema.
+    // Seguir um `<a href>` trocaria a janela do app, e com ela iria o que não foi salvo:
+    // nenhum link é seguido aqui. O de dentro do documento é do pdf.js, que o cumpre no
+    // clique; o de fora vai ao Rust, que só abre http, https e mailto, no navegador do
+    // sistema.
     this.container.addEventListener(
       "click",
       (event) => {
         const anchor = (event.target as Element | null)?.closest?.("a[href]");
         if (!(anchor instanceof HTMLAnchorElement)) return;
-        const url = safeUrl(anchor.href);
-        if (url === null || url.origin === window.location.origin) return;
         event.preventDefault();
+        if (isInternalLink(anchor)) return;
         event.stopPropagation();
-        void this.openLink(anchor.href);
+        void this.openPageLink(anchor);
       },
       true,
     );
   }
 
-  private async openLink(url: string): Promise<void> {
+  private async openPageLink(link: HTMLAnchorElement): Promise<void> {
+    const { href } = link;
+    await this.openLink(href, this.pdf ? await linkText(this.pdf, link) : "");
+  }
+
+  private async openLink(url: string, label: string): Promise<void> {
     try {
-      await openExternalLink(url);
+      await openExternalLink(url, label);
     } catch (error) {
       toast("warning", toFailure(error).message);
     }
+  }
+
+  /** A aba veio para a frente ou saiu dela. */
+  setShown(shown: boolean): void {
+    this.root.classList.toggle("active", shown);
+    this.annotator.setActive(shown);
+    this.foreground.set(shown);
+    if (shown) this.search.resume();
   }
 
   // ── Comandos da barra ─────────────────────────────────────────────────────
@@ -564,7 +694,8 @@ export class DocumentView {
    * Devolve `false`, sem sair do lugar, quando o texto não indica página nenhuma.
    */
   goToLabel(text: string): boolean {
-    const page = pageFromText(text, this.pageLabels, this.state.pages);
+    const { page: here, pages } = this.state;
+    const page = pageFromText(text, this.pageLabels, pages, here);
     if (page === null) return false;
     this.goToPage(page);
     return true;
@@ -632,6 +763,11 @@ export class DocumentView {
     if (this.state.loaded) void this.bookmarks.toggle();
   }
 
+  /** O que o app lembrava da leitura foi apagado. */
+  async historyChanged(): Promise<void> {
+    await this.bookmarks.historyChanged();
+  }
+
   private renderBookmarked(): void {
     // Ao nascer, a lista avisa antes de a aba a ter.
     const bookmarked = this.bookmarks?.has(this.state.page) === true;
@@ -669,30 +805,26 @@ export class DocumentView {
     this.host.changed(this);
   }
 
-  /** A aba foi para a frente ou saiu dela. */
-  setActive(active: boolean): void {
-    this.root.classList.toggle("active", active);
-    this.annotator.setActive(active);
-  }
-
   /** Copia o texto do documento inteiro, inclusive o das páginas ainda não desenhadas. */
   async copyAll(): Promise<void> {
     if (this.pdf) await copyDocumentText(this.pdf, this.root);
   }
 
   setSidebar(open: boolean): void {
-    if (!open && this.sidebarSlot.contains(document.activeElement)) this.focus();
     this.state.sidebarOpen = open;
-    this.applyLayout();
-    void this.syncSidebar();
+    this.sidebarWanted = open;
+    this.memory.changed();
+    // Onde só cabe um painel, pedir a barra lateral fecha a gaveta.
+    if (open && this.onePanel.matches) this.setDrawer(false);
+    else this.applyLayout();
   }
 
   /** A barra entra antes de deslizar para a vista e sai do layout depois de deslizar para fora. */
   private async syncSidebar(): Promise<void> {
-    if (!this.state.sidebarOpen) {
+    if (!this.state.sidebarShown) {
       await Promise.allSettled(this.root.getAnimations().map(({ finished }) => finished));
     }
-    this.sidebar?.setOpen(this.state.sidebarOpen);
+    this.sidebar?.setOpen(this.state.sidebarShown);
   }
 
   setDrawer(open: boolean): void {
@@ -717,14 +849,22 @@ export class DocumentView {
   }
 
   private applyLayout(): void {
-    this.root.classList.toggle("sidebar-open", this.state.sidebarOpen);
-    this.root.classList.toggle("drawer-open", this.state.drawerOpen);
+    const { sidebarOpen, drawerOpen } = this.state;
+    const shown = sidebarOpen && !(drawerOpen && this.onePanel.matches);
+    if (!shown && this.sidebarSlot.contains(document.activeElement)) this.focus();
+    this.root.classList.toggle("sidebar-open", shown);
+    this.root.classList.toggle("drawer-open", drawerOpen);
+    if (shown !== this.state.sidebarShown) {
+      this.state.sidebarShown = shown;
+      void this.syncSidebar();
+    }
     this.root.classList.toggle("night", this.state.nightMode);
     this.host.changed(this);
   }
 
   async properties(): Promise<void> {
-    if (this.pdf) await showProperties(this.pdf, this.info.name, this.info.path, this.info.size);
+    const { name, path, size } = this.info;
+    if (this.pdf && size !== null) await showProperties(this.pdf, name, path, size);
   }
 
   /** Seleciona o documento inteiro, com as páginas ainda não desenhadas, e nada da casca. */
@@ -737,20 +877,28 @@ export class DocumentView {
     if (!this.pdf) return;
     await this.annotator.finish();
     const { page, rotation } = this.state;
-    await printDocument({ pdf: this.pdf, name: this.info.name, page, rotation });
+    const { pdf, info, pageLabels: labels } = this;
+    await printDocument({ pdf, name: info.name, page, labels, rotation });
   }
 
   focus(): void {
     this.container.focus({ preventScroll: true });
   }
 
+  /** Guarda o ponto de leitura que ainda não tinha ido para o Rust. */
+  rememberReading(): Promise<void> {
+    return this.memory.flush();
+  }
+
   /** Libera o pdf.js (worker, páginas, fontes) e os bytes do lado Rust. */
   async destroy(): Promise<void> {
     this.destroyed = true;
+    this.memory.destroy();
     this.saver.detach();
     this.lifetime.abort();
     this.dismissNotice?.();
     this.root.remove();
+    this.area.destroy();
     this.fit.destroy();
     this.gestures.destroy();
     this.bookmarks.destroy();
@@ -776,12 +924,4 @@ const UNREADABLE = { code: "malformed_pdf", message: "the document failed to loa
 
 function isIpcFailure(error: unknown): boolean {
   return error instanceof Error && "code" in error;
-}
-
-function safeUrl(href: string): URL | null {
-  try {
-    return new URL(href);
-  } catch {
-    return null;
-  }
 }

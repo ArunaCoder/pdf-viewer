@@ -9,6 +9,7 @@
 import { error as logError } from "@tauri-apps/plugin-log";
 
 import { el } from "./dom";
+import { pageName } from "./page-labels";
 import { type PDFDocumentProxy, pdfjsLib } from "./pdfjs";
 import { explainDenied, optionsForm, type PrintOptions, progressView } from "./print-dialog";
 import {
@@ -26,6 +27,8 @@ export interface PrintSource {
   name: string;
   /** A página à vista, que a opção "Página atual" imprime. */
   page: number;
+  /** Os números que o documento dá às páginas, quando não são os da posição. */
+  labels: string[] | null;
   /** A rotação da vista, somada à de cada página. */
   rotation: number;
 }
@@ -95,7 +98,7 @@ async function askAndPrepare(
       body.replaceChildren(
         el("p", {
           class: "field-error",
-          text: `Não foi possível preparar a página ${progress.current()} para imprimir.`,
+          text: `Não foi possível preparar a página ${pageName(source.labels, progress.current(), source.pdf.numPages)} para imprimir.`,
           attrs: { role: "alert" },
         }),
       );
@@ -105,7 +108,7 @@ async function askAndPrepare(
   };
 
   const form = optionsForm(
-    { page: source.page, total: source.pdf.numPages },
+    { current: source.page, total: source.pdf.numPages, labels: source.labels },
     lowOnly,
     (options) => void prepare(options),
   );
@@ -232,12 +235,15 @@ async function sendToPrinter(sheets: PreparedSheet[], name: string): Promise<voi
       return sheet;
     }),
   );
-  const style = el("style", { text: css });
+  // A CSP recusa estilo escrito na página; a folha montada por script não passa por ela.
+  const style = new CSSStyleSheet();
+  style.replaceSync(css);
   // O título é o nome do trabalho na fila da impressora e o do arquivo em "Salvar como PDF".
   const title = document.title;
   const jobName = name.replace(/\.pdf$/i, "");
   document.title = jobName;
-  document.body.append(style, container);
+  document.adoptedStyleSheets.push(style);
+  document.body.append(container);
   let timer = 0;
   const hold = (): void => window.clearTimeout(timer);
   const releaseSoon = (): void => {
@@ -249,7 +255,7 @@ async function sendToPrinter(sheets: PreparedSheet[], name: string): Promise<voi
     window.removeEventListener("beforeprint", hold);
     window.removeEventListener("afterprint", releaseSoon);
     for (const image of images) URL.revokeObjectURL(image.src);
-    style.remove();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== style);
     container.remove();
     // Quem trocou de aba nesse meio-tempo já tem o título certo.
     if (document.title === jobName) document.title = title;

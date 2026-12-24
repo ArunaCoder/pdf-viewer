@@ -13,6 +13,8 @@ thiserror = { workspace = true }
 # crate, mas engole o erro dela. O motor é o `zlib-rs`, em Rust puro, que o leitor de
 # `.docx` já compila — e é o que o app inteiro usa, porque o Cargo une as features.
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
+# A leitura estrita do LZW, pelo mesmo motivo. É a crate que o `lopdf` já usa por baixo.
+weezl = "0.2.1"
 
 [lints]
 workspace = true

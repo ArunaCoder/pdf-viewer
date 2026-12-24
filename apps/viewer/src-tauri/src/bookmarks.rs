@@ -162,17 +162,14 @@ impl BookmarkFile {
         self.set(path, BookmarkList::default())
     }
 
-    /// Apaga os marcadores de todos os documentos.
+    /// Apaga os marcadores de todos os documentos, e não deixa nada deles no disco.
     ///
     /// # Errors
     ///
-    /// A falha de gravar.
+    /// A falha de apagar o arquivo.
     pub fn clear(&mut self) -> io::Result<()> {
-        if self.loaded().is_empty() {
-            return Ok(());
-        }
         self.documents = Some(Vec::new());
-        self.save()
+        stored_json::erase(&self.file)
     }
 
     fn loaded(&mut self) -> &mut Vec<Entry> {
@@ -295,6 +292,7 @@ mod tests {
         assert_eq!(reloaded.count(Some(b)), 2);
 
         file.clear()?;
+        assert!(!path.exists(), "nem o arquivo fica");
         assert_eq!(BookmarkFile::new(path).of(b), BookmarkList::default());
         Ok(())
     }

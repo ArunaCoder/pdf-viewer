@@ -44,8 +44,8 @@ export interface PageSpec {
   lines?: string[];
   links?: PageLink[];
   fields?: FormField[];
-  /** Comentários (nota adesiva) ancorados na página. */
-  notes?: Array<{ rect: Rect; text: string }>;
+  /** Comentários (nota adesiva) ancorados na página; `icon` e `date` como o PDF os escreve. */
+  notes?: Array<{ rect: Rect; text: string; icon?: string; date?: string }>;
   /** Anotações de vários tipos, com respostas. */
   marks?: MarkSpec[];
   /** Clipes de arquivo desenhados na página. */
@@ -58,7 +58,9 @@ export interface PageSpec {
 
 export interface OutlineEntry {
   title: string;
-  page: number;
+  /** A página a que o item leva, ou `url`, o endereço de fora. */
+  page?: number;
+  url?: string;
   children?: OutlineEntry[];
 }
 
@@ -195,7 +197,9 @@ function outlineLevel(
     const parts = [
       `/Title ${literal(entry.title)}`,
       `/Parent ${parent} 0 R`,
-      `/Dest [${pageIds[entry.page - 1]} 0 R /Fit]`,
+      entry.url === undefined
+        ? `/Dest [${pageIds[(entry.page ?? 1) - 1]} 0 R /Fit]`
+        : `/A << /S /URI /URI ${literal(entry.url)} >>`,
     ];
     if (index > 0) parts.push(`/Prev ${ids[index - 1]} 0 R`);
     if (index < ids.length - 1) parts.push(`/Next ${ids[index + 1]} 0 R`);
@@ -251,7 +255,7 @@ export function buildPdf(spec: PdfSpec): Buffer {
       ...markIds(table, page.marks ?? []),
       ...(page.notes ?? []).map((note) =>
         table.add(
-          `<< /Type /Annot /Subtype /Text /Name /Note /T (Ana) /M (D:20260302100000-03'00') /Rect ${rectangle(note.rect)} /Contents ${literal(note.text)} >>`,
+          `<< /Type /Annot /Subtype /Text /Name /${note.icon ?? "Note"} /T (Ana) /M (${note.date ?? "D:20260302100000-03'00'"}) /Rect ${rectangle(note.rect)} /Contents ${literal(note.text)} >>`,
         ),
       ),
     ];

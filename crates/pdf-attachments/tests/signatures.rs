@@ -261,7 +261,58 @@ fn fields_nested_beyond_the_depth_limit_are_not_followed() -> TestResult {
         Ok(read(&pdf.bytes, None)?.len())
     };
     assert_eq!(nested(8)?, 1);
-    assert_eq!(nested(200)?, 0);
+    let too_deep = nested(200).err().and_then(|error| error.downcast::<OpenError>().ok());
+    assert_matches!(
+        too_deep.as_deref(),
+        Some(OpenError::UnreadableSignatures),
+        "onde a travessia não chegou pode haver uma assinatura"
+    );
+    Ok(())
+}
+
+/// O documento assinado com cada posição da tabela de referências sete bytes adiante.
+fn signed_with_a_wrong_table() -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut bytes = signed_once()?.bytes;
+    let text = String::from_utf8(bytes.clone())?;
+    let table = text.rfind("\nxref\n").ok_or("a tabela")?;
+    for (at, _) in text.match_indices(" 00000 n").filter(|(at, _)| *at > table) {
+        let offset: usize = text.get(at - 10..at).ok_or("a posição")?.parse()?;
+        bytes.splice(at - 10..at, format!("{:010}", offset + 7).into_bytes());
+    }
+    Ok(bytes)
+}
+
+#[test]
+fn a_wrong_reference_table_does_not_hide_the_signature() -> TestResult {
+    let signatures = read(&signed_with_a_wrong_table()?, None)?;
+    let signers: Vec<_> = signatures.iter().map(|s| s.signer.as_deref()).collect();
+    assert_eq!(signers, [Some("Ana Lima")]);
+    assert_eq!(coverages(&signatures), [Coverage::WholeDocument]);
+    Ok(())
+}
+
+#[test]
+fn a_signature_that_cannot_be_reached_is_not_an_unsigned_document() -> TestResult {
+    let text = String::from_utf8(signed_once()?.bytes)?;
+    let without_value = text.replacen("\n5 0 obj\n", "\n5 0 ???\n", 1);
+    assert_matches!(
+        read(without_value.as_bytes(), None),
+        Err(OpenError::UnreadableSignatures)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_signed_file_attached_to_a_document_does_not_sign_it() -> TestResult {
+    let attached = String::from_utf8(signed_once()?.bytes)?;
+    let mut pdf = Revisions::new();
+    let mut objects = base("");
+    objects.push((
+        4,
+        format!("<< /Length {} >>\nstream\n{attached}\nendstream", attached.len()),
+    ));
+    pdf.append(&objects);
+    assert_eq!(read(&pdf.bytes, None)?, []);
     Ok(())
 }
 

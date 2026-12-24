@@ -14,9 +14,12 @@ use pdf_attachments::kind::{FileKind, OpenVerdict, Risk};
 use pdf_attachments::{Attachment, AttachmentId, AttachmentIndex, Integrity, Origin, Unreadable, UnreadableReason};
 use serde::Serialize;
 
-use crate::documents::{DocumentId, OpenDocument, Source};
+use crate::bookmarks::BookmarkList;
+use crate::documents::{DocumentId, Entry, OpenDocument, Source, display_name};
 use crate::error::IpcError;
+use crate::reading::ReadingView;
 use crate::recent::RecentId;
+use crate::session::Tabs;
 use crate::settings::Settings;
 
 /// Um documento aberto, como a aba o mostra.
@@ -25,11 +28,14 @@ use crate::settings::Settings;
 pub struct DocumentInfo {
     pub id: DocumentId,
     pub name: String,
-    pub size: u64,
+    /// O tamanho em bytes; `None` enquanto o arquivo não foi lido.
+    pub size: Option<u64>,
     /// O caminho em disco, para exibir; `None` no documento que veio de um anexo.
     pub path: Option<String>,
     /// O documento de onde o anexo saiu.
     pub parent_id: Option<DocumentId>,
+    /// Como ele foi deixado da última vez, se há o que retomar.
+    pub view: Option<ReadingView>,
 }
 
 impl From<&OpenDocument> for DocumentInfo {
@@ -41,9 +47,26 @@ impl From<&OpenDocument> for DocumentInfo {
         Self {
             id: document.id,
             name: document.name.clone(),
-            size: document.size(),
+            size: Some(document.size()),
             path,
             parent_id,
+            view: None,
+        }
+    }
+}
+
+impl From<(DocumentId, Entry)> for DocumentInfo {
+    fn from((id, entry): (DocumentId, Entry)) -> Self {
+        match entry {
+            Entry::Open(document) => Self::from(document.as_ref()),
+            Entry::Waiting(path) => Self {
+                id,
+                name: display_name(&path),
+                size: None,
+                path: Some(path.display().to_string()),
+                parent_id: None,
+                view: None,
+            },
         }
     }
 }
@@ -75,6 +98,25 @@ pub struct Session {
     /// As preferências como estão agora; as que a página recebeu ao nascer podem ser de antes
     /// de uma recarga.
     pub settings: Settings,
+    /// As abas: as de antes da recarga ou, na partida, as da última vez.
+    pub tabs: Tabs,
+    /// Quantas abas ficaram de uma sessão que não terminou bem, para oferecer.
+    pub interrupted: usize,
+}
+
+/// As abas que a pessoa aceitou reabrir.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Reopened {
+    pub documents: Vec<DocumentInfo>,
+    pub active: Option<DocumentId>,
+}
+
+/// Os marcadores que a pessoa pôs num documento.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DocumentBookmarks {
+    pub bookmarks: BookmarkList,
+    /// Se eles ficam guardados; se não, duram o que a aba durar.
+    pub kept: bool,
 }
 
 /// Onde o anexo está preso.
@@ -144,6 +186,7 @@ pub enum RiskDto {
     WebPage,
     Archive,
     Office,
+    WindowsFeature,
 }
 
 impl From<Risk> for RiskDto {
@@ -152,6 +195,7 @@ impl From<Risk> for RiskDto {
             Risk::WebPage => Self::WebPage,
             Risk::Archive => Self::Archive,
             Risk::Office => Self::Office,
+            Risk::WindowsFeature => Self::WindowsFeature,
         }
     }
 }
@@ -720,10 +764,28 @@ pub struct AboutDto {
     pub system: String,
 }
 
-/// Um arquivo gravado.
+/// Um documento gravado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedFile {
     pub path: String,
+    /// Se é o arquivo de onde o documento veio. O texto do caminho não o diria: o mesmo
+    /// arquivo se escolhe por outra unidade, por outra caixa ou por um atalho.
+    pub original: bool,
+}
+
+/// O que veio do pedido de fechar a janela.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CloseOutcome {
+    Closed,
+    /// Uma gravação terminou enquanto se esperava: dá para pedir de novo.
+    Retry,
+    /// Uma gravação terminou mal, e a janela fica para a pessoa ler o aviso dela.
+    Failed,
+    /// Isto ainda está sendo gravado.
+    Writing {
+        names: Vec<String>,
+    },
 }
 
 /// Um anexo gravado, com o que o usuário precisa saber dele.
@@ -753,19 +815,23 @@ pub struct SavedBatch {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
+    use std::path::PathBuf;
 
     use office_preview::{
         Align, Block, Cell, Footnote, FootnoteKind, Format, Image, ImageType, Inline, Marker, MarkerGap, Marks, Notes,
         Omission, PageRegion, PageScope, Paragraph, Preview, Role, Row, Table,
     };
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::{
-        AboutDto, AttachmentDto, AttachmentListing, DocumentInfo, DocumentPreviewDto, FootnoteKindDto, IntegrityDto,
-        KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto,
-        RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch, Session, UnreadableDto, UnreadableReasonDto,
+        AboutDto, AttachmentDto, AttachmentListing, CloseOutcome, DocumentBookmarks, DocumentInfo, DocumentPreviewDto,
+        FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome,
+        OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto, Reopened, RiskDto, SavedAttachment,
+        SavedBatch, SavedFile, Session, UnreadableDto, UnreadableReasonDto,
     };
+    use crate::documents::Entry;
     use crate::error::{IpcError, IpcErrorCode};
+    use crate::session::Tabs;
     use crate::settings::Settings;
 
     type TestResult = Result<(), Box<dyn Error>>;
@@ -779,14 +845,34 @@ mod tests {
         let info = DocumentInfo {
             id: 3,
             name: "a.pdf".to_owned(),
-            size: 10,
+            size: Some(10),
             path: None,
             parent_id: Some(1),
+            view: None,
         };
         assert_eq!(
             serde_json::to_value(&info)?,
-            json(r#"{"id":3,"name":"a.pdf","size":10,"path":null,"parentId":1}"#)?
+            json(r#"{"id":3,"name":"a.pdf","size":10,"path":null,"parentId":1,"view":null}"#)?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_waiting_document_has_a_name_and_a_place() {
+        let path = PathBuf::from("pasta/a.pdf");
+        let info = DocumentInfo::from((3, Entry::Waiting(path)));
+        assert_eq!((info.id, info.name.as_str(), info.size), (3, "a.pdf", None));
+        assert_eq!(info.path.as_deref(), Some("pasta/a.pdf"));
+    }
+
+    #[test]
+    fn document_bookmarks_wire_form() -> TestResult {
+        let wire = json!({ "bookmarks": [{ "page": 2, "name": "Prazo" }], "kept": true });
+        let found = DocumentBookmarks {
+            bookmarks: serde_json::from_value(json!([{ "page": 2, "name": "Prazo" }]))?,
+            kept: true,
+        };
+        assert_eq!(serde_json::to_value(found)?, wire);
         Ok(())
     }
 
@@ -825,6 +911,10 @@ mod tests {
             json(r#"{"verdict":"confirm","risk":"web_page"}"#)?
         );
         assert_eq!(
+            serde_json::to_value(RiskDto::WindowsFeature)?,
+            json(r#""windows_feature""#)?
+        );
+        assert_eq!(
             serde_json::to_value(OpenVerdictDto::Blocked)?,
             json(r#"{"verdict":"blocked"}"#)?
         );
@@ -848,6 +938,35 @@ mod tests {
                     "openPanel":true,"initialId":2}"#
             )?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn saved_file_wire_form() -> TestResult {
+        let saved = SavedFile {
+            path: "C:\\a.pdf".to_owned(),
+            original: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&saved)?,
+            json(r#"{"path":"C:\\a.pdf","original":true}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn close_outcome_wire_form() -> TestResult {
+        let writing = CloseOutcome::Writing {
+            names: vec!["contrato.pdf".to_owned()],
+        };
+        for (outcome, expected) in [
+            (CloseOutcome::Closed, r#"{"state":"closed"}"#),
+            (CloseOutcome::Retry, r#"{"state":"retry"}"#),
+            (CloseOutcome::Failed, r#"{"state":"failed"}"#),
+            (writing, r#"{"state":"writing","names":["contrato.pdf"]}"#),
+        ] {
+            assert_eq!(serde_json::to_value(&outcome)?, json(expected)?);
+        }
         Ok(())
     }
 
@@ -936,13 +1055,23 @@ mod tests {
             failed: Vec::new(),
             opening: vec!["a.pdf".to_owned()],
             settings: Settings::default(),
+            tabs: Tabs {
+                order: vec![2, 1],
+                active: Some(1),
+            },
+            interrupted: 3,
         };
         let settings = serde_json::to_string(&session.settings)?;
         assert_eq!(
             serde_json::to_value(&session)?,
             json(&format!(
-                r#"{{"documents":[],"failed":[],"opening":["a.pdf"],"settings":{settings}}}"#
+                r#"{{"documents":[],"failed":[],"opening":["a.pdf"],"settings":{settings},
+                    "tabs":{{"order":[2,1],"active":1}},"interrupted":3}}"#
             ))?
+        );
+        assert_eq!(
+            serde_json::to_value(Reopened::default())?,
+            json(r#"{"documents":[],"active":null}"#)?
         );
         Ok(())
     }

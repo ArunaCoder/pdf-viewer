@@ -1,71 +1,36 @@
 //! Os comandos dos marcadores de leitura.
 
-use std::path::PathBuf;
-
 use tauri::{AppHandle, Runtime};
 
+use super::dto::DocumentBookmarks;
 use super::{blocking, state_of};
 use crate::bookmarks::BookmarkList;
-use crate::documents::{DocumentId, Source};
-use crate::error::{IpcError, IpcErrorCode};
+use crate::documents::DocumentId;
+use crate::error::IpcError;
 use crate::recent::RecentId;
-use crate::state::AppState;
 
 /// Os marcadores do documento.
 #[tauri::command]
-pub async fn list_bookmarks<R: Runtime>(document_id: DocumentId, app: AppHandle<R>) -> Result<BookmarkList, IpcError> {
-    blocking(move || {
-        let state = state_of(&app);
-        let path = path_of(&state, document_id)?;
-        Ok(state.bookmarks()?.of(&path))
-    })
-    .await
+pub async fn list_bookmarks<R: Runtime>(
+    document_id: DocumentId,
+    app: AppHandle<R>,
+) -> Result<DocumentBookmarks, IpcError> {
+    blocking(move || state_of(&app).document_bookmarks(document_id)).await
 }
 
-/// Troca os marcadores do documento.
+/// Troca os marcadores do documento; `false` se eles só duram o que a aba durar.
 #[tauri::command]
 pub async fn set_bookmarks<R: Runtime>(
     document_id: DocumentId,
     bookmarks: BookmarkList,
     app: AppHandle<R>,
-) -> Result<(), IpcError> {
-    blocking(move || {
-        let state = state_of(&app);
-        let path = path_of(&state, document_id)?;
-        state
-            .bookmarks()?
-            .set(&path, bookmarks)
-            .map_err(|error| IpcError::io("saving the bookmarks", &error))
-    })
-    .await
+) -> Result<bool, IpcError> {
+    blocking(move || state_of(&app).set_bookmarks(document_id, bookmarks)).await
 }
 
-/// Quantos marcadores se perdem ao tirar da lista o recente `recent_id` ou, sem ele, ao limpar
-/// a lista inteira.
+/// Quantos marcadores se perdem ao tirar da lista o recente `recent_id` ou, sem ele, ao apagar o
+/// histórico inteiro.
 #[tauri::command]
 pub async fn count_bookmarks<R: Runtime>(recent_id: Option<RecentId>, app: AppHandle<R>) -> Result<usize, IpcError> {
-    blocking(move || {
-        let state = state_of(&app);
-        let Some(id) = recent_id else {
-            return Ok(state.bookmarks()?.count(None));
-        };
-        let path = state.recent()?.get(id).map(|entry| entry.path.clone());
-        Ok(match path {
-            Some(path) => state.bookmarks()?.count(Some(&path)),
-            None => 0,
-        })
-    })
-    .await
-}
-
-/// Onde o documento está. O que veio de um anexo não tem lugar próprio, e os marcadores dele
-/// duram o que a aba durar.
-fn path_of(state: &AppState, id: DocumentId) -> Result<PathBuf, IpcError> {
-    match &state.documents.get(id)?.source {
-        Source::File(path) => Ok(path.clone()),
-        Source::Attachment { .. } => Err(IpcError::new(
-            IpcErrorCode::NotOnDisk,
-            "the document came from an attachment",
-        )),
-    }
+    blocking(move || state_of(&app).count_bookmarks(recent_id)).await
 }

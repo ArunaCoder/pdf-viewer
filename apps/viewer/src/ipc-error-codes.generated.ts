@@ -30,6 +30,7 @@ export type IpcErrorCode =
   | "not_on_disk"
   | "file_changed"
   | "read_only_file"
+  | "original_set_aside"
   | "edit_mismatch"
   | "unsupported_image"
   | "image_too_large"

@@ -15,7 +15,7 @@ use super::dto::{
     AttachmentListing, DocumentInfo, DocumentPreviewDto, IntegrityDto, OpenFailure, SavedAttachment, SavedBatch,
 };
 use super::{blocking, file_dialog, state_of};
-use crate::documents::{DocumentId, MAX_DOCUMENT_BYTES, OpenDocument};
+use crate::documents::{DocumentId, MAX_DOCUMENT_BYTES, OpenDocument, display_name};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::fs_ops::{Downloaded, write_downloaded, write_new};
 
@@ -128,7 +128,8 @@ pub async fn save_attachment<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Option<SavedAttachment>, IpcError> {
     blocking(move || {
-        let document = state_of(&app).documents.get(document_id)?;
+        let state = state_of(&app);
+        let document = state.documents.get(document_id)?;
         let index = read_index(&document)?;
         let attachment = find(&index, attachment_id)?;
         let name = attachment.file_name();
@@ -143,10 +144,12 @@ pub async fn save_attachment<R: Runtime>(
         else {
             return Ok(None);
         };
+        let writing = state.closing.writing(display_name(&path));
         let extracted = index.extract(attachment.id, ExtractLimits::default())?;
         warn_on_integrity(attachment, extracted.integrity);
         let saved =
             write_downloaded(&path, &extracted.bytes).map_err(|error| IpcError::io("saving the attachment", &error))?;
+        writing.done();
         Ok(Some(SavedAttachment {
             path: saved.path.display().to_string(),
             marked: saved.is_marked,
@@ -165,7 +168,8 @@ pub async fn save_all_attachments<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Option<SavedBatch>, IpcError> {
     blocking(move || {
-        let document = state_of(&app).documents.get(document_id)?;
+        let state = state_of(&app);
+        let document = state.documents.get(document_id)?;
         let index = read_index(&document)?;
         let Some(folder) = file_dialog(&app, "Salvar todos os anexos na pasta")
             .blocking_pick_folder()
@@ -173,7 +177,14 @@ pub async fn save_all_attachments<R: Runtime>(
         else {
             return Ok(None);
         };
-        Ok(Some(save_all_into(&index, &folder, include_blocked)))
+        let writing = state
+            .closing
+            .writing(format!("anexos na pasta {}", display_name(&folder)));
+        let batch = save_all_into(&index, &folder, include_blocked);
+        if batch.failed.is_empty() {
+            writing.done();
+        }
+        Ok(Some(batch))
     })
     .await
 }
@@ -252,6 +263,7 @@ pub async fn open_attachment_externally<R: Runtime>(
         let attachment = find(&index, attachment_id)?;
         let name = attachment.file_name();
         authorize_open(&name, confirmed)?;
+        let writing = state.closing.writing(name.as_str());
         let extracted = index.extract(attachment.id, ExtractLimits::default())?;
         warn_on_integrity(attachment, extracted.integrity);
         let path = state
@@ -267,6 +279,7 @@ pub async fn open_attachment_externally<R: Runtime>(
         app.opener()
             .open_path(path.to_string_lossy(), None::<&str>)
             .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("opening the attachment: {error}")))?;
+        writing.done();
         Ok(extracted.integrity.into())
     })
     .await

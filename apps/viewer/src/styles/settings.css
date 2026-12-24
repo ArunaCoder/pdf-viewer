@@ -36,6 +36,11 @@
   min-width: 0;
 }
 
+.settings-site {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .settings-select,
 .settings-text-field {
   flex: none;

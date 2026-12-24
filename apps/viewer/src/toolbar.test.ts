@@ -23,6 +23,7 @@ function viewWith(changes: Partial<ViewState> = {}) {
     scrollMode: 0,
     spreadMode: 0,
     sidebarOpen: true,
+    sidebarShown: true,
     drawerOpen: false,
     nightMode: false,
     attachmentCount: 0,
@@ -41,7 +42,7 @@ function viewWith(changes: Partial<ViewState> = {}) {
   };
   return {
     state,
-    info: { id: 1, name: "livro.pdf", path: "C:\\livro.pdf", size: 10, parentId: null },
+    info: { id: 1, name: "livro.pdf", path: "C:\\livro.pdf", size: 10, parentId: null, view: null },
     findOptions: { caseSensitive: false, entireWord: false },
     clearFind: vi.fn(),
     find: vi.fn(),

@@ -19,6 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -32,6 +33,8 @@ pub struct Settings {
     pub reading: Reading,
     pub attachments: Attachments,
     pub annotation: Annotation,
+    pub privacy: Privacy,
+    pub links: Links,
 }
 
 /// A aparência do app.
@@ -238,6 +241,46 @@ impl<const MIN: u8, const MAX: u8> From<Within<MIN, MAX>> for u8 {
     }
 }
 
+/// O que o app guarda sobre a leitura (vide `memory.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Privacy {
+    /// Se guarda quais documentos foram abertos. Sem isto não há onde guardar o resto.
+    pub remember_documents: bool,
+    /// Se guarda como cada um foi deixado.
+    pub resume_reading: bool,
+    /// Se guarda as abas, e as reabre ao iniciar.
+    pub restore_tabs: bool,
+}
+
+impl Privacy {
+    pub const fn resumes_reading(&self) -> bool {
+        self.remember_documents && self.resume_reading
+    }
+
+    pub const fn restores_tabs(&self) -> bool {
+        self.remember_documents && self.restore_tabs
+    }
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        Self {
+            remember_documents: true,
+            resume_reading: true,
+            restore_tabs: true,
+        }
+    }
+}
+
+/// Os links que saem do documento.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Links {
+    /// Os sites que abrem sem perguntar, pelo nome exato (vide `links.rs`).
+    pub trusted_sites: Vec<String>,
+}
+
 impl Settings {
     /// As preferências com `changes` por cima, na forma `{ grupo: { nome: valor } }`.
     ///
@@ -318,20 +361,45 @@ impl SettingsFile {
         &self.loaded().settings
     }
 
-    /// Muda as preferências de `changes`, na forma `{ grupo: { nome: valor } }`, e grava.
-    /// Devolve como todas ficaram.
+    /// Muda as preferências de `changes`, na forma `{ grupo: { nome: valor } }`, e grava. Quem
+    /// pede é a página, que pode tirar um site dos que abrem sem perguntar, e não pôr um.
     ///
     /// # Errors
     ///
     /// [`UpdateError`]; com [`UpdateError::NotSaved`], a mudança vale até o app fechar.
-    pub fn update(&mut self, changes: &Map<String, Value>) -> Result<Settings, UpdateError> {
+    pub fn update(&mut self, changes: &Map<String, Value>) -> Result<(), UpdateError> {
+        let current = self.current();
+        let next = current.with(changes)?;
+        let trusted = &current.links.trusted_sites;
+        if next.links.trusted_sites.iter().any(|site| !trusted.contains(site)) {
+            return Err(serde_json::Error::custom("only the user can trust a site").into());
+        }
+        self.apply(next, changes)
+    }
+
+    /// Passa a abrir os links de `site` sem perguntar.
+    ///
+    /// # Errors
+    ///
+    /// As de [`Self::update`].
+    pub fn trust_site(&mut self, site: String) -> Result<(), UpdateError> {
+        let mut sites = self.current().links.trusted_sites.clone();
+        if !sites.contains(&site) {
+            sites.push(site);
+            sites.sort();
+        }
+        let links = Map::from_iter([("trustedSites".to_owned(), sites.into())]);
+        let changes = Map::from_iter([("links".to_owned(), links.into())]);
+        let next = self.current().with(&changes)?;
+        self.apply(next, &changes)
+    }
+
+    fn apply(&mut self, next: Settings, changes: &Map<String, Value>) -> Result<(), UpdateError> {
         let loaded = self.loaded();
-        let settings = loaded.settings.with(changes)?;
+        loaded.settings = next;
         merge(&mut loaded.stored, changes);
-        loaded.settings = settings.clone();
         let stored = loaded.stored.clone();
-        stored_json::write(&self.file, &stored).map_err(UpdateError::NotSaved)?;
-        Ok(settings)
+        stored_json::write(&self.file, &stored).map_err(UpdateError::NotSaved)
     }
 
     fn loaded(&mut self) -> &mut Loaded {
@@ -353,6 +421,7 @@ fn read(file: &Path) -> Map<String, Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::error::Error;
     use std::fs;
     use std::path::Path;
@@ -453,6 +522,23 @@ mod tests {
     }
 
     #[test]
+    fn the_page_can_only_take_sites_off_the_trusted_list() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("settings.json");
+        let mut settings = SettingsFile::new(file.clone());
+        for site in ["b.gov.br", "a.gov.br", "b.gov.br"] {
+            settings.trust_site(site.to_owned())?;
+        }
+        assert_eq!(settings.current().links.trusted_sites, ["a.gov.br", "b.gov.br"]);
+
+        let refused = settings.update(&changes(json!({ "links": { "trustedSites": ["c.gov.br"] } }))?);
+        assert_matches!(refused, Err(UpdateError::Invalid(_)));
+        settings.update(&changes(json!({ "links": { "trustedSites": ["b.gov.br"] } }))?)?;
+        assert_eq!(SettingsFile::new(file).current().links.trusted_sites, ["b.gov.br"]);
+        Ok(())
+    }
+
+    #[test]
     fn a_change_that_cannot_be_saved_holds_until_the_app_closes() -> TestResult {
         let dir = tempfile::tempdir()?;
         // Uma pasta com o nome do arquivo: a troca não acontece.
@@ -471,7 +557,9 @@ mod tests {
             r##"{"appearance":{"theme":"system"},
                 "reading":{"zoom":"auto","scrollMode":"vertical","spreadMode":"none","sidebar":true,"nightMode":false},
                 "attachments":{"notice":true},
-                "annotation":{"author":"","highlightColor":"#ffec5c","highlightSize":12,"textColor":"#000000","textSize":14,"drawingColor":"#d41111","drawingSize":3,"drawingOpacity":100}}"##,
+                "annotation":{"author":"","highlightColor":"#ffec5c","highlightSize":12,"textColor":"#000000","textSize":14,"drawingColor":"#d41111","drawingSize":3,"drawingOpacity":100},
+                "privacy":{"rememberDocuments":true,"resumeReading":true,"restoreTabs":true},
+                "links":{"trustedSites":[]}}"##,
         )?;
         assert_eq!(serde_json::to_value(Settings::default())?, expected);
         Ok(())

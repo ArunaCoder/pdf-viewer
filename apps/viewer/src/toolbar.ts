@@ -49,6 +49,12 @@ export type ToolbarView = Pick<
 
 const ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
+/** O que a busca pode exigir a mais do que acha. */
+const FIND_OPTIONS = [
+  { label: "Diferenciar maiúsculas", option: "caseSensitive" },
+  { label: "Palavras inteiras", option: "entireWord" },
+] as const;
+
 /** Um conjunto da barra que cede lugar quando falta espaço, e onde ele passa a estar. */
 interface Piece {
   hide: (hidden: boolean) => void;
@@ -67,6 +73,7 @@ export class Toolbar {
   private readonly searchInput: HTMLInputElement;
   private readonly searchCount = el("span", { class: "search-count" });
   private readonly searchNote = note();
+  private readonly searchOptions: HTMLButtonElement;
   private readonly searchBox: HTMLElement;
   private readonly searchButton: HTMLButtonElement;
   private readonly sidebarButton: HTMLButtonElement;
@@ -89,9 +96,11 @@ export class Toolbar {
   private readonly pieces: Piece[];
   /** Quantos deles estão fora agora. */
   private hiddenPieces = 0;
-  /** A busca não coube na barra: vira um botão, e o campo abre abaixo dela. */
+  /** A busca não coube na barra: vira um botão, e o campo abre numa linha só dele. */
   private searchCollapsed = false;
   private searchOpen = false;
+  /** Há um botão do mouse apertado, ou um dedo na tela. */
+  private pressing = false;
   /** O que decide a largura da barra; igual, não há o que medir de novo. */
   private measured = "";
 
@@ -99,7 +108,7 @@ export class Toolbar {
     this.sidebarButton = button({
       icon: "sidebar",
       command: "sidebar",
-      onClick: () => this.view?.setSidebar(!this.view.state.sidebarOpen),
+      onClick: () => this.view?.setSidebar(!this.view.state.sidebarShown),
     });
     this.backButton = button({
       icon: "arrow-left",
@@ -140,6 +149,13 @@ export class Toolbar {
       button({ icon: "rotate-cw", command: "rotateRight", onClick: () => this.view?.rotate(90) }),
     ];
     this.searchInput = this.searchField();
+    this.searchOptions = button({
+      icon: "more",
+      title: "Opções de busca",
+      size: "sm",
+      attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+      onClick: () => this.searchMenu(),
+    });
     this.searchBox = el("div", { class: "search-box", attrs: { role: "search" } }, [
       icon("search", 16),
       this.searchInput,
@@ -156,13 +172,7 @@ export class Toolbar {
         size: "sm",
         onClick: () => this.findNext(false),
       }),
-      button({
-        icon: "more",
-        title: "Opções de busca",
-        size: "sm",
-        attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
-        onClick: (event) => this.searchMenu(event.currentTarget as HTMLElement),
-      }),
+      this.searchOptions,
       this.searchNote,
     ]);
     this.searchButton = button({
@@ -312,6 +322,7 @@ export class Toolbar {
       ],
     );
     this.root.addEventListener("click", (event) => this.returnToDocument(event));
+    this.watchPress();
     this.collapseSearch(false);
     this.render();
     new ResizeObserver(() => this.fit()).observe(this.root);
@@ -405,6 +416,7 @@ export class Toolbar {
   private rejectPage(reason: string): void {
     this.pageNote.textContent = reason;
     this.pageInput.setAttribute("aria-invalid", String(reason !== ""));
+    this.renderRows();
   }
 
   // ── Busca ─────────────────────────────────────────────────────────────────
@@ -441,6 +453,38 @@ export class Toolbar {
     this.searchButton.hidden = !this.searchCollapsed;
     this.searchButton.classList.toggle("active", floating);
     this.searchButton.setAttribute("aria-expanded", String(floating));
+    this.renderRows();
+  }
+
+  /**
+   * O campo de busca que não coube e o recado de um campo ganham linha própria, e a barra
+   * cresce: por cima do que vem abaixo, eles cobririam os botões da gaveta e o aviso de
+   * assinatura. Com o botão do mouse apertado ela não encolhe: o aperto tira o foco do campo,
+   * o recado some, e o que se está clicando sairia de baixo do ponteiro.
+   */
+  private renderRows(): void {
+    const floating = this.searchBox.classList.contains("floating");
+    const noted =
+      this.pageNote.textContent !== "" || (!floating && this.searchNote.textContent !== "");
+    for (const [row, shown] of [
+      ["with-search", floating],
+      ["with-note", noted],
+    ] as const) {
+      if (shown || !this.pressing) this.root.classList.toggle(row, shown);
+    }
+  }
+
+  private watchPress(): void {
+    window.addEventListener("pointerdown", () => (this.pressing = true), true);
+    for (const type of ["pointerup", "pointercancel"]) {
+      // Depois do clique, que o navegador só dispara em seguida.
+      window.addEventListener(type, () => window.setTimeout(() => this.release()), true);
+    }
+  }
+
+  private release(): void {
+    this.pressing = false;
+    this.renderRows();
   }
 
   /** Busca `text` no documento, como se tivesse sido digitado. */
@@ -470,6 +514,7 @@ export class Toolbar {
     this.view = view;
     this.searchInput.value = view?.state.find.query ?? "";
     this.searchOpen = this.searchInput.value !== "";
+    this.searchBox.classList.remove("not-found");
     this.rejectPage("");
     this.renderSearchBox();
     this.render();
@@ -504,8 +549,8 @@ export class Toolbar {
     this.zoomText.textContent = formatZoom(state.scale);
     this.zoomButton.setAttribute("aria-label", `Zoom: ${formatZoom(state.scale)}`);
     this.zoomButton.title = "Zoom";
-    this.sidebarButton.classList.toggle("active", state.sidebarOpen);
-    this.sidebarButton.setAttribute("aria-expanded", String(state.sidebarOpen));
+    this.sidebarButton.classList.toggle("active", state.sidebarShown);
+    this.sidebarButton.setAttribute("aria-expanded", String(state.sidebarShown));
     this.annotateButton.classList.toggle("active", state.annotating);
     this.annotateButton.ariaPressed = String(state.annotating);
     this.renderSave();
@@ -537,11 +582,19 @@ export class Toolbar {
         : `(${number} de ${state.pages})`;
   }
 
-  private renderSearch({ state }: ToolbarView): void {
+  private renderSearch({ state, findOptions }: ToolbarView): void {
     const { status, current, total } = state.find;
+    const narrowing = FIND_OPTIONS.filter(({ option }) => findOptions[option]);
+    this.searchOptions.classList.toggle("active", narrowing.length > 0);
+    const options = ["Opções de busca", narrowing.map(({ label }) => label).join(", ")];
+    this.searchOptions.title = options.filter(Boolean).join(": ");
+    this.searchOptions.setAttribute("aria-label", this.searchOptions.title);
     const searching = this.searchInput.value.trim() !== "";
     const textless = state.hasText === false;
-    const missing = searching && !textless && status === "not_found";
+    // Enquanto a próxima busca corre, vale o que a anterior disse: a barra não pisca a cada
+    // letra digitada.
+    const still = status === "pending" && this.searchBox.classList.contains("not-found");
+    const missing = searching && !textless && (status === "not_found" || still);
     this.searchBox.classList.toggle("not-found", missing);
     this.searchCount.textContent = searching && !textless ? countText(status, current, total) : "";
     // O aviso vem antes da tentativa: quem abre a busca num PDF digitalizado já fica sabendo.
@@ -550,9 +603,10 @@ export class Toolbar {
       textless && (searching || focused)
         ? "Este PDF é uma imagem: não há texto para buscar."
         : missing
-          ? "Nenhum resultado."
+          ? missingText(narrowing.map(({ label }) => label))
           : "";
     if (this.searchNote.textContent !== message) this.searchNote.textContent = message;
+    this.renderRows();
   }
 
   private renderAttachments({ state }: ToolbarView): void {
@@ -624,22 +678,22 @@ export class Toolbar {
     ]);
   }
 
-  private searchMenu(anchor: HTMLElement): void {
+  private searchMenu(): void {
     const { view } = this;
     if (!view) return;
-    const toggle = (label: string, option: "caseSensitive" | "entireWord"): MenuEntry => ({
-      label,
-      kind: "toggle",
-      checked: view.findOptions[option],
-      run: () => {
-        view.findOptions[option] = !view.findOptions[option];
-        view.find(this.searchInput.value, { again: false, previous: false });
-      },
-    });
-    showMenu(anchor, [
-      toggle("Diferenciar maiúsculas", "caseSensitive"),
-      toggle("Palavras inteiras", "entireWord"),
-    ]);
+    showMenu(
+      this.searchOptions,
+      FIND_OPTIONS.map(({ label, option }) => ({
+        label,
+        kind: "toggle",
+        checked: view.findOptions[option],
+        run: () => {
+          view.findOptions[option] = !view.findOptions[option];
+          view.find(this.searchInput.value, { again: false, previous: false });
+          this.render();
+        },
+      })),
+    );
   }
 
   private moreMenu(): void {
@@ -737,6 +791,13 @@ function piece(children: HTMLElement[]): HTMLElement {
 
 function isDisabled(entry: MenuEntry): boolean {
   return "disabled" in entry && entry.disabled === true;
+}
+
+/** O filtro ligado e esquecido é o motivo mais comum de não achar o que está na página. */
+function missingText(narrowing: string[]): string {
+  if (narrowing.length > 1) return "Nenhum resultado com as opções ligadas.";
+  const [only] = narrowing;
+  return only ? `Nenhum resultado com “${only}”.` : "Nenhum resultado.";
 }
 
 function countText(status: string, current: number, total: number): string {
