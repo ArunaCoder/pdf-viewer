@@ -3,12 +3,17 @@
 // (`src-tauri/src/updates.rs`); isto só existe quando ele diz que o app se atualiza.
 
 import { ask } from "./dialogs";
-import { checkUpdate, downloadUpdate, toFailure, type UpdateInfo } from "./ipc";
+import {
+  checkUpdate,
+  downloadUpdate,
+  type TabsAfterUpdate,
+  tabsAfterUpdate,
+  toFailure,
+  type UpdateInfo,
+} from "./ipc";
 import { toast, withProgress } from "./ui";
 
 export interface UpdatesHost {
-  /** Se há aba que não volta sozinha: a do documento que veio de um anexo. */
-  losesTabs(): boolean;
   /** Resolve o que está por salvar e, com tudo resolvido, fecha o app para instalar. */
   install(): Promise<void>;
 }
@@ -46,7 +51,7 @@ export class Updates {
     if (this.busy) return;
     this.busy = true;
     try {
-      if ((await this.confirm(update)) !== "update") return;
+      if ((await this.confirm(update, await tabsAfterUpdate())) !== "update") return;
       await withProgress("Baixando a atualização…", downloadUpdate());
       await this.host.install();
     } catch (error) {
@@ -56,18 +61,24 @@ export class Updates {
     }
   }
 
-  private confirm({ version, notes }: UpdateInfo): Promise<"update" | null> {
+  private confirm({ version, notes }: UpdateInfo, tabs: TabsAfterUpdate): Promise<"update" | null> {
     return ask({
       title: "Atualizar o Violeta PDF?",
       subtitle: `Versão ${version}`,
       icon: "download",
-      text: [
-        this.host.losesTabs()
-          ? "O programa fecha, instala a versão nova e abre de novo com as suas abas, menos as dos documentos abertos de dentro de um anexo."
-          : "O programa fecha, instala a versão nova e abre de novo com as suas abas.",
-        ...(notes.length > 0 ? ["O que mudou:", ...notes] : []),
-      ],
+      text: [whatHappens(tabs), ...(notes.length > 0 ? ["O que mudou:", ...notes] : [])],
       choices: [{ label: "Atualizar", value: "update", primary: true }],
     });
   }
+}
+
+/** O que é das abas, dito antes: quem lê um documento que não volta precisa saber. */
+function whatHappens({ returning, lost }: TabsAfterUpdate): string {
+  const restart = "O programa fecha, instala a versão nova e abre de novo";
+  if (returning === 0 && lost.length > 0) {
+    return `${restart}, sem os documentos que estão abertos: eles fecham e não reabrem.`;
+  }
+  if (returning === 0) return `${restart}.`;
+  if (lost.length === 0) return `${restart} com as suas abas.`;
+  return `${restart} com as suas abas, menos estas, que não reabrem: ${lost.join(", ")}.`;
 }

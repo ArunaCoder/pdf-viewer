@@ -83,14 +83,46 @@ test("antes de instalar, o que está por salvar é perguntado", async ({ app }) 
   expect(await app.calls("close_window"), "quem fecha é a instalação").toEqual([]);
 });
 
-test("a aba que veio de um anexo não volta, e a pergunta diz isso", async ({ app }) => {
+for (const { what, tabs, says } of [
+  {
+    what: "as que não voltam são ditas pelo nome",
+    tabs: { returning: 1, lost: ["laudo.pdf", "anexo.pdf"] },
+    says: "abre de novo com as suas abas, menos estas, que não reabrem: laudo.pdf, anexo.pdf.",
+  },
+  {
+    what: "se nenhuma volta, os documentos fecham e não reabrem",
+    tabs: { returning: 0, lost: ["laudo.pdf"] },
+    says: "abre de novo, sem os documentos que estão abertos: eles fecham e não reabrem.",
+  },
+  {
+    what: "sem nenhuma aberta, não se fala delas",
+    tabs: { returning: 0, lost: [] },
+    says: "instala a versão nova e abre de novo.",
+  },
+]) {
+  test(`o que é das abas quem diz é o Rust, na hora da pergunta: ${what}`, async ({ app }) => {
+    await app.launch({
+      documents: [plain],
+      updates: true,
+      responses: { check_update: update, tabs_after_update: tabs },
+    });
+    await expect(notice(app.page)).toBeVisible();
+    expect(await app.calls("tabs_after_update"), "a resposta de antes já não valeria").toEqual([]);
+    await app.page.getByRole("button", { name: "Ver e atualizar" }).click();
+    await expect(question(app.page).getByText(says)).toBeVisible();
+  });
+}
+
+test("sem saber o que é das abas, não se oferece a atualização", async ({ app }) => {
   await app.launch({
-    documents: [{ ...plain, fromAttachment: true }],
+    documents: [plain],
     updates: true,
+    failures: { tabs_after_update: "internal" },
     responses: { check_update: update },
   });
   await app.page.getByRole("button", { name: "Ver e atualizar" }).click();
-  await expect(question(app.page)).toContainText("menos as dos documentos abertos de dentro");
+  await expect(app.page.locator(".toast-error")).toBeVisible();
+  await expect(question(app.page)).toHaveCount(0);
 });
 
 test("a falha só aparece a quem pediu, e o que falha não instala", async ({ app }) => {

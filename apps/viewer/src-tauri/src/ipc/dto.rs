@@ -792,6 +792,15 @@ pub struct UpdateDto {
     pub notes: Vec<String>,
 }
 
+/// O que é das abas abertas quando o app fecha para se atualizar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct TabsAfterUpdate {
+    /// Quantas voltam.
+    pub returning: usize,
+    /// Os documentos que não voltam, na ordem da tela.
+    pub lost: Vec<String>,
+}
+
 /// Um PDF que a pessoa escolheu para juntar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChosenFile {
@@ -848,7 +857,8 @@ mod tests {
         AboutDto, AttachmentDto, AttachmentListing, ChosenFile, CloseOutcome, DocumentInfo, DocumentPreviewDto,
         FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, NewFileDto, OmissionDto, OpenFailure,
         OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto, Reopened, RiskDto,
-        SavedAttachment, SavedBatch, SavedFile, Session, UnreadableDto, UnreadableReasonDto, UpdateDto,
+        SavedAttachment, SavedBatch, SavedFile, Session, TabsAfterUpdate, UnreadableDto, UnreadableReasonDto,
+        UpdateDto,
     };
     use crate::documents::Entry;
     use crate::error::{IpcError, IpcErrorCode};
@@ -1008,6 +1018,19 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&update)?,
             json(r#"{"version":"0.2.0","notes":["Novo"]}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tabs_after_update_wire_form() -> TestResult {
+        let tabs = TabsAfterUpdate {
+            returning: 2,
+            lost: vec!["anexo.pdf".to_owned()],
+        };
+        assert_eq!(
+            serde_json::to_value(&tabs)?,
+            json(r#"{"returning":2,"lost":["anexo.pdf"]}"#)?
         );
         Ok(())
     }

@@ -82,6 +82,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         app::recent_log,
         app::show_log_folder,
         updates::check_update,
+        updates::tabs_after_update,
         updates::download_update,
         updates::install_update,
     ]
