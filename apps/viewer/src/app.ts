@@ -58,6 +58,7 @@ export class App {
       open: () => void this.pick(),
       saveCopy: () => void this.saveCopy(),
       showInFolder: () => void this.showInFolder(),
+      print: () => void this.active?.print(),
       toggleFullscreen: () => void toggleFullscreen(),
     });
     this.themeButton = button({
@@ -374,10 +375,13 @@ export class App {
     "ctrl+tab": () => this.cycle(1),
     "ctrl+shift+tab": () => this.cycle(-1),
     f11: () => void toggleFullscreen(),
-    // Recarregar trocaria a sessão inteira por uma vazia, e imprimir imprimiria a
-    // interface do app, não o documento.
+    // Recarregar trocaria a sessão inteira por uma vazia.
     f5: () => undefined,
-    "ctrl+p": () => undefined,
+    "ctrl+f5": () => undefined,
+    "shift+f5": () => undefined,
+    // Os dois atalhos de imprimir do navegador, que imprimiriam a interface do app.
+    "ctrl+p": () => void this.active?.print(),
+    "ctrl+shift+p": () => void this.active?.print(),
     "ctrl+shift+r": () => this.active?.rotate(-90),
     "ctrl+r": () => this.active?.rotate(90),
   };

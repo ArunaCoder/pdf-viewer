@@ -26,6 +26,7 @@ import {
   pdfjsLib,
   viewerLib,
 } from "./pdfjs";
+import { printDocument } from "./print";
 import { Sidebar } from "./sidebar";
 import { button, toast } from "./ui";
 
@@ -410,6 +411,12 @@ export class DocumentView {
 
   async properties(): Promise<void> {
     if (this.pdf) await showProperties(this.pdf, this.info.name, this.info.path, this.info.size);
+  }
+
+  async print(): Promise<void> {
+    if (!this.pdf) return;
+    const { page, rotation } = this.state;
+    await printDocument({ pdf: this.pdf, name: this.info.name, page, rotation });
   }
 
   focus(): void {
