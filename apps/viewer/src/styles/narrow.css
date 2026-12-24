@@ -15,6 +15,11 @@
   .workspace.sidebar-open.drawer-open > .sidebar-slot {
     visibility: hidden;
   }
+
+  /* Na gaveta mais estreita, o clipe do título tiraria o lugar da contagem. */
+  .drawer-title-icon {
+    display: none;
+  }
 }
 
 @media (max-width: 860px) {

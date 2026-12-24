@@ -42,6 +42,29 @@ test("a barra lateral fechada sai do caminho do Tab", async ({ app }) => {
   await expect(page.locator(".sidebar")).toBeHidden();
 });
 
+for (const width of [1360, 1000, 720]) {
+  test(`a contagem de anexos fica à vista no título, com ${width} px`, async ({ app }) => {
+    const attachments = Array.from({ length: 128 }, (_, index) =>
+      attachment({ id: index + 1, name: `nota-${index + 1}.xml` }),
+    );
+    await app.page.setViewportSize({ width, height: 800 });
+    await app.launch({
+      documents: [
+        { name: "lote.pdf", bytes: textPdf("Lote", 1), listing: listing({ attachments }) },
+      ],
+    });
+    await app.page.keyboard.press("Control+Shift+A");
+    await expect(app.page.locator(".drawer-count")).toHaveText("128");
+    // As duas medidas saem do mesmo quadro: a gaveta ainda pode estar deslizando.
+    const gap = await app.page.locator(".drawer-header").evaluate((header) => {
+      const count = header.querySelector(".drawer-count")?.getBoundingClientRect();
+      const actions = header.querySelector(".drawer-actions")?.getBoundingClientRect();
+      return count && actions ? actions.left - count.right : Number.NaN;
+    });
+    expect(gap, "a contagem termina antes dos botões").toBeGreaterThanOrEqual(0);
+  });
+}
+
 test("fechar a gaveta devolve o foco ao documento", async ({ app }) => {
   await app.launch(ONE_DOCUMENT);
   await app.page.keyboard.press("Control+Shift+A");
