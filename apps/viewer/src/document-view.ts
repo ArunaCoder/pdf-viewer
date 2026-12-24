@@ -8,6 +8,8 @@ import { HIGHLIGHT_COLORS } from "./annotation-style";
 import { Annotator } from "./annotations";
 import { AttachmentsPanel } from "./attachments";
 import { Bookmarks } from "./bookmarks";
+import { CommentSource } from "./comment-source";
+import { CommentsPanel } from "./comments-panel";
 import { copyDocumentText } from "./copy";
 import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
@@ -25,6 +27,7 @@ import {
   openExternalLink,
   toFailure,
 } from "./ipc";
+import { MarkSpotlight } from "./mark-spotlight";
 import { linkEventBus, Navigation } from "./navigation";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import {
@@ -107,7 +110,10 @@ export class DocumentView {
   private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
   private readonly annotationBar: AnnotationBar;
+  private readonly spotlight: MarkSpotlight;
   private readonly bookmarks: Bookmarks;
+  /** Existe a partir da primeira vez em que a seção aparece. */
+  private comments: CommentsPanel | null = null;
   /** Onde o pdf.js diz ao leitor de tela o que acabou de entrar na página. */
   private readonly announcer = el("div", { class: "offscreen", attrs: { role: "status" } });
   private readonly signatureNotice = new SignatureNotice(() => void this.showSignatures());
@@ -234,8 +240,14 @@ export class DocumentView {
       {
         name: info.name,
         changed: () => this.renderAnnotations(),
-        touched: () => this.saver.touch(),
-        undone: () => this.saver.undone(),
+        touched: () => {
+          this.saver.touch();
+          this.comments?.changed();
+        },
+        undone: () => {
+          this.saver.undone();
+          this.comments?.changed();
+        },
         quietly: (work) => this.saver.quietly(work),
         focusDocument: () => this.focus(),
       },
@@ -256,6 +268,7 @@ export class DocumentView {
       this.state.canGoForward = this.navigation.canGoForward;
       this.host.changed(this);
     });
+    this.spotlight = new MarkSpotlight(this.viewer, this.navigation, this.container);
     this.bookmarks = new Bookmarks({
       documentId: info.id,
       onDisk: info.path !== null,
@@ -318,6 +331,19 @@ export class DocumentView {
           this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
       };
       this.sidebar = new Sidebar(pdf, host, this.bookmarks.root);
+      this.sidebar.sections.add({
+        id: "comments",
+        label: "Comentários",
+        icon: "comment",
+        create: (panel) => {
+          this.comments = new CommentsPanel(new CommentSource(pdf, this.annotator), {
+            pageName: (page) => this.pageName(page),
+            show: (mark) => this.spotlight.show(mark),
+          });
+          panel.append(this.comments.root);
+          return this.comments;
+        },
+      });
       this.sidebarSlot.append(this.sidebar.root);
       this.sidebar.setOpen(this.state.sidebarOpen);
       this.host.changed(this);
@@ -344,6 +370,7 @@ export class DocumentView {
     this.viewer.setPageLabels(labels);
     this.sidebar?.setLabels(labels);
     this.bookmarks.renamePages();
+    this.comments?.renamePages();
     this.state.pageLabel = labelOf(labels, this.state.page);
     this.host.changed(this);
   }
@@ -727,6 +754,7 @@ export class DocumentView {
     this.fit.destroy();
     this.gestures.destroy();
     this.bookmarks.destroy();
+    this.spotlight.destroy();
     this.sidebar?.destroy();
     this.viewer.cleanup();
     this.viewer.setDocument(null);

@@ -1,0 +1,192 @@
+/* ── Comentários ─────────────────────────────────────────────────────────── */
+
+.comments:focus {
+  outline: none;
+}
+
+/* O filtro fica no alto enquanto a lista rola por baixo, de uma borda à outra da barra. */
+.comments-tools {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  margin: 0 calc(-1 * var(--space-3));
+  padding: 0 var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.comments-filter {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.comments-filter .input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.comments-status {
+  margin: var(--space-1) 0 0;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
+.comments-page h3 {
+  margin: var(--space-2) 0 var(--space-1);
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comments-page ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comment-row {
+  margin-bottom: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.comment-row:hover {
+  background: var(--surface-3);
+}
+
+.comment-row.current {
+  border-color: var(--accent-ring);
+}
+
+.comment-button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.comment-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.comment-kind {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-xs);
+}
+
+/* A cor da anotação, sobre o papel em que ela está: o ícone passa a uma faixa por baixo dele. */
+.comment-kind.colored {
+  border-bottom: 4px solid var(--mark);
+}
+
+.comment-name {
+  flex: none;
+  color: var(--text-1);
+  font-weight: 700;
+}
+
+.comment-author {
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comment-quote,
+.comment-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.comment-quote[hidden] {
+  display: none;
+}
+
+.comment-quote {
+  padding-inline-start: var(--space-2);
+  border-inline-start: 2px solid var(--border-strong);
+  color: var(--text-3);
+  -webkit-line-clamp: 3;
+}
+
+.comment-text {
+  color: var(--text-1);
+  white-space: pre-line;
+}
+
+/* O item escolhido aparece inteiro. */
+.comment-row.current :is(.comment-quote, .comment-text) {
+  -webkit-line-clamp: none;
+}
+
+.comment-date {
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
+.comment-thread {
+  margin: 0 var(--space-2) var(--space-2);
+  padding-inline-start: var(--space-2);
+  border-inline-start: 2px solid var(--border-strong);
+  font-size: var(--text-sm);
+}
+
+.comment-thread p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
+.comment-thread li {
+  display: grid;
+  gap: 2px;
+  margin-top: var(--space-1);
+}
+
+.comment-thread .comment-author {
+  font-weight: 700;
+}
+
+.comments > .btn {
+  width: 100%;
+}
+
+/* A anotação escolhida na lista, mostrada na página. O papel é claro nos dois temas. */
+.mark-spotlight {
+  position: absolute;
+  z-index: 5;
+  box-sizing: content-box;
+  margin: -6px;
+  padding: 4px;
+  border: 2px solid var(--violet-600);
+  border-radius: var(--radius-xs);
+  pointer-events: none;
+}

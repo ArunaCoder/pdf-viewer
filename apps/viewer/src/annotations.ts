@@ -4,7 +4,7 @@
 // ferramenta em uso, o que está selecionado, o desfazer, o que conta como alteração por salvar
 // e os gestos que valem sem abrir a barra — realçar a seleção, mudar ou apagar pelo menu.
 
-import { bounds, quadPoints } from "./annotation-boxes";
+import { bounds, type PageRect, quadPoints } from "./annotation-boxes";
 import { explainForbidden } from "./annotation-dialogs";
 import { fittedImage, visiblePlace } from "./annotation-image";
 import { selectedLines, selectedRange } from "./annotation-selection";
@@ -46,6 +46,25 @@ export interface AnnotationState {
   inserting: boolean;
   /** `false` quando quem criou o PDF não deixa anotar. */
   allowed: boolean;
+}
+
+/** Uma anotação feita ou mudada desde que o documento abriu. */
+export interface EditedMark {
+  /** O id dela no arquivo; na nova, um que só vale nesta sessão. */
+  readonly id: string;
+  /** `null` na que veio do arquivo: autor e data continuam os de lá. */
+  readonly born: { readonly author: string; readonly date: Date } | null;
+  /** A partir de 1. */
+  readonly page: number;
+  readonly kind: AnnotationKind;
+  /**
+   * O comentário preso a ela ou, na caixa de texto, o que está escrito. `null` quando o pdf.js não
+   * leu o do arquivo, que segue valendo.
+   */
+  readonly text: string | null;
+  readonly color: string | null;
+  readonly rect: PageRect;
+  readonly quads: ArrayLike<number> | null;
 }
 
 export interface AnnotatorHost {
@@ -120,8 +139,8 @@ export class Annotator {
   private changing: Promise<void> | null = null;
   private selectedStyle: Partial<AnnotationStyle> = {};
   private readonly warned = new Set<string>();
-  /** Quem assina cada anotação feita agora: o nome que valia quando ela nasceu. */
-  private readonly authors = new WeakMap<Editor, string>();
+  /** Quando cada anotação feita agora nasceu, e quem a assina: o nome que valia ali. */
+  private readonly births = new WeakMap<Editor, { author: string; date: Date }>();
   private images = 0;
   private ink: EditorType | null = null;
 
@@ -417,6 +436,33 @@ export class Annotator {
     return true;
   }
 
+  /** Se a anotação `id` do arquivo foi apagada. */
+  isDeleted(id: string): boolean {
+    return this.manager?.isDeletedAnnotationElement(id) === true;
+  }
+
+  /** O que se fez ou mudou desde que o documento abriu, e ainda está nele. */
+  edits(): EditedMark[] {
+    return this.allEditors().flatMap((editor) => {
+      const kind = KINDS.get(editor.mode);
+      if (!kind || editor.deleted || editor.isEmpty()) return [];
+      const data = editor.serialize();
+      const born = this.births.get(editor) ?? null;
+      if (!data && !born) return [];
+      const text = kind === "text" ? { text: data?.value ?? null } : editor.comment;
+      return {
+        id: editor.uid,
+        born,
+        page: editor.pageIndex + 1,
+        kind,
+        text: text && (text.text ?? ""),
+        color: editor.color ?? null,
+        rect: editor.getPDFRect(),
+        quads: data?.quadPoints ?? null,
+      };
+    });
+  }
+
   // ── Sem abrir a barra ─────────────────────────────────────────────────────
 
   /** Se há texto do documento selecionado. */
@@ -545,12 +591,15 @@ export class Annotator {
   }
 
   private editorBy(uid: string): Editor | null {
+    return this.allEditors().find((editor) => editor.uid === uid) ?? null;
+  }
+
+  private allEditors(): Editor[] {
+    const editors: Editor[] = [];
     for (let page = 0; page < this.viewer.pagesCount; page += 1) {
-      for (const editor of this.manager?.getEditors(page) ?? []) {
-        if (editor.uid === uid) return editor;
-      }
+      editors.push(...(this.manager?.getEditors(page) ?? []));
     }
-    return null;
+    return editors;
   }
 
   // ── Imagem ────────────────────────────────────────────────────────────────
@@ -708,13 +757,7 @@ export class Annotator {
   }
 
   private selectedEditors(): Editor[] {
-    const editors: Editor[] = [];
-    for (let page = 0; page < this.viewer.pagesCount; page += 1) {
-      for (const editor of this.manager?.getEditors(page) ?? []) {
-        if (editor.isSelected) editors.push(editor);
-      }
-    }
-    return editors;
+    return this.allEditors().filter(({ isSelected }) => isSelected);
   }
 
   // ── O gerenciador do pdf.js ───────────────────────────────────────────────
@@ -805,9 +848,9 @@ export class Annotator {
 
   /** Dá à anotação nova o nome que a pessoa escreveu nas Configurações, se escreveu. */
   private sign(editor: Editor): void {
-    if (editor.annotationElementId !== null || this.authors.has(editor)) return;
+    if (editor.annotationElementId !== null || this.births.has(editor)) return;
     const { author } = settings().annotation;
-    this.authors.set(editor, author);
+    this.births.set(editor, { author, date: new Date() });
     if (author === "") return;
     const serialize = editor.serialize.bind(editor);
     // No próprio objeto: o pdf.js volta a ele, quando a mesma imagem se repete, para trocar o

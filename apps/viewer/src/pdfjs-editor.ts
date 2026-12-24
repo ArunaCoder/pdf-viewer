@@ -39,6 +39,8 @@ export interface Editor {
 
 export interface SerializedEditor {
   readonly quadPoints?: ArrayLike<number> | null;
+  /** O que está escrito na caixa de texto. */
+  readonly value?: string;
 }
 
 /** A camada em que os editores de uma página ficam. */

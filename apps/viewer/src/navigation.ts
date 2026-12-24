@@ -74,6 +74,16 @@ export class Navigation {
     this.changed();
   }
 
+  /** Salta para um ponto da página, em pontos do PDF, com volta para onde se está. */
+  jump(pageNumber: number, { left, top }: { left: number; top: number }): void {
+    this.leave();
+    this.viewer.scrollPageIntoView({
+      pageNumber,
+      destArray: [null, { name: "XYZ" }, left, top, null],
+      allowNegativeOffset: true,
+    });
+  }
+
   back(): void {
     this.travel((here) => this.history.back(here));
   }

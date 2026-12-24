@@ -602,7 +602,7 @@ export class App {
   private returnToDocument(event: MouseEvent): void {
     if (event.detail === 0) return;
     const target = event.target as Element;
-    const destination = ".thumb, .outline-item, .bookmark-go";
+    const destination = ".thumb, .outline-item, .bookmark-go, .comment-row";
     if (target.closest(destination) && !target.closest(".outline-toggle")) {
       this.active?.focus();
     }

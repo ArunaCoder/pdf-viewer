@@ -58,6 +58,7 @@
   }
 
   .thumb.current .thumb-frame,
+  .comment-row.current,
   .attachment.revealed {
     outline: 3px solid Highlight;
   }
@@ -81,6 +82,8 @@
   .swatch,
   .swatch-other,
   .menu-swatch,
+  .comment-kind.colored,
+  .mark-spotlight,
   .annotationEditorLayer {
     forced-color-adjust: none;
   }

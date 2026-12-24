@@ -7,6 +7,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Leitura completa**: rolagem contínua, horizontal, em grade ou página a página; páginas lado a lado; zoom (Ctrl+roda, presets, ajustar à largura/página); rotação; seleção e cópia de texto; links internos.
 - **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) expansível, campo de página, voltar e avançar.
 - **Anotações**: realçar, escrever, desenhar e inserir imagem, com cor e espessura, comentário, desfazer e refazer; vão para o PDF e qualquer leitor as mostra. O documento cujo autor não permite anotar continua como está, com o motivo.
+- **Comentários**: lista do que há de anotado no documento, com autor, data, trecho e respostas, e filtro por texto, tipo e autor; cada item leva à página.
 - **Marcadores** próprios, com nome, ao lado do sumário. Ficam guardados neste computador, fora do PDF, e saem junto com os recentes.
 - **Busca** no texto com destaque de todas as ocorrências, contador, maiúsculas e palavras inteiras.
 - **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova, e o que já está aberto volta para a frente. O recente de um pendrive ou servidor fora do ar continua na lista, com o motivo.
