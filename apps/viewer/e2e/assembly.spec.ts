@@ -1,5 +1,4 @@
 import type { Locator } from "@playwright/test";
-import { getDocument, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import {
   annotationsIn,
@@ -12,6 +11,7 @@ import {
 } from "./annotating";
 import { expect, type LaunchOptions, test, type ViewerApp } from "./app";
 import { buildPdf, type PdfSpec, type Rect, textPdf } from "./pdf";
+import { firstLines, savedFile } from "./saved-file";
 import { pageAt } from "./view";
 
 const FIELD: Rect = { x: 60, y: 500, width: 220, height: 24 };
@@ -23,29 +23,6 @@ const NO_PRINTING = -4 - 0x4;
 
 const dialog = (app: ViewerApp) => app.page.locator("dialog[open]").last();
 const doc = (name: string, bytes: Buffer) => ({ name, bytes });
-
-/** O arquivo que o webview mandou gravar, aberto de novo. */
-async function savedFile(
-  app: ViewerApp,
-  password?: string,
-): Promise<{ headers: unknown; pdf: PDFDocumentProxy }> {
-  await expect.poll(() => app.calls("save_new_file")).toHaveLength(1);
-  const [call] = await app.calls("save_new_file");
-  const data = new Uint8Array(Buffer.from(call?.body ?? "", "base64"));
-  const pdf = await getDocument({ data, ...(password ? { password } : {}) }).promise;
-  return { headers: call?.headers, pdf };
-}
-
-/** A primeira linha de cada página. */
-async function firstLines(pdf: PDFDocumentProxy): Promise<string[]> {
-  const lines: string[] = [];
-  for (let number = 1; number <= pdf.numPages; number += 1) {
-    const { items } = await (await pdf.getPage(number)).getTextContent();
-    const first = items[0];
-    lines.push(first && "str" in first ? first.str : "");
-  }
-  return lines;
-}
 
 test.describe("extrair páginas", () => {
   async function openDialog(app: ViewerApp, name: string, spec: PdfSpec): Promise<Locator> {

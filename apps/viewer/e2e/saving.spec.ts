@@ -1,9 +1,9 @@
 import type { Page } from "@playwright/test";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import type { Signature } from "../src/ipc";
 import { expect, type FakeDocument, test, type ViewerApp } from "./app";
 import { buildPdf } from "./pdf";
+import { formValues } from "./saved-file";
 
 const PASSWORD = "segredo";
 
@@ -47,22 +47,6 @@ const unsaved = (page: Page) => question(page, "Salvar as alterações?");
 async function sentBytes(app: ViewerApp, command: string): Promise<Buffer> {
   const last = (await app.calls(command)).at(-1);
   return Buffer.from(last?.body ?? "", "base64");
-}
-
-/** Os valores do formulário, relidos do arquivo por outro leitor que não o app. */
-async function formValues(bytes: Buffer, password?: string): Promise<Record<string, unknown>> {
-  const task = getDocument({
-    data: new Uint8Array(bytes),
-    ...(password === undefined ? {} : { password }),
-  });
-  const fields = await (await task.promise).getFieldObjects();
-  await task.destroy();
-  return Object.fromEntries(
-    [...(fields ?? [])].map(([name, [first]]) => [
-      name,
-      (first as { value?: unknown } | undefined)?.value,
-    ]),
-  );
 }
 
 test("o formulário preenchido é salvo no arquivo original, e o valor volta ao reabrir", async ({
