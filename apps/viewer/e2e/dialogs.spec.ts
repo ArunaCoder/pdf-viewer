@@ -1,4 +1,4 @@
-import { expect, test } from "./app";
+import { attachment, expect, listing, test, type ViewerApp } from "./app";
 import { buildPdf, textPdf } from "./pdf";
 
 const documents = [
@@ -95,6 +95,64 @@ test("um arquivo que não é PDF não deixa a gaveta esperando para sempre", asy
   await expect(app.workspace.getByRole("alert")).toContainText("não é um PDF válido");
   await app.page.keyboard.press("Control+Shift+A");
   await expect(app.page.locator(".drawer")).toContainText("Não foi possível ler os anexos");
+});
+
+/** Os controles do diálogo de cima que o aviso cobre, mesmo em parte. */
+function coveredByToast(app: ViewerApp): Promise<string[]> {
+  return app.page.evaluate(() => {
+    const toasts = [...document.querySelectorAll(".toast")].map((toast) =>
+      toast.getBoundingClientRect(),
+    );
+    if (toasts.length === 0) return ["não há aviso"];
+    const controls = document.querySelectorAll<HTMLElement>("dialog :is(button, input, select)");
+    return [...controls]
+      .filter((control) => !control.closest(".toast"))
+      .filter((control) => {
+        // O que a rolagem do corpo do diálogo esconde não está à vista para ser coberto.
+        const box = control.getBoundingClientRect();
+        const at = [box.left + box.width / 2, box.top + box.height / 2] as const;
+        const scroller = control.closest(".modal-body")?.getBoundingClientRect();
+        if (scroller && (at[1] < scroller.top || at[1] > scroller.bottom)) return false;
+        return toasts.some(
+          (toast) =>
+            box.right > toast.left &&
+            box.left < toast.right &&
+            box.bottom > toast.top &&
+            box.top < Math.min(toast.bottom, scroller?.bottom ?? toast.bottom),
+        );
+      })
+      .map((control) => control.getAttribute("aria-label") ?? control.textContent ?? control.id);
+  });
+}
+
+test("na janela pequena, o aviso não cobre os botões do diálogo", async ({ app }) => {
+  const listed = listing({ attachments: [attachment()] });
+  await app.launch({
+    documents: [{ name: "contrato.pdf", bytes: textPdf("Contrato", 3), listing: listed }],
+  });
+  const { page } = app;
+  const toast = page.locator(".toast", { hasText: "contrato.pdf tem 1 anexo" });
+  await page.setViewportSize({ width: 720, height: 480 });
+  await expect(toast).toBeVisible();
+  await toast.hover();
+  await page.keyboard.press("Control+p");
+  const dialog = page.getByRole("dialog", { name: "Imprimir" });
+  await expect(dialog).toBeVisible();
+  await expect(toast, "o aviso continua à vista, e alcançável").toBeInViewport({ ratio: 1 });
+  expect(await coveredByToast(app)).toEqual([]);
+  await expect(dialog.getByRole("button", { name: "Imprimir" })).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(toast, "fechado o diálogo, o aviso volta ao canto").toBeVisible();
+
+  // Aberto na janela grande, o diálogo não toca no aviso até ela encolher.
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.keyboard.press("Control+p");
+  await expect(dialog).toBeVisible();
+  expect(await coveredByToast(app)).toEqual([]);
+  await expect(dialog.locator(".toast-stack.docked"), "com lugar, fica no canto").toHaveCount(0);
+  await page.setViewportSize({ width: 720, height: 480 });
+  await expect.poll(() => coveredByToast(app)).toEqual([]);
 });
 
 test.describe("senha", () => {
