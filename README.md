@@ -29,7 +29,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 |---|---|
 | Arquivo | `Ctrl+O` abrir · `Ctrl+S` salvar · `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `Ctrl+D` propriedades |
 | Abas | `Ctrl+Tab` ou `Ctrl+PageDown` próxima · `Ctrl+Shift+Tab` ou `Ctrl+PageUp` anterior · `Ctrl+W` ou `Ctrl+F4` fechar |
-| Páginas | `Ctrl+G` ir para a página · `N` ou `J` próxima · `P` ou `K` anterior · `Home` primeira · `End` última · `Alt+←` voltar · `Alt+→` avançar |
+| Páginas | `Ctrl+G` ir para a página · `N` ou `J` próxima · `P` ou `K` anterior · `Home` primeira · `End` última · `Alt+←` voltar · `Alt+→` avançar (também nos botões laterais do mouse) |
 | Leitura | `PageDown` ou `Espaço` desce uma tela · `PageUp` ou `Shift+Espaço` sobe · `↓` `↑` `→` `←` rolam |
 | Texto | `Ctrl+A` selecionar tudo |
 | Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior |

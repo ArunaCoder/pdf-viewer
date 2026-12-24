@@ -29,15 +29,6 @@ function form(name: string, extra: Partial<FakeDocument> = {}, password?: string
   return { name, bytes, ...extra };
 }
 
-/**
- * Ativa a aba de um documento aberto atrás de outro e o ajusta à largura: carregado sem
- * aparecer, ele não teve por onde medir o zoom.
- */
-async function showTab(app: ViewerApp, name: string): Promise<void> {
-  await app.tab(name).click();
-  await app.page.keyboard.press("Control+2");
-}
-
 const field = (app: ViewerApp, name: string) => app.workspace.locator(`[name="${name}"]`);
 const question = (page: Page, name: string) => page.getByRole("dialog", { name });
 const unsaved = (page: Page) => question(page, "Salvar as alterações?");
@@ -76,6 +67,7 @@ test("o formulário preenchido é salvo no arquivo original, e o valor volta ao 
   await field(app, "nome").fill("João Conceição");
   await field(app, "estado").selectOption("MG");
   await expect(tab.getByRole("img", { name: "Alterações não salvas" })).toBeVisible();
+  await expect(tab).toHaveAccessibleName("requerimento.pdf, alterações não salvas");
   await expect(app.page).toHaveTitle("• requerimento.pdf · Violeta PDF");
 
   await app.page.keyboard.press("Control+s");
@@ -320,7 +312,7 @@ test("salvar ao fechar grava e fecha; se a gravação não acontece, a aba fica"
   await expect(app.tab("requerimento.pdf")).toHaveCount(0);
   expect((await formValues(await sentBytes(app, "save_document"))).nome).toBe("Ana");
 
-  await showTab(app, "anexo.pdf");
+  await app.tab("anexo.pdf").click();
   await field(app, "nome").fill("Bruno");
   await app.page.keyboard.press("Control+w");
   await unsaved(app.page).getByRole("button", { name: "Salvar cópia…" }).click();
@@ -362,7 +354,7 @@ test("cancelar numa das abas do lote para o fechamento ali", async ({ app }) => 
   await app.launch({
     documents: [form("um.pdf"), form("dois.pdf"), form("tres.pdf"), form("quatro.pdf")],
   });
-  await showTab(app, "tres.pdf");
+  await app.tab("tres.pdf").click();
   await field(app, "nome").fill("Ana");
   await app.tab("um.pdf").click();
   const closeOthers = async () => {
@@ -390,7 +382,7 @@ test("fechar a janela com uma pergunta já aberta espera por ela, sem empilhar o
     documents: [form("um.pdf"), form("dois.pdf")],
     failures: { save_document: "file_changed" },
   });
-  await showTab(app, "um.pdf");
+  await app.tab("um.pdf").click();
   await field(app, "nome").fill("Ana");
   await app.tab("dois.pdf").click();
   await field(app, "nome").fill("Bruno");
@@ -414,7 +406,7 @@ test("fechar a janela pergunta por documento alterado, e cancelar deixa tudo abe
     documents: [form("um.pdf"), form("dois.pdf"), form("tres.pdf")],
   });
   await field(app, "nome").fill("no terceiro");
-  await showTab(app, "um.pdf");
+  await app.tab("um.pdf").click();
   await field(app, "nome").fill("no primeiro");
   expect(
     (await app.calls("set_unsaved")).map(({ args }) => args),

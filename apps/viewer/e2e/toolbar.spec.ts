@@ -125,7 +125,7 @@ test("cada controle diz o próprio nome, valor e estado", async ({ app }) => {
   await expect(attachments).toHaveAttribute("aria-expanded", "true");
 });
 
-test.fixme("com rótulos de página, o campo mostra o rótulo e aceita digitá-lo", async ({ app }) => {
+test("com rótulos de página, o campo mostra o rótulo e aceita digitá-lo", async ({ app }) => {
   await app.launch({
     documents: [
       {
@@ -142,7 +142,7 @@ test.fixme("com rótulos de página, o campo mostra o rótulo e aceita digitá-l
   await expect(page.locator(".page-total")).toHaveText("(4 de 30)");
 });
 
-test.fixme("num PDF sem texto, a busca avisa que não há o que buscar", async ({ app }) => {
+test("num PDF sem texto, a busca avisa que não há o que buscar", async ({ app }) => {
   await app.launch({ documents: [{ name: "digitalizado.pdf", bytes: buildPdf({ pages: [{}] }) }] });
   await app.page.keyboard.press("Control+F");
   await expect(app.page.locator(".search-box").getByRole("status")).toHaveText(

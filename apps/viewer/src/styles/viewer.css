@@ -58,6 +58,8 @@
   inset: 0;
   overflow: auto;
   outline: none;
+  /* A pinça na tela de toque amplia o documento, e não a janela inteira. */
+  touch-action: pan-x pan-y;
 }
 
 .selection-edge {
@@ -69,6 +71,8 @@
 }
 
 .pdfViewer {
+  /* Lado a lado, as margens cabem nos 40 px que o ajuste do pdf.js reserva na largura. */
+  --spreadHorizontalWrapped-margin-LR: var(--space-1);
   padding: var(--space-5) 0 var(--space-7);
 }
 
@@ -80,13 +84,65 @@
   box-shadow: var(--shadow-page);
 }
 
-.pdfViewer.removePageBorders .page {
-  margin: var(--space-4) auto;
+.pdfViewer .spread .page {
+  margin-inline: var(--space-1);
 }
 
-.viewer-container .textLayer {
+/* Em fila horizontal, a página e as margens cabem nos 40 px reservados na altura. */
+.pdfViewer.scrollHorizontal {
+  padding-block: var(--space-2);
+}
+
+.pdfViewer.scrollHorizontal .page {
+  margin-block: var(--space-1);
+}
+
+/* Uma página por vez: sozinha e no meio da área, sem folga que a obrigasse a rolar. */
+.workspace.page-by-page .pdfViewer {
+  display: grid;
+  align-content: center;
+  min-height: 100%;
+  padding-block: 0;
+}
+
+.workspace.page-by-page .pdfViewer .page {
+  margin-block: 2px;
+}
+
+.workspace.copying .viewer-container {
+  cursor: wait;
+}
+
+.viewer-container .textLayer .highlight {
   --highlight-bg-color: rgb(168 85 247 / 0.32);
   --highlight-selected-bg-color: rgb(217 70 239 / 0.62);
+}
+
+/* O balão do comentário: a cor de fundo vem da anotação, sempre clara; por isso o texto usa a
+ * cor do papel nos dois temas. */
+.viewer-container .annotationLayer .popup {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  outline-width: 1px;
+  background-color: var(--paper);
+  color: var(--paper-text);
+  box-shadow: var(--shadow-md);
+  font-family: var(--font-ui);
+}
+
+/* Com o documento reduzido, o texto do balão continua legível. */
+.viewer-container .annotationLayer .popup * {
+  font-size: max(var(--text-sm), calc(9px * var(--total-scale-factor)));
+}
+
+.viewer-container .annotationLayer .popupDate {
+  color: var(--paper-muted);
+}
+
+.viewer-container .annotationLayer .popupContent {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top-color: var(--paper-rule);
 }
 
 .viewer-container .textLayer ::selection {

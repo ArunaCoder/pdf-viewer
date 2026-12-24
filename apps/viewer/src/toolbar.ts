@@ -57,8 +57,6 @@ interface Piece {
 export class Toolbar {
   readonly root: HTMLElement;
   private view: ToolbarView | null = null;
-  /** O que se buscou em cada aba, para a volta a ela encontrar a busca como estava. */
-  private readonly queries = new WeakMap<ToolbarView, string>();
   private readonly pageInput: HTMLInputElement;
   private readonly pageTotal = el("span", { class: "page-total", attrs: { id: "page-total" } });
   private readonly pageNote = note();
@@ -398,7 +396,6 @@ export class Toolbar {
 
   private closeSearch(): void {
     this.searchInput.value = "";
-    if (this.view) this.queries.delete(this.view);
     this.view?.clearFind();
     // O foco sai antes de o campo sumir: senão ele se perde no caminho.
     this.view?.focus();
@@ -431,9 +428,7 @@ export class Toolbar {
   }
 
   private searchTyped(): void {
-    if (!this.view) return;
-    this.queries.set(this.view, this.searchInput.value);
-    this.view.find(this.searchInput.value, { again: false, previous: false });
+    this.view?.find(this.searchInput.value, { again: false, previous: false });
   }
 
   findNext(previous: boolean): void {
@@ -450,7 +445,7 @@ export class Toolbar {
     // O menu aberto fala da aba que saiu.
     closeMenu();
     this.view = view;
-    this.searchInput.value = (view && this.queries.get(view)) ?? "";
+    this.searchInput.value = view?.state.find.query ?? "";
     this.searchOpen = this.searchInput.value !== "";
     this.rejectPage("");
     this.renderSearchBox();

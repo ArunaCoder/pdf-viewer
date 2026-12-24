@@ -4,9 +4,13 @@
 // a senha que o usuário dá ao pdf.js é repassada ao Rust quando o painel pede a lista.
 
 import { AttachmentsPanel } from "./attachments";
+import { copyDocumentText } from "./copy";
 import { askPassword, showProperties } from "./dialogs";
+import { DocumentFind, type FindOptions, type FindState } from "./document-find";
+import { hasText } from "./document-text";
 import { el } from "./dom";
 import { formatBytes } from "./format";
+import { Gestures } from "./gestures";
 import { icon } from "./icons";
 import {
   type DocumentInfo,
@@ -17,12 +21,15 @@ import {
   openExternalLink,
   toFailure,
 } from "./ipc";
+import { linkEventBus, Navigation } from "./navigation";
+import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import {
   ASSET_OPTIONS,
+  createL10n,
   type EventBus,
+  IMAGE_RESOURCES_PATH,
   type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
-  type PDFFindController,
   type PDFLinkService,
   type PDFViewer,
   pdfjsLib,
@@ -34,13 +41,16 @@ import { selectionEdge } from "./select-all";
 import { Sidebar } from "./sidebar";
 import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
-
-export type FindStatus = "idle" | "found" | "not_found" | "wrapped" | "pending";
+import { ViewportFit } from "./viewport-fit";
 
 export interface ViewState {
   loaded: boolean;
   page: number;
+  /** O número que o documento dá à página atual ("iii"), quando não é o da posição dela. */
+  pageLabel: string | null;
   pages: number;
+  canGoBack: boolean;
+  canGoForward: boolean;
   scale: number;
   scaleValue: string;
   rotation: number;
@@ -57,18 +67,9 @@ export interface ViewState {
   canSave: boolean;
   /** O documento tem assinatura digital que o app conseguiu ler. */
   signed: boolean;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  /** O rótulo da página atual (`iv`), quando o documento os tem. */
-  pageLabel: string | null;
-  /** Se o documento tem texto; `null` enquanto não se sabe. */
+  /** `false` quando o documento parece digitalizado; `null` enquanto não se sabe. */
   hasText: boolean | null;
-  find: { status: FindStatus; current: number; total: number };
-}
-
-export interface FindOptions {
-  caseSensitive: boolean;
-  entireWord: boolean;
+  find: FindState;
 }
 
 export interface DocumentHost {
@@ -77,23 +78,20 @@ export interface DocumentHost {
   close(view: DocumentView): void;
 }
 
-const FIND_STATUS: Record<number, FindStatus> = {
-  [viewerLib.FindState.FOUND]: "found",
-  [viewerLib.FindState.NOT_FOUND]: "not_found",
-  [viewerLib.FindState.WRAPPED]: "wrapped",
-  [viewerLib.FindState.PENDING]: "pending",
-};
-
 export class DocumentView {
   readonly root: HTMLElement;
   readonly state: ViewState;
-  readonly findOptions: FindOptions = { caseSensitive: false, entireWord: false };
+  readonly findOptions: FindOptions;
   readonly saver: DocumentSaver;
   private readonly container: HTMLDivElement;
   private readonly eventBus: EventBus;
   private readonly linkService: PDFLinkService;
-  private readonly findController: PDFFindController;
+  private readonly search: DocumentFind;
   private readonly viewer: PDFViewer;
+  private readonly navigation: Navigation;
+  private readonly fit: ViewportFit;
+  private readonly gestures: Gestures;
+  private readonly l10n = createL10n();
   private readonly panel: AttachmentsPanel;
   private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
@@ -102,8 +100,8 @@ export class DocumentView {
   private loadingTask: PDFDocumentLoadingTask | null = null;
   private pdf: PDFDocumentProxy | null = null;
   private sidebar: Sidebar | null = null;
+  private pageLabels: string[] | null = null;
   private password: string | null = null;
-  private lastQuery = "";
   private destroyed = false;
   /** Acaba com a aba: o que ainda perguntava algo sobre o documento desiste. */
   private readonly lifetime = new AbortController();
@@ -114,10 +112,26 @@ export class DocumentView {
     readonly info: DocumentInfo,
     private readonly host: DocumentHost,
   ) {
+    this.eventBus = new viewerLib.EventBus();
+    this.linkService = new viewerLib.PDFLinkService({
+      eventBus: linkEventBus(this.eventBus),
+      externalLinkTarget: viewerLib.LinkTarget.NONE,
+    });
+    this.search = new DocumentFind(this.eventBus, this.linkService, {
+      changed: () => this.host.changed(this),
+      firstMatch: () => {
+        this.setHasText(true);
+        this.navigation.leave();
+      },
+    });
+    this.findOptions = this.search.options;
     this.state = {
       loaded: false,
       page: 1,
+      pageLabel: null,
       pages: 0,
+      canGoBack: false,
+      canGoForward: false,
       scale: 1,
       scaleValue: "auto",
       rotation: 0,
@@ -131,11 +145,8 @@ export class DocumentView {
       modified: false,
       canSave: false,
       signed: false,
-      canGoBack: false,
-      canGoForward: false,
-      pageLabel: null,
       hasText: null,
-      find: { status: "idle", current: 0, total: 0 },
+      find: this.search.state,
     };
     this.saver = new DocumentSaver(info, {
       changed: () => {
@@ -169,25 +180,24 @@ export class DocumentView {
       this.panel.root,
     ]);
 
-    this.eventBus = new viewerLib.EventBus();
-    this.linkService = new viewerLib.PDFLinkService({
-      eventBus: this.eventBus,
-      externalLinkTarget: viewerLib.LinkTarget.NONE,
-    });
-    this.findController = new viewerLib.PDFFindController({
-      eventBus: this.eventBus,
-      linkService: this.linkService,
-      updateMatchesCountOnProgress: true,
-    });
     this.viewer = new viewerLib.PDFViewer({
       container: this.container,
       viewer: viewerElement,
       eventBus: this.eventBus,
       linkService: this.linkService,
-      findController: this.findController,
-      removePageBorders: true,
+      findController: this.search.controller,
+      imageResourcesPath: IMAGE_RESOURCES_PATH,
+      l10n: this.l10n,
     });
     this.linkService.setViewer(this.viewer);
+    void this.l10n.translate(this.container);
+    this.fit = new ViewportFit(this.container, this.viewer, () => this.state.scaleValue);
+    this.gestures = new Gestures(this.container, this.viewer);
+    this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
+      this.state.canGoBack = this.navigation.canGoBack;
+      this.state.canGoForward = this.navigation.canGoForward;
+      this.host.changed(this);
+    });
     this.wireEvents();
     this.applyLayout();
   }
@@ -232,15 +242,57 @@ export class DocumentView {
         goToPage: (page) => this.goToPage(page),
         goToDestination: (dest) => void this.linkService.goToDestination(dest as string),
         openLink: (url) => void this.openLink(url),
+        // O visualizador solta os dados da página, se não a estiver mostrando.
+        thumbnailRendered: (pageNumber, pdfPage) =>
+          this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
       });
       this.sidebarSlot.append(this.sidebar.root);
+      this.sidebar.setOpen(this.state.sidebarOpen);
       this.host.changed(this);
       void this.loadAttachments();
+      void this.loadPageLabels(pdf);
+      void this.probeText(pdf);
       this.loadSignatures();
     } catch (error) {
       if (this.destroyed) return;
       this.panel.setFailure(toFailure(isIpcFailure(error) ? error : UNREADABLE));
       this.showLoadError(error);
+    }
+  }
+
+  private async loadPageLabels(pdf: PDFDocumentProxy): Promise<void> {
+    // Rótulo que não se lê fica como documento sem rótulo: as posições continuam valendo.
+    const labels = usefulLabels(await pdf.getPageLabels().catch(() => null));
+    if (!labels) return;
+    // Antes disto o visualizador ainda não tem as páginas em que pôr os rótulos.
+    await this.viewer.firstPagePromise;
+    if (this.destroyed) return;
+    this.pageLabels = labels;
+    this.viewer.setPageLabels(labels);
+    this.sidebar?.setLabels(labels);
+    this.state.pageLabel = labelOf(labels, this.state.page);
+    this.host.changed(this);
+  }
+
+  /** Espera a primeira página aparecer, para não atrasá-la. */
+  private async probeText(pdf: PDFDocumentProxy): Promise<void> {
+    await this.viewer.onePageRendered;
+    const found = await hasText(pdf);
+    // A busca já pode ter achado texto numa página fora da amostra.
+    if (this.destroyed || this.state.hasText !== null) return;
+    this.setHasText(found);
+    this.host.changed(this);
+  }
+
+  /** O leitor de tela, que não vê a página, fica sabendo que não há texto nela. */
+  private setHasText(found: boolean): void {
+    this.state.hasText = found;
+    if (found) this.container.removeAttribute("aria-description");
+    else {
+      this.container.setAttribute(
+        "aria-description",
+        "Documento digitalizado: as páginas são imagens, sem texto para buscar ou copiar.",
+      );
     }
   }
 
@@ -320,11 +372,10 @@ export class DocumentView {
 
   private wireEvents(): void {
     const bus = this.eventBus;
-    bus.on("pagesinit", () => {
-      this.viewer.currentScaleValue = this.state.scaleValue;
-    });
+    bus.on("pagesinit", () => this.fit.apply());
     bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => {
       this.state.page = pageNumber;
+      this.state.pageLabel = labelOf(this.pageLabels, pageNumber);
       this.sidebar?.markCurrent(pageNumber);
       this.host.changed(this);
     });
@@ -340,35 +391,14 @@ export class DocumentView {
     });
     bus.on("scrollmodechanged", ({ mode }: { mode: number }) => {
       this.state.scrollMode = mode;
+      // O pdf.js marca os outros modos com uma classe, e este não.
+      this.root.classList.toggle("page-by-page", mode === viewerLib.ScrollMode.PAGE);
       this.host.changed(this);
     });
     bus.on("spreadmodechanged", ({ mode }: { mode: number }) => {
       this.state.spreadMode = mode;
       this.host.changed(this);
     });
-    bus.on(
-      "updatefindmatchescount",
-      ({ matchesCount }: { matchesCount: { current: number; total: number } }) => {
-        this.state.find.current = matchesCount.current;
-        this.state.find.total = matchesCount.total;
-        this.host.changed(this);
-      },
-    );
-    bus.on(
-      "updatefindcontrolstate",
-      ({
-        state,
-        matchesCount,
-      }: {
-        state: number;
-        matchesCount: { current: number; total: number };
-      }) => {
-        this.state.find.status = FIND_STATUS[state] ?? "idle";
-        this.state.find.current = matchesCount.current;
-        this.state.find.total = matchesCount.total;
-        this.host.changed(this);
-      },
-    );
     // O pdf.js avisa quando desenha um clipe na página, não quando alguém o aciona: o gesto
     // se escuta no elemento dele.
     bus.on(
@@ -403,17 +433,6 @@ export class DocumentView {
       },
       true,
     );
-    this.container.addEventListener(
-      "wheel",
-      (event) => {
-        if (!event.ctrlKey) return;
-        event.preventDefault();
-        const origin = [event.clientX, event.clientY];
-        if (event.deltaY < 0) this.viewer.increaseScale({ drawingDelay: 300, origin });
-        else this.viewer.decreaseScale({ drawingDelay: 300, origin });
-      },
-      { passive: false },
-    );
   }
 
   private async openLink(url: string): Promise<void> {
@@ -427,25 +446,30 @@ export class DocumentView {
   // ── Comandos da barra ─────────────────────────────────────────────────────
 
   goToPage(page: number): void {
-    if (!this.state.loaded) return;
+    if (!this.state.loaded || !Number.isFinite(page)) return;
     const clamped = Math.min(Math.max(1, Math.round(page)), this.state.pages);
+    if (clamped !== this.state.page) this.navigation.leave();
     this.viewer.currentPageNumber = clamped;
   }
 
-  /** Vai à página do texto digitado; `false` quando não há página assim. */
+  /**
+   * Vai à página pelo número que o documento lhe dá ("iii") ou, na falta dele, pela posição.
+   * Devolve `false`, sem sair do lugar, quando o texto não indica página nenhuma.
+   */
   goToLabel(text: string): boolean {
-    const page = /^\d+$/.test(text) ? Number(text) : 0;
-    if (page < 1 || page > this.state.pages) return false;
+    const page = pageFromText(text, this.pageLabels, this.state.pages);
+    if (page === null) return false;
     this.goToPage(page);
     return true;
   }
 
+  /** Volta ao ponto de leitura de antes do último salto: link, sumário, página ou busca. */
   goBack(): void {
-    // Sem histórico de leitura, `canGoBack` é sempre falso, e não há aonde voltar.
+    this.navigation.back();
   }
 
   goForward(): void {
-    // Idem.
+    this.navigation.forward();
   }
 
   nextPage(): void {
@@ -465,7 +489,8 @@ export class DocumentView {
   }
 
   setScale(value: string): void {
-    this.viewer.currentScaleValue = value;
+    this.state.scaleValue = value;
+    this.fit.apply();
   }
 
   rotate(delta: 90 | -90): void {
@@ -481,36 +506,31 @@ export class DocumentView {
   }
 
   find(query: string, options: { again: boolean; previous: boolean }): void {
-    const trimmed = query.trim();
-    if (trimmed.length === 0) {
-      this.clearFind();
-      return;
-    }
-    const again = options.again && trimmed === this.lastQuery;
-    this.lastQuery = trimmed;
-    this.eventBus.dispatch("find", {
-      source: this,
-      type: again ? "again" : "",
-      query: trimmed,
-      caseSensitive: this.findOptions.caseSensitive,
-      entireWord: this.findOptions.entireWord,
-      highlightAll: true,
-      findPrevious: options.previous,
-      matchDiacritics: false,
-    });
+    this.search.run(query, options);
   }
 
   clearFind(): void {
-    this.lastQuery = "";
-    this.eventBus.dispatch("findbarclose", { source: this });
-    this.state.find = { status: "idle", current: 0, total: 0 };
-    this.host.changed(this);
+    this.search.clear();
+  }
+
+  /** Copia o texto do documento inteiro, inclusive o das páginas ainda não desenhadas. */
+  async copyAll(): Promise<void> {
+    if (this.pdf) await copyDocumentText(this.pdf, this.root);
   }
 
   setSidebar(open: boolean): void {
     if (!open && this.sidebarSlot.contains(document.activeElement)) this.focus();
     this.state.sidebarOpen = open;
     this.applyLayout();
+    void this.syncSidebar();
+  }
+
+  /** A barra entra antes de deslizar para a vista e sai do layout depois de deslizar para fora. */
+  private async syncSidebar(): Promise<void> {
+    if (!this.state.sidebarOpen) {
+      await Promise.allSettled(this.root.getAnimations().map(({ finished }) => finished));
+    }
+    this.sidebar?.setOpen(this.state.sidebarOpen);
   }
 
   setDrawer(open: boolean): void {
@@ -567,6 +587,9 @@ export class DocumentView {
     this.saver.detach();
     this.lifetime.abort();
     this.dismissNotice?.();
+    this.root.remove();
+    this.fit.destroy();
+    this.gestures.destroy();
     this.sidebar?.destroy();
     this.viewer.cleanup();
     this.viewer.setDocument(null);
@@ -575,7 +598,11 @@ export class DocumentView {
     // fontes vão juntos.
     await this.loadingTask?.destroy();
     this.pdf = null;
-    this.root.remove();
+    void this.l10n.destroy();
+    // O pdf.js guarda numa variável global o contêiner do primeiro documento aberto; vazio, ele
+    // não segura as páginas nem as miniaturas.
+    this.container.replaceChildren();
+    this.root.replaceChildren();
   }
 }
 

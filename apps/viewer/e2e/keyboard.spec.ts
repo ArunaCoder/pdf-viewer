@@ -211,7 +211,7 @@ test.describe("atalhos", () => {
     expect(await area()).toBe(".sidebar");
   });
 
-  test.fixme("Alt+← volta de um link, e Alt+→ avança", async ({ app }) => {
+  test("Alt+← volta de um link, e Alt+→ avança", async ({ app }) => {
     await app.launch({
       documents: [
         {

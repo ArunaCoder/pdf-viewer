@@ -13,6 +13,18 @@ export const viewerLib = await import("pdfjs-dist/web/pdf_viewer.mjs");
 
 export { pdfjsLib };
 
+/** Os ícones das anotações sem aparência própria (nota, clipe), da mesma cópia. */
+export const IMAGE_RESOURCES_PATH = "/pdfjs/images/";
+
+/**
+ * Os textos que o pdf.js mostra, em português. Uma instância por documento, com `destroy()` ao
+ * fechá-lo: ela observa o DOM que traduz, e compartilhada seguraria os documentos fechados. O
+ * catálogo é o que `index.html` aponta em `application/l10n`.
+ */
+export function createL10n() {
+  return new viewerLib.GenericL10n("pt-BR");
+}
+
 /**
  * Onde o pdf.js acha os recursos que busca em runtime — copiados para `public/pdfjs/` pelo
  * `vite.config.ts` e servidos pela origem do app.
@@ -26,6 +38,7 @@ export const ASSET_OPTIONS = {
 } as const;
 
 export type PDFDocumentProxy = import("pdfjs-dist").PDFDocumentProxy;
+export type PDFPageProxy = import("pdfjs-dist").PDFPageProxy;
 export type PDFDocumentLoadingTask = import("pdfjs-dist").PDFDocumentLoadingTask;
 export type PDFViewer = InstanceType<typeof viewerLib.PDFViewer>;
 export type EventBus = InstanceType<typeof viewerLib.EventBus>;

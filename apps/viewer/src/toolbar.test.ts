@@ -34,7 +34,7 @@ function viewWith(changes: Partial<ViewState> = {}) {
     canGoForward: false,
     pageLabel: null,
     hasText: null,
-    find: { status: "idle", current: 0, total: 0 },
+    find: { query: "", status: "idle", current: 0, total: 0 },
     ...changes,
   };
   return {
@@ -211,14 +211,21 @@ describe("salvar", () => {
   });
 });
 
-it("buscar o trecho escolhido na página fica guardado como o que se digitou", () => {
+it("buscar o trecho escolhido na página é como digitá-lo", () => {
   const view = viewWith();
   const { toolbar, find } = mount(view);
   toolbar.search("limite");
-  expect(view.find).toHaveBeenCalledWith("limite", { again: false, previous: false });
-  toolbar.bind(viewWith());
-  toolbar.bind(view);
   expect(find<HTMLInputElement>(".search-input").value).toBe("limite");
+  expect(view.find).toHaveBeenCalledWith("limite", { again: false, previous: false });
+});
+
+it("cada aba mostra a busca dela", () => {
+  const { toolbar, find } = mount(viewWith());
+  const field = find<HTMLInputElement>(".search-input");
+  toolbar.bind(viewWith({ find: { query: "limite ", status: "found", current: 1, total: 2 } }));
+  expect([field.value, find(".search-count").textContent]).toEqual(["limite ", "1 de 2"]);
+  toolbar.bind(viewWith());
+  expect([field.value, find(".search-count").textContent]).toEqual(["", ""]);
 });
 
 it("enquanto o documento carrega, respondem só o menu e a busca, que espera por ele", () => {
