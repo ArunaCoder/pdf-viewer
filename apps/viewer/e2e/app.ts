@@ -106,6 +106,16 @@ interface MockSetup {
   delays: Record<string, number>;
 }
 
+/** O andamento da página, em ms desde que ela abriu. */
+interface Pace {
+  /** Os quadros pedidos: quando, e quanto demoraram. O que ainda não veio fica com `null`. */
+  frames: Array<{ asked: number; took: number | null }>;
+  /** A maior pausa entre duas batidas de um relógio de 50 ms, e quando ela terminou. */
+  pause: { ended: number; took: number };
+  /** Quando cada comando foi pedido ao Rust. */
+  commands: Array<{ command: string; at: number }>;
+}
+
 declare global {
   interface Window {
     /** Só existe nos testes: o que o webview pediu ao Rust, na ordem. */
@@ -116,6 +126,8 @@ declare global {
     emitFromRust: (event: string, payload: unknown) => void;
     /** Só existe nos testes: o comando que falhava passa a responder. */
     recoverRust: (command: string) => void;
+    /** Só existe nos testes: o andamento da página, para explicar uma demora. */
+    pace: Pace;
     /** Só existe nos testes: o arquivo `file` passa a ter outra versão, ou some com `null`. */
     changeFile: (file: number, version: string | null) => void;
   }
@@ -129,6 +141,25 @@ function installFakeRust(setup: MockSetup): void {
   document.addEventListener("securitypolicyviolation", (event) => {
     window.cspViolations.push(`${event.effectiveDirective}: ${event.blockedURI}`);
   });
+  const now = (): number => Math.round(performance.now());
+  const pace: Pace = { frames: [], pause: { ended: 0, took: 0 }, commands: [] };
+  window.pace = pace;
+  // Só se anota: um quadro a mais, pedido daqui, esconderia o que se procura.
+  const requestFrame = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => {
+    const frame: Pace["frames"][number] = { asked: now(), took: null };
+    pace.frames.push(frame);
+    return requestFrame((time) => {
+      frame.took = now() - frame.asked;
+      callback(time);
+    });
+  };
+  let beat = now();
+  setInterval(() => {
+    const at = now();
+    if (at - beat > pace.pause.took) pace.pause = { ended: at, took: at - beat };
+    beat = at;
+  }, 50);
   type Callback = (message: unknown) => void;
   const callbacks = new Map<number, Callback>();
   const listeners = new Map<string, number[]>();
@@ -344,6 +375,7 @@ function installFakeRust(setup: MockSetup): void {
   ): Promise<unknown> => {
     const binary = payload instanceof Uint8Array;
     const args = binary ? {} : payload;
+    pace.commands.push({ command, at: now() });
     window.ipcCalls.push({
       command,
       args,
@@ -418,14 +450,19 @@ export function listing(fields: Partial<AttachmentListing> = {}): AttachmentList
  * Em que pé está o desenho da primeira página da aba ativa. Roda dentro da página: é o que se
  * teria perguntado a ela, se a falha acontecesse à vista de alguém.
  */
-async function pageState() {
+function pageState() {
   const area = document.querySelector<HTMLElement>(".workspace.active .viewer-container");
   const page = area?.querySelector<HTMLElement>(".page");
-  const paints = await new Promise<boolean>((resolve) => {
-    requestAnimationFrame(() => resolve(true));
-    setTimeout(() => resolve(false), 2000);
-  });
+  const { frames, pause, commands } = window.pace;
   return {
+    now: Math.round(performance.now()),
+    // O que esperou mais, ou ainda espera: é um quadro que põe a página na tela.
+    frames: frames
+      .filter(({ took }) => took === null || took > 200)
+      .slice(-10)
+      .map(({ asked, took }) => `${asked}: ${took ?? "não veio"}`),
+    pause,
+    commands: commands.map(({ command, at }) => `${at} ${command}`),
     page: page?.className,
     loaded: page?.dataset.loaded,
     layers: [...(page?.children ?? [])].map(({ className }) => className),
@@ -434,9 +471,7 @@ async function pageState() {
     pages: area?.querySelectorAll(".page").length,
     thumbnails: document.querySelectorAll(".thumb-frame.ready").length,
     fonts: [...document.fonts].map(({ family, status }) => `${family}: ${status}`),
-    paints,
     visibility: document.visibilityState,
-    asked: window.ipcCalls.map(({ command }) => command),
   };
 }
 
