@@ -71,28 +71,4 @@ for (let turn = 0; turn < 40; turn += 1) {
       console.log(`MEDIDA ${value === TEXT ? "certo " : "ERRADO"} app-${name} ${summary(log)}`);
     });
   }
-
-  test(`simples ${turn}`, async ({ page }) => {
-    await page.goto("/pdfjs/LICENSE").catch(() => undefined);
-    await page.setContent("<button>Dar nome</button><p></p>");
-    await page.evaluate(watchTyping);
-    await page.evaluate(() => {
-      document.querySelector("button")?.addEventListener("click", () => {
-        const field = document.createElement("input");
-        field.type = "text";
-        field.maxLength = 120;
-        field.autocomplete = "off";
-        field.value = "Página 3";
-        document.querySelector("p")?.append(field);
-        field.focus();
-        field.select();
-      });
-    });
-    await page.getByRole("button").click();
-    await expect(page.locator("input")).toBeFocused();
-    await page.keyboard.type(TEXT);
-    const log = await page.evaluate(() => Reflect.get(window, "typing") as string[]);
-    const value = await page.locator("input").inputValue();
-    console.log(`MEDIDA ${value === TEXT ? "certo " : "ERRADO"} simples ${summary(log)}`);
-  });
 }

@@ -42,3 +42,7 @@ jobs:
           npx playwright test zz-type --trace off > hunt.txt 2>&1 || true
           grep -E '^ +[0-9]+ (passed|failed)' hunt.txt || true
           grep MEDIDA hunt.txt | sort | cut -c1-160 || true
+          npx playwright test bookmarks comments-panel -g "o aviso oferece dar um nome|em 720 px a faixa" --repeat-each=30 --trace off > pair.txt 2>&1 || true
+          grep -E '^ +[0-9]+ (passed|failed)' pair.txt || true
+          grep -A28 -E '^ +[0-9]+[)] ' pair.txt | cut -c1-300 | head -80 || true
+          find ../../reports/e2e -name error-context.md | head -2 | xargs -r cat | cut -c1-200 | head -160
