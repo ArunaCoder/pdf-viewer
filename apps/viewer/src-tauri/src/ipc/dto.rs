@@ -6,7 +6,10 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use office_preview::{Align, Block, Cell, Format, Image, Inline, Marks, Notes, Paragraph, Preview, Role, Row, Table};
+use office_preview::{
+    Align, Block, Cell, Footnote, FootnoteKind, Format, Image, Inline, Marker, MarkerGap, Marks, Notes, Omission,
+    PageRegion, PageScope, Paragraph, Preview, Role, Row, Table,
+};
 use pdf_attachments::kind::{FileKind, OpenVerdict, Risk};
 use pdf_attachments::{Attachment, AttachmentId, AttachmentIndex, Integrity, Origin, Unreadable, UnreadableReason};
 use serde::Serialize;
@@ -278,7 +281,10 @@ impl From<Integrity> for IntegrityDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentPreviewDto {
     pub format: FormatDto,
+    pub headers: Vec<PageRegionDto>,
     pub blocks: Vec<BlockDto>,
+    pub footers: Vec<PageRegionDto>,
+    pub footnotes: Vec<FootnoteDto>,
     pub images: Vec<ImageDto>,
     pub notes: NotesDto,
 }
@@ -287,7 +293,10 @@ impl From<Preview> for DocumentPreviewDto {
     fn from(preview: Preview) -> Self {
         Self {
             format: preview.format.into(),
+            headers: preview.headers.into_iter().map(PageRegionDto::from).collect(),
             blocks: preview.blocks.into_iter().map(BlockDto::from).collect(),
+            footers: preview.footers.into_iter().map(PageRegionDto::from).collect(),
+            footnotes: preview.footnotes.into_iter().map(FootnoteDto::from).collect(),
             images: preview.images.into_iter().map(ImageDto::from).collect(),
             notes: preview.notes.into(),
         }
@@ -310,18 +319,77 @@ impl From<Format> for FormatDto {
     }
 }
 
+/// Um cabeçalho ou rodapé de página.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageRegionDto {
+    pub scope: PageScopeDto,
+    pub blocks: Vec<BlockDto>,
+}
+
+impl From<PageRegion> for PageRegionDto {
+    fn from(region: PageRegion) -> Self {
+        Self {
+            scope: match region.scope {
+                PageScope::All => PageScopeDto::All,
+                PageScope::First => PageScopeDto::First,
+                PageScope::Even => PageScopeDto::Even,
+            },
+            blocks: region.blocks.into_iter().map(BlockDto::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageScopeDto {
+    All,
+    First,
+    Even,
+}
+
+/// Uma nota de rodapé ou de fim. Sem `label`, o número dela não é conhecido.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FootnoteDto {
+    pub kind: FootnoteKindDto,
+    pub label: Option<String>,
+    pub blocks: Vec<BlockDto>,
+}
+
+impl From<Footnote> for FootnoteDto {
+    fn from(note: Footnote) -> Self {
+        Self {
+            kind: match note.kind {
+                FootnoteKind::Footnote => FootnoteKindDto::Footnote,
+                FootnoteKind::Endnote => FootnoteKindDto::Endnote,
+            },
+            label: note.label,
+            blocks: note.blocks.into_iter().map(BlockDto::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FootnoteKindDto {
+    Footnote,
+    Endnote,
+}
+
 /// Um bloco do corpo do documento.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BlockDto {
     Paragraph {
         role: RoleDto,
-        marker: Option<String>,
+        marker: Option<MarkerDto>,
         align: AlignDto,
         inlines: Vec<InlineDto>,
     },
     Table {
         rows: Vec<RowDto>,
+    },
+    TextBox {
+        blocks: Vec<Self>,
     },
 }
 
@@ -335,15 +403,50 @@ impl From<Block> for BlockDto {
                 inlines,
             }) => Self::Paragraph {
                 role: role.into(),
-                marker,
+                marker: marker.map(MarkerDto::from),
                 align: align.into(),
                 inlines: inlines.into_iter().map(InlineDto::from).collect(),
             },
             Block::Table(Table { rows }) => Self::Table {
                 rows: rows.into_iter().map(RowDto::from).collect(),
             },
+            Block::TextBox(blocks) => Self::TextBox {
+                blocks: blocks.into_iter().map(Self::from).collect(),
+            },
         }
     }
+}
+
+/// O marcador de um item: o texto pronto, ou o aviso de que o número não é conhecido.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MarkerDto {
+    Label { text: String, gap: MarkerGapDto },
+    Unknown,
+}
+
+impl From<Marker> for MarkerDto {
+    fn from(marker: Marker) -> Self {
+        match marker {
+            Marker::Label { text, gap } => Self::Label {
+                text,
+                gap: match gap {
+                    MarkerGap::Tab => MarkerGapDto::Tab,
+                    MarkerGap::Space => MarkerGapDto::Space,
+                    MarkerGap::None => MarkerGapDto::None,
+                },
+            },
+            Marker::Unknown => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkerGapDto {
+    Tab,
+    Space,
+    None,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -384,13 +487,18 @@ impl From<Align> for AlignDto {
     }
 }
 
-/// Um pedaço de parágrafo. A imagem é citada pela posição em `images`.
+/// Um pedaço de parágrafo. A imagem é citada pela posição em `images`, e a nota, pela
+/// posição em `footnotes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InlineDto {
     Text { text: String, marks: Vec<MarkDto> },
     Break,
     Image { index: usize },
+    Note { index: usize },
+    PageNumber,
+    PageCount,
+    Omitted { kind: OmissionDto },
 }
 
 impl From<Inline> for InlineDto {
@@ -402,6 +510,49 @@ impl From<Inline> for InlineDto {
             },
             Inline::Break => Self::Break,
             Inline::Image(index) => Self::Image { index },
+            Inline::Note(index) => Self::Note { index },
+            Inline::PageNumber => Self::PageNumber,
+            Inline::PageCount => Self::PageCount,
+            Inline::Omitted(omission) => Self::Omitted { kind: omission.into() },
+        }
+    }
+}
+
+/// O que a prévia deixou de fora.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OmissionDto {
+    Number,
+    Image,
+    Drawing,
+    Object,
+    Equation,
+    Symbol,
+    Field,
+    Import,
+    NoteText,
+    PageRegion,
+    Comment,
+    HiddenText,
+    Styles,
+}
+
+impl From<Omission> for OmissionDto {
+    fn from(omission: Omission) -> Self {
+        match omission {
+            Omission::Number => Self::Number,
+            Omission::Image => Self::Image,
+            Omission::Drawing => Self::Drawing,
+            Omission::Object => Self::Object,
+            Omission::Equation => Self::Equation,
+            Omission::Symbol => Self::Symbol,
+            Omission::Field => Self::Field,
+            Omission::Import => Self::Import,
+            Omission::NoteText => Self::NoteText,
+            Omission::PageRegion => Self::PageRegion,
+            Omission::Comment => Self::Comment,
+            Omission::HiddenText => Self::HiddenText,
+            Omission::Styles => Self::Styles,
         }
     }
 }
@@ -413,6 +564,11 @@ pub enum MarkDto {
     Italic,
     Underline,
     Strike,
+    Superscript,
+    Subscript,
+    Caps,
+    Inserted,
+    Deleted,
 }
 
 impl MarkDto {
@@ -423,6 +579,11 @@ impl MarkDto {
             (Marks::ITALIC, Self::Italic),
             (Marks::UNDERLINE, Self::Underline),
             (Marks::STRIKE, Self::Strike),
+            (Marks::SUPERSCRIPT, Self::Superscript),
+            (Marks::SUBSCRIPT, Self::Subscript),
+            (Marks::CAPS, Self::Caps),
+            (Marks::INSERTED, Self::Inserted),
+            (Marks::DELETED, Self::Deleted),
         ]
         .into_iter()
         .filter(|(mark, _)| marks.contains(*mark))
@@ -479,21 +640,35 @@ impl From<Image> for ImageDto {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotesDto {
     pub has_macros: bool,
-    pub skipped_images: u32,
-    pub skipped_objects: u32,
+    pub tracked_changes: bool,
+    pub omitted: Vec<OmittedDto>,
     pub truncated: bool,
+}
+
+/// Quantas vezes uma coisa ficou de fora.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct OmittedDto {
+    pub kind: OmissionDto,
+    pub count: u32,
 }
 
 impl From<Notes> for NotesDto {
     fn from(notes: Notes) -> Self {
         Self {
             has_macros: notes.has_macros,
-            skipped_images: notes.skipped_images,
-            skipped_objects: notes.skipped_objects,
+            tracked_changes: notes.tracked_changes,
+            omitted: notes
+                .omitted
+                .into_iter()
+                .map(|(omission, count)| OmittedDto {
+                    kind: omission.into(),
+                    count,
+                })
+                .collect(),
             truncated: notes.truncated,
         }
     }
@@ -542,13 +717,15 @@ mod tests {
     use std::error::Error;
 
     use office_preview::{
-        Align, Block, Cell, Format, Image, ImageType, Inline, Marks, Notes, Paragraph, Preview, Role, Row, Table,
+        Align, Block, Cell, Footnote, FootnoteKind, Format, Image, ImageType, Inline, Marker, MarkerGap, Marks, Notes,
+        Omission, PageRegion, PageScope, Paragraph, Preview, Role, Row, Table,
     };
     use serde_json::Value;
 
     use super::{
-        AttachmentDto, AttachmentListing, DocumentInfo, DocumentPreviewDto, IntegrityDto, KindDto, OpenFailure,
-        OpenVerdictDto, OriginDto, RiskDto, SavedAttachment, SavedBatch, UnreadableDto, UnreadableReasonDto,
+        AttachmentDto, AttachmentListing, DocumentInfo, DocumentPreviewDto, FootnoteKindDto, IntegrityDto, KindDto,
+        MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenVerdictDto, OriginDto, PageScopeDto, RiskDto,
+        SavedAttachment, SavedBatch, UnreadableDto, UnreadableReasonDto,
     };
     use crate::error::{IpcError, IpcErrorCode};
 
@@ -696,22 +873,35 @@ mod tests {
         Ok(())
     }
 
+    fn preview_paragraph(role: Role, marker: Option<Marker>, inlines: Vec<Inline>) -> Block {
+        Block::Paragraph(Paragraph {
+            role,
+            marker,
+            align: Align::Center,
+            inlines,
+        })
+    }
+
     #[test]
     fn document_preview_wire_form() -> TestResult {
-        let paragraph = |role, marker: Option<&str>, inlines| {
-            Block::Paragraph(Paragraph {
-                role,
-                marker: marker.map(str::to_owned),
-                align: Align::Center,
-                inlines,
-            })
+        let label = Marker::Label {
+            text: "1.".to_owned(),
+            gap: MarkerGap::Tab,
         };
         let preview = Preview {
             format: Format::Odt,
-            blocks: vec![
-                paragraph(
-                    Role::Heading(2),
+            headers: vec![PageRegion {
+                scope: PageScope::First,
+                blocks: vec![preview_paragraph(
+                    Role::Body,
                     None,
+                    vec![Inline::PageNumber, Inline::PageCount],
+                )],
+            }],
+            blocks: vec![
+                preview_paragraph(
+                    Role::Heading(2),
+                    Some(Marker::Unknown),
                     vec![
                         Inline::Text {
                             text: "a".to_owned(),
@@ -719,6 +909,8 @@ mod tests {
                         },
                         Inline::Break,
                         Inline::Image(0),
+                        Inline::Note(0),
+                        Inline::Omitted(Omission::Equation),
                     ],
                 ),
                 Block::Table(Table {
@@ -726,34 +918,100 @@ mod tests {
                         cells: vec![Cell {
                             col_span: 2,
                             row_span: 1,
-                            blocks: vec![paragraph(Role::ListItem(1), Some("1."), vec![])],
+                            blocks: vec![preview_paragraph(Role::ListItem(1), Some(label), vec![])],
                         }],
                     }],
                 }),
+                Block::TextBox(vec![]),
             ],
+            footers: vec![],
+            footnotes: vec![Footnote {
+                kind: FootnoteKind::Endnote,
+                label: Some("i".to_owned()),
+                blocks: vec![],
+            }],
             images: vec![Image {
                 kind: ImageType::Png,
                 bytes: b"png".to_vec(),
             }],
             notes: Notes {
                 has_macros: true,
-                skipped_images: 1,
-                skipped_objects: 2,
+                tracked_changes: true,
+                omitted: [(Omission::Equation, 1), (Omission::HiddenText, 2)].into(),
                 truncated: false,
             },
         };
         let expected = json(
             r#"{"format":"odt",
+                "headers":[{"scope":"first","blocks":[
+                    {"type":"paragraph","role":{"kind":"body"},"marker":null,"align":"center",
+                     "inlines":[{"type":"page_number"},{"type":"page_count"}]}]}],
                 "blocks":[
-                    {"type":"paragraph","role":{"kind":"heading","level":2},"marker":null,"align":"center",
-                     "inlines":[{"type":"text","text":"a","marks":["bold","italic"]},{"type":"break"},{"type":"image","index":0}]},
+                    {"type":"paragraph","role":{"kind":"heading","level":2},"marker":{"kind":"unknown"},"align":"center",
+                     "inlines":[{"type":"text","text":"a","marks":["bold","italic"]},{"type":"break"},{"type":"image","index":0},
+                                {"type":"note","index":0},{"type":"omitted","kind":"equation"}]},
                     {"type":"table","rows":[{"cells":[{"colSpan":2,"rowSpan":1,"blocks":[
-                        {"type":"paragraph","role":{"kind":"list_item","level":1},"marker":"1.","align":"center","inlines":[]}]}]}]}],
+                        {"type":"paragraph","role":{"kind":"list_item","level":1},
+                         "marker":{"kind":"label","text":"1.","gap":"tab"},"align":"center","inlines":[]}]}]}]},
+                    {"type":"text_box","blocks":[]}],
+                "footers":[],
+                "footnotes":[{"kind":"endnote","label":"i","blocks":[]}],
                 "images":[{"mimeType":"image/png","data":"cG5n"}],
-                "notes":{"hasMacros":true,"skippedImages":1,"skippedObjects":2,"truncated":false}}"#,
+                "notes":{"hasMacros":true,"trackedChanges":true,"truncated":false,
+                         "omitted":[{"kind":"equation","count":1},{"kind":"hidden_text","count":2}]}}"#,
         )?;
         assert_eq!(serde_json::to_value(DocumentPreviewDto::from(preview))?, expected);
         assert_eq!(serde_json::to_value(KindDto::Document)?, json(r#""document""#)?);
+        Ok(())
+    }
+
+    #[test]
+    fn document_preview_names_on_the_wire() -> TestResult {
+        let all = [
+            Marks::BOLD,
+            Marks::ITALIC,
+            Marks::UNDERLINE,
+            Marks::STRIKE,
+            Marks::SUPERSCRIPT,
+            Marks::SUBSCRIPT,
+            Marks::CAPS,
+            Marks::INSERTED,
+            Marks::DELETED,
+        ]
+        .into_iter()
+        .fold(Marks::default(), |all, mark| all.with(mark, true));
+        assert_eq!(
+            serde_json::to_value(MarkDto::all_in(all))?,
+            json(r#"["bold","italic","underline","strike","superscript","subscript","caps","inserted","deleted"]"#)?
+        );
+        let omissions = [
+            Omission::Number,
+            Omission::Image,
+            Omission::Drawing,
+            Omission::Object,
+            Omission::Equation,
+            Omission::Symbol,
+            Omission::Field,
+            Omission::Import,
+            Omission::NoteText,
+            Omission::PageRegion,
+            Omission::Comment,
+            Omission::HiddenText,
+            Omission::Styles,
+        ]
+        .map(OmissionDto::from);
+        assert_eq!(
+            serde_json::to_value(omissions)?,
+            json(
+                r#"["number","image","drawing","object","equation","symbol","field","import","note_text",
+                    "page_region","comment","hidden_text","styles"]"#
+            )?
+        );
+        let gaps = [MarkerGapDto::Tab, MarkerGapDto::Space, MarkerGapDto::None];
+        assert_eq!(serde_json::to_value(gaps)?, json(r#"["tab","space","none"]"#)?);
+        let scopes = [PageScopeDto::All, PageScopeDto::First, PageScopeDto::Even];
+        assert_eq!(serde_json::to_value(scopes)?, json(r#"["all","first","even"]"#)?);
+        assert_eq!(serde_json::to_value(FootnoteKindDto::Footnote)?, json(r#""footnote""#)?);
         Ok(())
     }
 }
