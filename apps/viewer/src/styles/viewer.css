@@ -53,6 +53,14 @@
   touch-action: pan-x pan-y;
 }
 
+.selection-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .pdfViewer {
   /* Lado a lado, as margens cabem nos 40 px que o ajuste do pdf.js reserva na largura. */
   --spreadHorizontalWrapped-margin-LR: var(--space-1);
@@ -130,6 +138,26 @@
 
 .viewer-container .textLayer ::selection {
   background: rgb(124 58 237 / 0.35);
+}
+
+/* Só aparece quando a espera existe: o documento comum abre antes disso. */
+.load-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  color: var(--text-2);
+  pointer-events: none;
+  animation: load-note var(--dur-med) var(--ease-out) 300ms both;
+}
+
+@keyframes load-note {
+  from {
+    opacity: 0;
+  }
 }
 
 .load-error {

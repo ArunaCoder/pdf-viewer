@@ -2,6 +2,7 @@
 // atualizado no lugar, porque o documento avisa de cada página e de cada resultado da busca, e
 // refazer as abas a cada aviso trava a janela, tira o foco e perde o clique em andamento.
 
+import { shortcutText } from "./commands";
 import type { DocumentView } from "./document-view";
 import { el } from "./dom";
 import { icon } from "./icons";
@@ -29,8 +30,10 @@ export class TabStrip {
 
   /** Deixa uma aba por documento, na ordem de `views`, com a de `active` em destaque. */
   sync(views: readonly DocumentView[], active: DocumentView | null): void {
+    let focusLost = false;
     for (const [view, tab] of this.tabs) {
       if (views.includes(view)) continue;
+      focusLost ||= tab.root.contains(document.activeElement);
       tab.root.remove();
       this.tabs.delete(view);
     }
@@ -46,6 +49,7 @@ export class TabStrip {
       this.tabs.get(active)?.root.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     this.active = active;
+    if (focusLost && active) this.tabs.get(active)?.root.focus();
   }
 
   /** Atualiza o que a aba mostra do documento. */
@@ -73,7 +77,7 @@ export class TabStrip {
     attachments.hidden = true;
     const closeButton = button({
       icon: "x",
-      title: "Fechar (Ctrl+W)",
+      title: `Fechar (${shortcutText("closeTab")})`,
       size: "sm",
       class: "tab-close",
       // Fora da ordem do Tab: a aba em foco já fecha com Delete.
@@ -88,6 +92,7 @@ export class TabStrip {
       {
         class: "tab",
         title: view.info.path ?? `${view.info.name} (anexo)`,
+        dataset: { doc: String(view.info.id) },
         // Sem o nome próprio, o leitor de tela juntaria a ele o do botão de fechar.
         attrs: { role: "tab", "aria-label": view.info.name },
         on: {

@@ -18,6 +18,11 @@
   animation: rise var(--dur-slow) var(--ease-spring);
 }
 
+/* O pedido que volta com um erro é a mesma conversa: não entra em cena de novo. */
+.modal.instant {
+  animation: none;
+}
+
 .modal::backdrop {
   background: rgb(8 5 15 / 0.62);
   backdrop-filter: blur(5px);
@@ -60,7 +65,7 @@
   flex: none;
   border-radius: 12px;
   background: var(--gradient-brand);
-  color: #fff;
+  color: var(--text-on-accent);
   box-shadow: var(--glow);
 }
 
@@ -84,7 +89,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: var(--text-sm);
 }
 
@@ -114,7 +119,7 @@
   width: 100%;
   height: 42px;
   padding: 0 var(--space-3);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   outline: none;
@@ -122,15 +127,45 @@
 }
 
 .input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ring);
+  box-shadow: 0 0 0 1px var(--accent-ring);
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.input[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 1px var(--danger);
+}
+
+.password-field {
+  position: relative;
+}
+
+.password-field .input {
+  padding-right: 48px;
+}
+
+.password-field .btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.field-error,
+.field-hint {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 .field-error {
-  margin: var(--space-2) 0 0;
   color: var(--danger);
-  font-size: var(--text-sm);
-  font-weight: 600;
+}
+
+.field-hint {
+  color: var(--text-2);
 }
 
 .properties {

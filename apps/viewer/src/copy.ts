@@ -1,9 +1,9 @@
-// O Ctrl+C quando a seleção passa dos limites do documento em leitura.
+// A cópia do documento inteiro, pelo Ctrl+C ou pelo menu.
 //
-// Cada `PDFViewer` escuta o `copy` da janela e copia o documento inteiro se a seleção contém
-// o marcador oculto dele. O Ctrl+A cobre a janela toda, com as abas ocultas junto: responderiam
-// todos, e a área de transferência ficaria com o texto de qualquer um. Aqui, antes deles, a
-// aba ativa responde sozinha.
+// Cada `PDFViewer` escuta o `copy` da janela e responde se a seleção contém o marcador oculto
+// dele, que "Selecionar tudo" inclui (`select-all.ts`). Se a seleção passa por mais de uma aba,
+// respondem todas, e a área de transferência fica com o texto de qualquer uma. Aqui, antes
+// delas, a aba ativa responde sozinha, mostra a espera e avisa quando não há texto.
 
 import { allText, type TextSource } from "./document-text";
 import { pdfjsLib } from "./pdfjs";

@@ -89,3 +89,13 @@ test("as abas se usam pelo teclado", async ({ app }) => {
   await expect(app.tab("primeiro.pdf")).toHaveCount(0);
   await expect(app.tab("segundo.pdf")).toHaveAttribute("aria-selected", "true");
 });
+
+test("fechar pelo teclado uma aba que não é a ativa deixa o foco na faixa de abas", async ({
+  app,
+}) => {
+  await app.launch({ documents: two });
+  await app.tab("primeiro.pdf").focus();
+  await app.page.keyboard.press("Delete");
+  await expect(app.tab("primeiro.pdf")).toHaveCount(0);
+  await expect(app.tab("segundo.pdf")).toBeFocused();
+});

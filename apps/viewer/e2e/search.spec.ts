@@ -34,7 +34,7 @@ test("um termo que não existe não herda a contagem do anterior", async ({ app 
   await field(app).fill("operação");
   await expect(count(app)).toHaveText("1 de 120");
   await field(app).fill("operaçãoxyz");
-  await expect(count(app)).toHaveText("Nada");
+  await expect(count(app)).toHaveText("0");
 });
 
 test("cada aba guarda a própria busca, com o texto digitado e a contagem", async ({ app }) => {

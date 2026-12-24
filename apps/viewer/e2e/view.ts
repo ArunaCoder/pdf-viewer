@@ -15,7 +15,7 @@ export function pageAt(app: ViewerApp, page: number): Locator {
 
 /** Escolhe um item do menu de zoom da barra. */
 export async function chooseZoom(app: ViewerApp, label: string): Promise<void> {
-  await app.page.getByRole("button", { name: "Zoom", exact: true }).click();
+  await app.page.getByRole("button", { name: /^Zoom: / }).click();
   await app.page.getByRole("menu").getByText(label, { exact: true }).click();
 }
 
