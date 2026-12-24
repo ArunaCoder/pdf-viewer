@@ -4,7 +4,13 @@
 
 import { test as base, expect, type Page } from "@playwright/test";
 
-import type { AttachmentListing, DocumentInfo, OpenOutcome, RecentEntry } from "../src/ipc";
+import type {
+  AttachmentListing,
+  DocumentInfo,
+  OpenOutcome,
+  RecentEntry,
+  Signature,
+} from "../src/ipc";
 
 export { expect };
 
@@ -13,6 +19,7 @@ export interface FakeDocument {
   name: string;
   bytes: Buffer;
   listing?: AttachmentListing;
+  signatures?: Signature[];
 }
 
 export interface LaunchOptions {
@@ -32,6 +39,7 @@ export interface IpcCall {
 interface MockSetup {
   outcome: OpenOutcome;
   listings: Record<number, AttachmentListing>;
+  signatures: Record<number, Signature[]>;
   recent: RecentEntry[];
   responses: Record<string, unknown>;
   failures: Record<string, string>;
@@ -76,6 +84,7 @@ function installFakeRust(setup: MockSetup): void {
     verify_attachment: () => ({ status: "not_declared" }),
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
     save_attachment: () => ({ path: "C:\\Documentos\\anexo.xml" }),
+    list_signatures: ({ documentId }) => setup.signatures[Number(documentId)] ?? [],
     "plugin:event|listen": ({ event, handler }) => {
       const name = String(event);
       listeners.set(name, [...(listeners.get(name) ?? []), Number(handler)]);
@@ -139,6 +148,9 @@ export class ViewerApp {
     const listings = Object.fromEntries(
       documents.flatMap(({ listing }, index) => (listing ? [[index + 1, listing]] : [])),
     );
+    const signatures = Object.fromEntries(
+      documents.map(({ signatures: found }, index) => [index + 1, found ?? []]),
+    );
     await this.page.route("**/__document/*", async (route) => {
       const id = Number(new URL(route.request().url()).pathname.split("/").pop());
       const found = documents[id - 1];
@@ -149,6 +161,7 @@ export class ViewerApp {
     await this.page.addInitScript(installFakeRust, {
       outcome: { opened, failed: [] },
       listings,
+      signatures,
       recent,
       responses,
       failures,

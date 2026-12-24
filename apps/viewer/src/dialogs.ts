@@ -133,7 +133,10 @@ export async function showProperties(
     ["Páginas", String(pdf.numPages)],
     ["Tamanho da página", `${millimetres(viewport.width)} × ${millimetres(viewport.height)} mm`],
     ["Formulário", yesNo(dictionary.IsAcroFormPresent)],
-    ["Assinaturas digitais", yesNo(dictionary.IsSignaturesPresent)],
+    [
+      "Assinaturas digitais",
+      dictionary.IsSignaturesPresent === true ? "Presentes (validade não conferida)" : "Não",
+    ],
     ["Otimizado para web", yesNo(dictionary.IsLinearized)],
     ["Tamanho do arquivo", formatBytes(size)],
     ["Local", path ?? "Aberto a partir de um anexo"],

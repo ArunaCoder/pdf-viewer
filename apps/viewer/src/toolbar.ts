@@ -298,6 +298,15 @@ export class Toolbar {
       checked: view?.state.spreadMode === mode,
       run: () => view?.setSpreadMode(mode),
     });
+    const signatures: MenuEntry[] = view?.state.signed
+      ? [
+          {
+            label: "Assinaturas digitais",
+            icon: "signature",
+            run: () => void view.showSignatures(),
+          },
+        ]
+      : [];
     showMenu(anchor, [
       {
         label: "Abrir PDF…",
@@ -323,6 +332,7 @@ export class Toolbar {
         shortcut: "Ctrl+D",
         run: () => void view?.properties(),
       },
+      ...signatures,
       { separator: true },
       { heading: "Rolagem" },
       scroll("Vertical", ScrollMode.VERTICAL),

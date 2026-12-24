@@ -129,6 +129,19 @@ export interface SavedBatch {
   failed: OpenFailure[];
 }
 
+/**
+ * Uma assinatura digital do documento. Nome, data, motivo e local são o que o arquivo
+ * **declara**; `coverage` é o que o Rust conferiu: que parte do arquivo ela abrange.
+ */
+export interface Signature {
+  kind: "signature" | "timestamp";
+  signer: string | null;
+  signedAt: string | null;
+  reason: string | null;
+  location: string | null;
+  coverage: "whole_document" | "before_later_signature" | "changed_after" | "incomplete";
+}
+
 /** A falha de um comando, com o código que decide o que mostrar. */
 export class IpcFailure extends Error {
   constructor(
@@ -236,6 +249,9 @@ export const closeDocument = (documentId: number): Promise<void> =>
 
 export const saveDocumentCopy = (documentId: number): Promise<SavedFile | null> =>
   call("save_document_copy", { documentId });
+
+export const listSignatures = (documentId: number, password: string | null): Promise<Signature[]> =>
+  call("list_signatures", { documentId, password });
 
 export const showInFolder = (documentId: number): Promise<void> =>
   call("show_in_folder", { documentId });
