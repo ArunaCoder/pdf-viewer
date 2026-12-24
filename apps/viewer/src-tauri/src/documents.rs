@@ -184,9 +184,8 @@ impl Documents {
 /// O teto vale também para o arquivo que cresce durante a leitura: a leitura para um byte
 /// depois dele, em vez de confiar no tamanho que os metadados davam antes.
 fn read_capped(path: &Path) -> Result<Vec<u8>, IpcError> {
-    let what = format!("reading {}", path.display());
-    let file = File::open(path).map_err(|error| IpcError::io(&what, &error))?;
-    let declared = file.metadata().map_err(|error| IpcError::io(&what, &error))?.len();
+    let file = File::open(path).map_err(|error| IpcError::reading(path, &error))?;
+    let declared = file.metadata().map_err(|error| IpcError::reading(path, &error))?.len();
     let too_large = || {
         IpcError::new(
             IpcErrorCode::DocumentTooLarge,
@@ -199,7 +198,7 @@ fn read_capped(path: &Path) -> Result<Vec<u8>, IpcError> {
     let mut bytes = Vec::with_capacity(usize::try_from(declared).unwrap_or(0));
     file.take(MAX_DOCUMENT_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| IpcError::io(&what, &error))?;
+        .map_err(|error| IpcError::reading(path, &error))?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_DOCUMENT_BYTES {
         return Err(too_large());
     }

@@ -13,6 +13,7 @@
 //! Variante nova entra no enum e o `tsc` acusa no webview o `switch` que não a trata.
 
 use std::io;
+use std::path::Path;
 
 use office_preview::PreviewError;
 use pdf_attachments::{ExtractError, OpenError};
@@ -29,8 +30,18 @@ pub enum IpcErrorCode {
     UnknownAttachment,
     /// O arquivo não existe mais onde estava.
     FileNotFound,
+    /// A unidade ou a rede onde o arquivo mora está fora do ar.
+    LocationUnavailable,
     /// O sistema recusou o acesso ao arquivo.
     AccessDenied,
+    /// Outro programa está com o arquivo preso.
+    FileInUse,
+    /// Não há espaço livre para gravar.
+    DiskFull,
+    /// O disco ou a pasta não aceita gravação.
+    ReadOnlyLocation,
+    /// O caminho é de uma pasta, não de um arquivo.
+    IsAFolder,
     /// Outra falha de leitura ou escrita em disco.
     Io,
     /// O arquivo não é um PDF.
@@ -90,15 +101,75 @@ impl IpcError {
     }
 
     /// A falha de I/O sobre `what`, com o código da forma de falha que o usuário pode
-    /// resolver (arquivo sumido, acesso negado) separado do resto.
+    /// resolver (arquivo sumido, em uso, disco cheio) separado do resto.
     pub fn io(what: &str, error: &io::Error) -> Self {
-        let code = match error.kind() {
-            io::ErrorKind::NotFound => IpcErrorCode::FileNotFound,
-            io::ErrorKind::PermissionDenied => IpcErrorCode::AccessDenied,
-            _ => IpcErrorCode::Io,
-        };
-        Self::new(code, format!("{what}: {error}"))
+        Self::new(io_code(error), format!("{what}: {error}"))
     }
+
+    /// A falha de I/O ao ler o arquivo `path`, que o próprio caminho ajuda a explicar: a
+    /// pasta solta na janela, e o arquivo cuja unidade inteira está fora do ar.
+    pub fn reading(path: &Path, error: &io::Error) -> Self {
+        let code = match io_code(error) {
+            // O Windows recusa abrir uma pasta com "acesso negado".
+            _ if path.is_dir() => IpcErrorCode::IsAFolder,
+            IpcErrorCode::FileNotFound if !volume_answers(path) => IpcErrorCode::LocationUnavailable,
+            code => code,
+        };
+        Self::new(code, format!("reading {}: {error}", path.display()))
+    }
+}
+
+fn io_code(error: &io::Error) -> IpcErrorCode {
+    let from_windows = if cfg!(windows) {
+        error.raw_os_error().and_then(windows_code)
+    } else {
+        None
+    };
+    from_windows.unwrap_or_else(|| kind_code(error.kind()))
+}
+
+const fn kind_code(kind: io::ErrorKind) -> IpcErrorCode {
+    match kind {
+        io::ErrorKind::NotFound => IpcErrorCode::FileNotFound,
+        io::ErrorKind::PermissionDenied => IpcErrorCode::AccessDenied,
+        io::ErrorKind::ResourceBusy => IpcErrorCode::FileInUse,
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => IpcErrorCode::DiskFull,
+        io::ErrorKind::ReadOnlyFilesystem => IpcErrorCode::ReadOnlyLocation,
+        io::ErrorKind::IsADirectory => IpcErrorCode::IsAFolder,
+        io::ErrorKind::HostUnreachable
+        | io::ErrorKind::NetworkUnreachable
+        | io::ErrorKind::NetworkDown
+        | io::ErrorKind::TimedOut => IpcErrorCode::LocationUnavailable,
+        _ => IpcErrorCode::Io,
+    }
+}
+
+/// Os códigos do Windows que a `std` não separa: ou caem em "outro", ou — os de rede e de
+/// unidade — viram "não encontrado", que diria ao usuário que o arquivo sumiu.
+const fn windows_code(raw: i32) -> Option<IpcErrorCode> {
+    match raw {
+        // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, ERROR_CLOUD_FILE_IN_USE.
+        32 | 33 | 391 => Some(IpcErrorCode::FileInUse),
+        // ERROR_INVALID_DRIVE, ERROR_NOT_READY, ERROR_DEVICE_NOT_CONNECTED.
+        15 | 21 | 1167
+        // ERROR_REM_NOT_LIST, ERROR_BAD_NETPATH, ERROR_NETWORK_BUSY, ERROR_DEV_NOT_EXIST,
+        // ERROR_UNEXP_NET_ERR, ERROR_NETNAME_DELETED, ERROR_BAD_NET_NAME.
+        | 51 | 53 | 54 | 55 | 59 | 64 | 67
+        // ERROR_CONNECTION_UNAVAIL, ERROR_NO_NET_OR_BAD_PATH, ERROR_NO_NETWORK.
+        | 1201 | 1203 | 1222
+        // O arquivo do OneDrive que ainda não foi baixado: ERROR_CLOUD_FILE_
+        // PROVIDER_NOT_RUNNING, NETWORK_UNAVAILABLE, PROVIDER_TERMINATED, REQUEST_TIMEOUT.
+        | 362 | 388 | 404 | 426 => Some(IpcErrorCode::LocationUnavailable),
+        _ => None,
+    }
+}
+
+/// Se a raiz de `path` — a unidade `E:\`, o compartilhamento `\\servidor\pasta\` —
+/// responde. Sem ela, "não encontrado" não diz nada sobre o arquivo.
+fn volume_answers(path: &Path) -> bool {
+    path.ancestors()
+        .last()
+        .is_none_or(|root| root.as_os_str().is_empty() || root.exists())
 }
 
 impl From<OpenError> for IpcError {
@@ -144,7 +215,7 @@ mod tests {
 
     use strum::IntoEnumIterator as _;
 
-    use super::{IpcError, IpcErrorCode};
+    use super::{IpcError, IpcErrorCode, windows_code};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -197,6 +268,51 @@ mod tests {
         let code = |kind| IpcError::io("reading x", &io::Error::from(kind)).code;
         assert_eq!(code(io::ErrorKind::NotFound), IpcErrorCode::FileNotFound);
         assert_eq!(code(io::ErrorKind::PermissionDenied), IpcErrorCode::AccessDenied);
+        assert_eq!(code(io::ErrorKind::StorageFull), IpcErrorCode::DiskFull);
+        assert_eq!(code(io::ErrorKind::ReadOnlyFilesystem), IpcErrorCode::ReadOnlyLocation);
+        assert_eq!(
+            code(io::ErrorKind::NetworkUnreachable),
+            IpcErrorCode::LocationUnavailable
+        );
         assert_eq!(code(io::ErrorKind::InvalidData), IpcErrorCode::Io);
+    }
+
+    #[test]
+    fn windows_codes_the_std_hides_are_told_apart() {
+        for (raw, expected) in [
+            (32, Some(IpcErrorCode::FileInUse)),
+            (33, Some(IpcErrorCode::FileInUse)),
+            (21, Some(IpcErrorCode::LocationUnavailable)),
+            (53, Some(IpcErrorCode::LocationUnavailable)),
+            (67, Some(IpcErrorCode::LocationUnavailable)),
+            // ERROR_FILE_NOT_FOUND e ERROR_PATH_NOT_FOUND: quem decide é a raiz do caminho.
+            (2, None),
+            (3, None),
+        ] {
+            assert_eq!(windows_code(raw), expected, "código {raw}");
+        }
+    }
+
+    #[test]
+    fn a_missing_file_a_folder_and_a_missing_drive_are_three_answers() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let not_found = io::Error::from(io::ErrorKind::NotFound);
+        let missing = IpcError::reading(&dir.path().join("sumiu.pdf"), &not_found);
+        assert_eq!(missing.code, IpcErrorCode::FileNotFound);
+
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        let folder = IpcError::reading(dir.path(), &denied);
+        assert_eq!(folder.code, IpcErrorCode::IsAFolder);
+
+        #[cfg(windows)]
+        {
+            let free_drive = ('D'..='Z')
+                .map(|letter| format!("{letter}:\\"))
+                .find(|root| !Path::new(root).exists())
+                .ok_or("todas as letras de unidade estão em uso")?;
+            let gone = IpcError::reading(&Path::new(&free_drive).join("a.pdf"), &not_found);
+            assert_eq!(gone.code, IpcErrorCode::LocationUnavailable);
+        }
+        Ok(())
     }
 }

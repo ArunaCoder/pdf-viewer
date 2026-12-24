@@ -172,13 +172,23 @@ export function errorMessage(code: IpcErrorCode): string {
     case "unknown_attachment":
       return "Este anexo não existe mais no documento.";
     case "file_not_found":
-      return "O arquivo não foi encontrado — ele pode ter sido movido ou apagado.";
+      return "O arquivo não está mais nesta pasta. Ele pode ter sido movido, renomeado ou apagado.";
+    case "location_unavailable":
+      return "A unidade ou a rede onde o arquivo está não responde. Conecte o pendrive, a rede ou a VPN e tente de novo.";
     case "access_denied":
-      return "O Windows negou acesso ao arquivo.";
+      return "O Windows não deu permissão para usar este arquivo ou pasta. Escolha outra pasta ou peça acesso a quem administra o computador.";
+    case "file_in_use":
+      return "O arquivo está em uso por outro programa. Feche-o lá e tente de novo.";
+    case "disk_full":
+      return "Não há espaço livre no disco. Libere espaço ou escolha outro lugar para salvar.";
+    case "read_only_location":
+      return "Este disco ou pasta não aceita gravação. Escolha outro lugar para salvar.";
+    case "is_a_folder":
+      return "Isto é uma pasta. Abra ou arraste os arquivos PDF que estão dentro dela.";
     case "io":
-      return "Não foi possível ler ou gravar o arquivo.";
+      return "Não foi possível ler ou gravar o arquivo. Tente de novo; se continuar, copie-o para outra pasta e use a cópia.";
     case "not_a_pdf":
-      return "O arquivo não é um PDF.";
+      return "O arquivo não é um PDF, apesar do nome. Confira se o download terminou ou peça o arquivo de novo.";
     case "document_too_large":
       return "O PDF é grande demais para abrir (limite de 1 GB).";
     case "password_required":
@@ -206,7 +216,7 @@ export function errorMessage(code: IpcErrorCode): string {
     case "unknown_recent":
       return "Este item não está mais na lista de recentes.";
     case "internal":
-      return "Ocorreu um erro interno no visualizador.";
+      return "Ocorreu um erro interno no visualizador. Tente de novo; se continuar, feche e abra o programa.";
     default:
       return unhandled(code);
   }
