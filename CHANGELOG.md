@@ -10,7 +10,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Impressão com escolha de páginas, folha e ajuste, com o que foi preenchido no papel.
 - Extrair páginas para um PDF novo e juntar vários PDFs num só, sem mudar os originais.
 - O app lembra onde a leitura de cada documento parou, as abas e o lugar da janela. Com "Lembrar os documentos abertos" desligado, ele não guarda quais foram abertos, nem quando fecha para se atualizar: as abas não voltam, e a pergunta avisa antes.
-- Assinaturas digitais: aviso de documento assinado e lista do que cada assinatura abrange.
+- Assinaturas digitais: aviso de documento assinado e conferência de cada assinatura, que diz se o conteúdo é o que foi assinado, de quem é o certificado e se algo entrou no arquivo depois. Ela não usa a rede, e não diz se um certificado foi cancelado.
 - Prévia de documentos `.docx` e `.odt` anexados, com a numeração das cláusulas e o aviso do que não aparece.
 - Links mostram para onde levam antes de abrir.
 - Configurações, lista de atalhos e tela Sobre, com o diagnóstico para copiar quando algo dá errado.

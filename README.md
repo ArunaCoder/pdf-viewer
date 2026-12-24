@@ -12,7 +12,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Continua de onde parou**: cada documento volta à página, ao zoom e aos modos em que foi deixado, e o app reabre as abas e a janela como estavam. Se ele não fechou direito da última vez, pergunta antes de reabrir. Tudo fica só no computador. O que diz respeito aos documentos pode ser desligado nas Configurações, e some com "Limpar", nos recentes, ou "Apagar", nas Configurações.
 - **Links de fora** mostram o destino e só abrem depois de uma pergunta, que avisa quando o texto do link mostra outro endereço. Um site pode ser liberado, e a liberação, desfeita nas Configurações.
 - **Formulários**: preencher e **salvar no próprio arquivo** ou numa cópia. O original só é trocado depois de o novo estar inteiro no disco, e nunca por cima do que outro programa gravou no meio-tempo; fechar a aba ou a janela com alterações pergunta antes.
-- **Assinaturas digitais**: aviso de documento assinado e lista com nome, data, motivo, local e o que cada assinatura abrange — se o documento foi alterado depois dela. A **validade não é conferida**, e o app diz isso.
+- **Assinaturas digitais**: aviso de documento assinado e, a pedido, a **conferência** de cada assinatura, em três respostas separadas: se o conteúdo é o que foi assinado, de quem é o certificado e se o Windows reconhece quem o emitiu, e o que entrou no arquivo depois dela. O que não dá para conferir se diz assim, com o motivo. A conferência não usa a rede, e por isso não diz se o certificado foi cancelado; carimbos de tempo não são conferidos, e a data é a que o arquivo declara. As assinaturas do gov.br e parte das da ICP-Brasil aparecem com o conteúdo conferido e o emissor não reconhecido, porque o Windows não traz as raízes delas.
 - **PDF protegido** por senha (a mesma senha libera a leitura dos anexos).
 - **Anexos**, pelos três caminhos do formato — árvore `EmbeddedFiles`, arquivos associados `/AF` (PDF/A-3, PDF 2.0) e anotações de clipe nas páginas:
   - lista com tipo, tamanho, datas, descrição, página de origem e relação PDF/A-3;
@@ -54,10 +54,12 @@ crates/pdf-attachments/   núcleo puro (sem Tauri, sem disco): lê, classifica e
   tests/                  PDFs montados em memória para cada caso, mais um acervo de outros produtores em corpus/
   examples/sample_pdf.rs  gera um PDF de amostra com anexos de todos os tipos
 crates/office-preview/    núcleo puro: lê .docx e .odt como entrada hostil e devolve blocos com tipo
+crates/signature-check/   confere as assinaturas: as regras são daqui, e a conta e a cadeia de certificados, do Windows
+  samples/                PDFs assinados com certificados de teste, gerados por apps/viewer/scripts/signed-samples.ts
 apps/viewer/              o app
   src/                    webview TypeScript (pdf.js, que também monta os PDFs novos), design system em styles/
   e2e/                    testes de interface: o webview compilado no navegador, com o Rust simulado
-  scripts/                licenças de terceiros, prova do instalador e notas de lançamento
+  scripts/                licenças de terceiros, prova do instalador, notas de lançamento e PDFs assinados de teste
   src-tauri/              casca Rust: comandos IPC, documentos, preferências, recentes, escrita segura
     installer/            textos e registro no Windows do instalador NSIS
 ```
