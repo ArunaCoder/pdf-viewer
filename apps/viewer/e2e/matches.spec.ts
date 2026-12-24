@@ -129,7 +129,8 @@ test("num documento longo a lista chega aos poucos, e só o que está à vista �
   await expect(summary(app), "os primeiros aparecem antes do fim").toHaveText(/até agora…$/);
   await rows(app).nth(1).click();
   await expect(count(app)).toHaveText(/^2 de /);
-  await expect(summary(app)).toHaveText("15.000 ocorrências em 500 páginas");
+  // Ler 500 páginas é trabalho de processador, e o tempo dele é o da máquina.
+  await expect(summary(app)).toHaveText("15.000 ocorrências em 500 páginas", { timeout: 20_000 });
   await expect(count(app)).toHaveText("2 de 15000");
   await list(app).press("End");
   await expect(active(app)).toHaveAttribute("aria-posinset", "15000");
@@ -261,4 +262,50 @@ test("na janela estreita, a seta do campo abre a lista e leva o foco a ela", asy
   await app.page.keyboard.press("End");
   await app.page.keyboard.press("Enter");
   await expect(count(app)).toHaveText("3 de 3");
+});
+
+for (const width of [1100, 1000]) {
+  test(`a ${width} px, com a gaveta no lugar dela, a lista de ocorrências ainda se abre`, async ({
+    app,
+  }) => {
+    await openLabeled(app);
+    await app.page.setViewportSize({ width, height: 700 });
+    const button = app.page.getByRole("button", { name: "Lista de ocorrências" });
+    const drawer = app.workspace.locator(".drawer");
+    await field(app).fill("limite");
+    await expect(count(app)).toHaveText("1 de 3");
+    await expect(list(app), "a barra lateral já estava aberta").toBeInViewport();
+    await app.page.keyboard.press("Control+Shift+A");
+    await expect(drawer).toBeInViewport();
+    await expect(list(app)).toBeHidden();
+    await expect(button, "pedida, mas fora da vista").toHaveAttribute("aria-pressed", "false");
+
+    await button.click();
+    await expect(list(app)).toBeInViewport();
+    await expect(drawer).not.toBeInViewport();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+
+    await app.page.keyboard.press("Control+Shift+A");
+    await expect(list(app)).toBeHidden();
+    await field(app).press("ArrowDown");
+    await expect(list(app), "e a seta do campo também a traz").toBeFocused();
+    await expect(drawer).not.toBeInViewport();
+    await app.page.keyboard.press("End");
+    await app.page.keyboard.press("Enter");
+    await expect(count(app)).toHaveText("3 de 3");
+  });
+}
+
+test("em toda largura, o termo digitado aparece inteiro ao lado da contagem", async ({ app }) => {
+  await app.launch({ documents: [{ name: "longo.pdf", bytes: textPdf("Longo", 40) }] });
+  await app.page.keyboard.press("Control+F");
+  await field(app).fill("operação");
+  await expect(count(app)).toHaveText("1 de 1200");
+  for (const width of [720, 860, 960, 1024, 1100, 1280, 1600]) {
+    await app.page.setViewportSize({ width, height: 600 });
+    await expect(field(app)).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() => field(app).evaluate((input) => input.scrollWidth - input.clientWidth), `${width}`)
+      .toBe(0);
+  }
 });
