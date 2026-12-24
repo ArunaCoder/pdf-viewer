@@ -606,10 +606,14 @@ export class ViewerApp {
     return this.page.locator(".workspace.active");
   }
 
-  /** Espera a primeira página da aba ativa ter sido desenhada. */
+  /**
+   * Espera a primeira página da aba ativa ter sido desenhada. Não é um `expect`: a cada
+   * tentativa que falha, ele descreve a página inteira, e num documento de mil páginas a
+   * descrição, repetida, atrasa a própria abertura.
+   */
   async waitForPage(): Promise<void> {
     try {
-      await expect(this.workspace.locator(".page canvas").first()).toBeVisible();
+      await this.workspace.locator(".page canvas").first().waitFor({ timeout: 5_000 });
     } catch (error) {
       const state = { ...(await this.page.evaluate(pageState)), console: this.messages };
       throw new Error(`a primeira página não apareceu: ${JSON.stringify(state)}`, { cause: error });
