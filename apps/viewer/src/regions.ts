@@ -31,9 +31,11 @@ function entryOf(area: HTMLElement): HTMLElement | null {
 
 /** Leva o foco à próxima área visível da janela, ou à anterior, dando a volta nas pontas. */
 export function focusNextArea(root: HTMLElement, delta: 1 | -1): void {
-  const areas = AREAS.flatMap((selector) => [
-    ...root.querySelectorAll<HTMLElement>(selector),
-  ]).filter((area) => isShown(area) && entryOf(area) !== null);
+  const areas = [
+    ...AREAS.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]),
+    // Os avisos ficam fora da raiz, à frente de tudo.
+    ...document.querySelectorAll<HTMLElement>(".toast-stack"),
+  ].filter((area) => isShown(area) && entryOf(area) !== null);
   if (areas.length === 0) return;
   const current = areas.findIndex((area) => area.contains(document.activeElement));
   const start = current < 0 ? (delta > 0 ? -1 : 0) : current;

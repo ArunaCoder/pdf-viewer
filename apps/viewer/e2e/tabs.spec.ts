@@ -112,6 +112,24 @@ test("fechar pelo teclado uma aba que não é a ativa deixa o foco na faixa de a
   await expect(app.tab("segundo.pdf")).toBeFocused();
 });
 
+test("o menu aberto não sobrevive à troca de aba", async ({ app }) => {
+  await app.launch({
+    documents: [
+      { name: "um.pdf", bytes: textPdf("Um", 2) },
+      { name: "dois.pdf", bytes: textPdf("Dois", 2) },
+    ],
+  });
+  const more = app.page.getByRole("button", { name: "Mais opções" });
+  await more.click();
+  await expect(app.page.getByRole("menu")).toBeVisible();
+  await more.click();
+  await expect(app.page.getByRole("menu"), "o botão fecha o que abriu").toHaveCount(0);
+  await more.click();
+  await app.page.keyboard.press("Control+Tab");
+  await expect(app.page.locator(".tab.active")).toContainText("um.pdf");
+  await expect(app.page.getByRole("menu")).toHaveCount(0);
+});
+
 test("fechar o documento no instante em que ele carrega não deixa erro para trás", async ({
   app,
 }) => {

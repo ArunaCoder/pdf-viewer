@@ -148,3 +148,11 @@ test("as setas trocam a seção da barra, e o Tab entra no conteúdo dela", asyn
   await app.page.keyboard.press("Tab");
   await expect(item).toBeFocused();
 });
+
+test("voltar às miniaturas mostra a página em que se está", async ({ app }) => {
+  await app.launch({ documents: [{ name: "longo.pdf", bytes: textPdf("Longo", 80) }] });
+  await app.page.getByRole("tab", { name: "Sumário" }).click();
+  await goToPage(app, 60);
+  await app.page.getByRole("tab", { name: "Páginas" }).click();
+  await expect(thumb(app, 60)).toBeInViewport();
+});

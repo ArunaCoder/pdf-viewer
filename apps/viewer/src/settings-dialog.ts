@@ -55,7 +55,9 @@ export function showSettings(historyErased: () => void, updates: Updates | null)
       toggle("reading", "sidebar", "Mostrar o painel lateral", {
         hint: "Numa janela estreita ele começa fechado.",
       }),
-      toggle("reading", "nightMode", "Leitura noturna", { hint: "Inverte as cores das páginas." }),
+      toggle("reading", "nightMode", "Leitura noturna", {
+        hint: "Letra clara em papel escuro. As fotografias ficam como são, e a impressão não muda.",
+      }),
     ]),
     section("Anexos", null, [
       toggle("attachments", "notice", "Avisar quando o documento tem anexos"),

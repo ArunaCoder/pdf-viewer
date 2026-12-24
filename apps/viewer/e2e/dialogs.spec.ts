@@ -125,6 +125,18 @@ function coveredByToast(app: ViewerApp): Promise<string[]> {
   });
 }
 
+test("o aviso curto cobre só o que precisa da página, encostado no canto", async ({ app }) => {
+  await app.launch({ documents: [{ name: "contrato.pdf", bytes: textPdf("Contrato", 3) }] });
+  const { page } = app;
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.keyboard.press("Control+b");
+  const toast = page.locator(".toast", { hasText: "Página 1 marcada." });
+  await expect(toast).toBeVisible();
+  const box = await toast.boundingBox();
+  expect(box?.width, "bem menos do que a largura máxima, de 420").toBeLessThan(360);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeCloseTo(1000 - 16, 0);
+});
+
 test("na janela pequena, o aviso não cobre os botões do diálogo", async ({ app }) => {
   const listed = listing({ attachments: [attachment()] });
   await app.launch({

@@ -143,10 +143,16 @@ export class FullScreen {
   /** Durante a apresentação o teclado é dela. Devolve se ela ficou com a tecla. */
   takesKey(event: KeyboardEvent, combo: string): boolean {
     if (!this.presenting || hasLayer()) return false;
+    const command = commandOf(combo);
+    // Sem as barras, o que há além da página são os avisos.
+    if (command === "nextArea" || command === "previousArea") return false;
+    const focused = document.activeElement?.closest(CONTROLS);
+    // Enter num link da página o segue; num aviso, Enter e espaço são do botão.
+    if (focused && (combo === "enter" || (combo === "space" && !this.shell.contains(focused)))) {
+      return true;
+    }
     const action = presentationAction(combo);
-    // Enter num link da página o segue.
-    if (combo === "enter" && document.activeElement?.closest(CONTROLS)) return true;
-    if (action || commandOf(combo) || BLOCKED_KEYS.has(combo)) event.preventDefault();
+    if (action || command || BLOCKED_KEYS.has(combo)) event.preventDefault();
     if (action === "leave") this.leave();
     else if (action) this.turn(action);
     return true;

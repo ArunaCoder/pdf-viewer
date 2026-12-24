@@ -133,6 +133,7 @@
 }
 
 .shell.presenting .textLayer .highlight {
+  outline: none;
   background: transparent;
 }
 

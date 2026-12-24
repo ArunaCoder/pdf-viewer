@@ -191,8 +191,18 @@
 }
 
 .viewer-container .textLayer .highlight {
-  --highlight-bg-color: rgb(168 85 247 / 0.32);
-  --highlight-selected-bg-color: rgb(217 70 239 / 0.62);
+  --highlight-bg-color: var(--match);
+  --highlight-selected-bg-color: var(--match-current);
+}
+
+/* É o contorno que distingue a ocorrência atual: o fundo que bastasse apagaria a palavra. */
+.viewer-container .textLayer .highlight.selected {
+  outline: 2px solid var(--match-ring);
+}
+
+/* A caixa de lista não traz a cor da letra, e a do app pode ser clara. */
+.viewer-container .annotationLayer select {
+  color: var(--paper-text);
 }
 
 /* O balão do comentário: a cor de fundo vem da anotação, sempre clara; por isso o texto usa a

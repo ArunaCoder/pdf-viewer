@@ -8,6 +8,12 @@ export interface OutlineItem {
   title: string;
   dest: unknown;
   url: string | null;
+  /** O endereço como o documento o traz: sem `url`, é outro arquivo ou um tipo que não se abre. */
+  unsafeUrl?: string | undefined;
+  /** Um comando do leitor, como "ir à última página" ou "imprimir". */
+  action?: string | null;
+  /** O arquivo anexado a que o item leva. */
+  attachment?: unknown;
   bold?: boolean;
   italic?: boolean;
   /** Negativo quando o documento pede o item fechado. */

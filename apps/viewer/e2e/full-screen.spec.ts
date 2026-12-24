@@ -324,6 +324,31 @@ test.describe("apresentação", () => {
     await expect(shell(app)).not.toHaveClass(/immersive/);
   });
 
+  test("a busca não marca a página que se apresenta, e o F6 alcança um aviso", async ({ app }) => {
+    await app.launch({ documents: slides, failures: { export_text: "overwrites_source" } });
+    const { page } = app;
+    await page.keyboard.press("Control+f");
+    await page.keyboard.type("Slide");
+    const match = app.workspace.locator(".textLayer .highlight.selected").first();
+    await expect(match).toHaveCSS("outline-style", "solid");
+    // Um erro, que espera na tela até ser fechado.
+    await page.keyboard.press("Control+Shift+X");
+    const notice = page.getByRole("alert").locator(".toast:not(.leaving)");
+    await expect(notice).toHaveCount(1);
+
+    await present(app);
+    await expect(match).toHaveCSS("outline-style", "none");
+    await page.keyboard.press("F6");
+    const close = notice.getByRole("button", { name: "Fechar aviso" });
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(notice).toHaveCount(0);
+    await expect(area(app), "o teclado volta à página").toBeFocused();
+    expect((await onScreen(app)).pages, "o espaço fechou o aviso, e só").toEqual(["1"]);
+    await page.keyboard.press("Space");
+    await expect.poll(() => onScreen(app)).toMatchObject({ pages: ["2"] });
+  });
+
   test("o documento que chega no meio encerra a apresentação", async ({ app }) => {
     await app.launch({
       documents: [...slides, { name: "novo.pdf", bytes: textPdf("Novo", 2), later: true }],
