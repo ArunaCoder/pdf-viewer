@@ -24,6 +24,7 @@ import {
   toFailure,
 } from "./ipc";
 import { linkEventBus, Navigation } from "./navigation";
+import { watchPageFailures } from "./page-failures";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import {
   ASSET_OPTIONS,
@@ -242,6 +243,7 @@ export class DocumentView {
       }
       this.pdf = pdf;
       this.saver.attach(pdf);
+      watchPageFailures(pdf, this.viewer, this.eventBus);
       this.viewer.setDocument(pdf);
       // A primeira página ilegível falha aqui, depois de o documento já ter sido aceito.
       this.viewer.pagesPromise?.catch((error: unknown) => {
