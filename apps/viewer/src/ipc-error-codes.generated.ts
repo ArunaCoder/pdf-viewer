@@ -14,6 +14,7 @@ export type IpcErrorCode =
   | "io"
   | "not_a_pdf"
   | "document_too_large"
+  | "too_much_open"
   | "password_required"
   | "wrong_password"
   | "unsupported_encryption"

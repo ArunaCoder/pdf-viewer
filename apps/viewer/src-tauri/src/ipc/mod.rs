@@ -69,8 +69,9 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
 /// Roda `work` numa thread de bloqueio — leitura de arquivo, decifragem, diálogo nativo,
 /// cópia de bytes —, fora da thread da janela e do runtime assíncrono.
 ///
-/// Todo comando passa por aqui: comando síncrono do Tauri roda na thread da janela, e
-/// copiar os bytes de um PDF grande ali congelaria a interface.
+/// Todo comando passa por aqui: comando síncrono do Tauri roda na thread da janela. O que
+/// não se evita é a cópia que o `wry` faz ali, no Windows, da resposta que o comando devolve:
+/// a de um PDF de centenas de megabytes ainda se sente.
 async fn blocking<T, F>(work: F) -> Result<T, IpcError>
 where
     T: Send + 'static,

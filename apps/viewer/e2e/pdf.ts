@@ -1,6 +1,8 @@
 // Um gerador mínimo de PDF para os testes de interface: cada cenário monta o documento de
 // que precisa em memória, sem arquivo binário no repositório e sem dependência nova.
 
+import { deflateSync } from "node:zlib";
+
 import { encryptionTrailer, encryptObjects } from "./encryption";
 
 export interface Rect {
@@ -32,6 +34,8 @@ export interface PageSpec {
   missing?: boolean;
   /** Uma fotografia de página inteira, que não se comprime como texto. */
   photo?: boolean;
+  /** Uma imagem preta de página inteira, de 25.000 pixels de lado, em poucos KB. */
+  hugeImage?: boolean;
 }
 
 export interface OutlineEntry {
@@ -175,6 +179,22 @@ function photo(side: number): string {
   );
 }
 
+/** Uma imagem quadrada, preta, de um bit por pixel: o lado cresce, e o arquivo quase não. */
+function blackImage(side: number): string {
+  const pixels = deflateSync(Buffer.alloc(Math.ceil(side / 8) * side));
+  return stream(
+    pixels.toString("latin1"),
+    `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode`,
+  );
+}
+
+/** A imagem que cobre a página, se ela tem uma, e a entrada dela nos recursos. */
+function background(table: ObjectTable, page: PageSpec): { images: string; painted: boolean } {
+  const picture = page.photo ? photo(400) : page.hugeImage ? blackImage(25_000) : null;
+  if (picture === null) return { images: "", painted: false };
+  return { images: `/XObject << /Photo ${table.add(picture)} 0 R >>`, painted: true };
+}
+
 /** Os bytes do PDF descrito. */
 export function buildPdf(spec: PdfSpec): Buffer {
   const table = new ObjectTable();
@@ -188,12 +208,11 @@ export function buildPdf(spec: PdfSpec): Buffer {
   spec.pages.forEach((page, index) => {
     const own = pageIds[index] ?? 0;
     const [width, height] = page.size ?? A4;
-    const image = page.photo ? table.add(photo(400)) : null;
     const text = pageContent(page.lines ?? [], height);
+    const { images, painted } = background(table, page);
     const content = table.add(
-      stream(image === null ? text : `q ${width} 0 0 ${height} 0 0 cm /Photo Do Q\n${text}`),
+      stream(painted ? `q ${width} 0 0 ${height} 0 0 cm /Photo Do Q\n${text}` : text),
     );
-    const images = image === null ? "" : `/XObject << /Photo ${image} 0 R >>`;
     const fields = (page.fields ?? []).map((field) => table.add(fieldBody(field, own)));
     fieldIds.push(...fields);
     const annotations = [

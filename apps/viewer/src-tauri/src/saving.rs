@@ -255,7 +255,7 @@ mod tests {
         } = opened()?;
         assert_eq!(save_original(&documents, id, EDITED.to_vec())?, path);
         assert_eq!(fs::read(&path)?, EDITED);
-        assert_eq!(documents.get(id)?.bytes.as_ref(), EDITED);
+        assert_eq!(*documents.get(id)?.bytes, EDITED);
         assert_eq!(files_in(dir.path())?, ["requerimento.pdf"], "nenhum temporário ficou");
 
         // O pdf.js continua com o documento como foi aberto: a segunda gravação também parte
@@ -354,11 +354,7 @@ mod tests {
             Some(IpcErrorCode::FileChanged)
         );
         assert_eq!(fs::read(&path)?, changed.as_bytes());
-        assert_eq!(
-            documents.get(id)?.bytes.as_ref(),
-            ORIGINAL,
-            "o documento aberto não mudou"
-        );
+        assert_eq!(*documents.get(id)?.bytes, ORIGINAL, "o documento aberto não mudou");
         assert_eq!(files_in(dir.path())?, ["requerimento.pdf"]);
 
         // A saída que a interface oferece continua aberta.
@@ -435,7 +431,7 @@ mod tests {
         save_copy(&documents, id, &same_file, EDITED.to_vec())?;
         assert_eq!(fs::read(&path)?, EDITED);
         assert_eq!(
-            documents.get(id)?.bytes.as_ref(),
+            *documents.get(id)?.bytes,
             EDITED,
             "senão a próxima gravação acusaria o arquivo de ter mudado"
         );

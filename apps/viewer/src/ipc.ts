@@ -322,6 +322,8 @@ export function errorMessage(code: IpcErrorCode): string {
       return "O arquivo não é um PDF, apesar do nome. Confira se o download terminou ou peça o arquivo de novo.";
     case "document_too_large":
       return "O PDF passa do limite de 1 GB do visualizador.";
+    case "too_much_open":
+      return "Os PDFs abertos já ocupam quase todos os 2 GB que o visualizador usa. Feche algum e tente de novo.";
     case "password_required":
       return "O PDF é protegido por senha.";
     case "wrong_password":

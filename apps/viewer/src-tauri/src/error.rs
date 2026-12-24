@@ -48,6 +48,8 @@ pub enum IpcErrorCode {
     NotAPdf,
     /// O PDF passa do tamanho que o visualizador carrega na memória.
     DocumentTooLarge,
+    /// O PDF cabe sozinho, mas não ao lado do que já está aberto.
+    TooMuchOpen,
     /// O PDF pede senha para ler os anexos.
     PasswordRequired,
     /// A senha não abre o PDF.

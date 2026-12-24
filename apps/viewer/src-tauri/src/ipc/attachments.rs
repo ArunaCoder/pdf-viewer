@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pdf_attachments::file_name::SafeFileName;
-use pdf_attachments::kind::{OpenVerdict, open_verdict};
+use pdf_attachments::kind::{FileKind, OpenVerdict, open_verdict};
 use pdf_attachments::{Attachment, AttachmentId, AttachmentIndex, ExtractLimits, Extracted, Integrity};
 use tauri::ipc::Response;
 use tauri::{AppHandle, Runtime};
@@ -15,7 +15,7 @@ use super::dto::{
     AttachmentListing, DocumentInfo, DocumentPreviewDto, IntegrityDto, OpenFailure, SavedAttachment, SavedBatch,
 };
 use super::{blocking, file_dialog, state_of};
-use crate::documents::{DocumentId, MAX_DOCUMENT_BYTES, OpenDocument};
+use crate::documents::{DocumentId, OpenDocument};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::fs_ops::{Downloaded, write_downloaded, write_new};
 
@@ -44,7 +44,12 @@ pub async fn list_attachments<R: Runtime>(
     .await
 }
 
-/// Os bytes do anexo para a prévia dentro do app.
+/// Quanto de um anexo de texto vai para a prévia. Ela mostra 400 mil caracteres
+/// (`MAX_PREVIEW_CHARS`, em `attachments.ts`), e isto passa deles em qualquer codificação,
+/// que é como o webview sabe que há mais.
+const MAX_TEXT_PREVIEW_BYTES: usize = 1_600_000;
+
+/// Os bytes do anexo para a prévia dentro do app; de um texto longo, só o começo.
 #[tauri::command]
 pub async fn attachment_bytes<R: Runtime>(
     document_id: DocumentId,
@@ -53,10 +58,28 @@ pub async fn attachment_bytes<R: Runtime>(
 ) -> Result<Response, IpcError> {
     blocking(move || {
         let document = state_of(&app).documents.get(document_id)?;
-        let (_, extracted) = extract(&document, attachment_id, MAX_PREVIEW_BYTES)?;
-        Ok(Response::new(extracted.bytes))
+        let (attachment, extracted) = extract(&document, attachment_id, MAX_PREVIEW_BYTES)?;
+        let mut bytes = extracted.bytes;
+        if attachment.kind() == FileKind::Text {
+            cut_text(&mut bytes, MAX_TEXT_PREVIEW_BYTES);
+        }
+        Ok(Response::new(bytes))
     })
     .await
+}
+
+/// Corta o texto em `limit` bytes sem partir um caractere: o webview toma por Windows-1252 o
+/// que não é UTF-8 até o fim.
+fn cut_text(bytes: &mut Vec<u8>, limit: usize) {
+    if bytes.len() <= limit {
+        return;
+    }
+    bytes.truncate(limit);
+    let whole = match std::str::from_utf8(bytes) {
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        _ => bytes.len(),
+    };
+    bytes.truncate(whole);
 }
 
 /// A prévia de leitura do anexo `.docx` ou `.odt`.
@@ -91,6 +114,9 @@ pub async fn verify_attachment<R: Runtime>(
 ) -> Result<IntegrityDto, IpcError> {
     blocking(move || {
         let document = state_of(&app).documents.get(document_id)?;
+        if let Some(integrity) = document.checked(AttachmentId::new(attachment_id)) {
+            return Ok(integrity.into());
+        }
         let (_, extracted) = extract(&document, attachment_id, ExtractLimits::default().max_bytes)?;
         Ok(extracted.integrity.into())
     })
@@ -107,7 +133,9 @@ pub async fn open_attachment_as_document<R: Runtime>(
     blocking(move || {
         let state = state_of(&app);
         let document = state.documents.get(document_id)?;
-        let (attachment, extracted) = extract(&document, attachment_id, MAX_DOCUMENT_BYTES)?;
+        // O teto de extrair, e não o de um arquivo aberto do disco: aqui os bytes ainda não
+        // existem, e quem diz quantos são é o PDF.
+        let (attachment, extracted) = extract(&document, attachment_id, ExtractLimits::default().max_bytes)?;
         let opened = state
             .documents
             .open_attachment(attachment.name, document_id, attachment.id, extracted.bytes)?;
@@ -315,7 +343,7 @@ fn find(index: &AttachmentIndex, attachment_id: u32) -> Result<&Attachment, IpcE
 fn extract(document: &OpenDocument, attachment_id: u32, max_bytes: u64) -> Result<(Attachment, Extracted), IpcError> {
     let index = read_index(document)?;
     let attachment = find(&index, attachment_id)?.clone();
-    let extracted = index.extract(document.opened_bytes(), attachment.id, ExtractLimits { max_bytes })?;
+    let extracted = document.extract(&index, attachment.id, ExtractLimits { max_bytes })?;
     Ok((attachment, extracted))
 }
 
@@ -337,10 +365,11 @@ mod tests {
     use std::path::Path;
 
     use lopdf::{Document, Object, Stream, StringFormat, dictionary};
-    use pdf_attachments::AttachmentIndex;
     use pdf_attachments::file_name::safe_file_name;
+    use pdf_attachments::{AttachmentId, AttachmentIndex};
 
-    use super::{authorize_open, save_all_into};
+    use super::{authorize_open, cut_text, extract, save_all_into};
+    use crate::documents::Documents;
     use crate::error::IpcErrorCode;
 
     type TestResult = Result<(), Box<dyn Error>>;
@@ -383,6 +412,35 @@ mod tests {
         saved.retain(|name| !name.ends_with(":Zone.Identifier"));
         saved.sort();
         Ok(saved)
+    }
+
+    #[test]
+    fn a_long_text_is_cut_between_characters() {
+        let cut = |text: &[u8], limit| {
+            let mut bytes = text.to_vec();
+            cut_text(&mut bytes, limit);
+            bytes
+        };
+        assert_eq!(cut("ação".as_bytes(), 6), "ação".as_bytes(), "o que cabe fica inteiro");
+        assert_eq!(cut("ação".as_bytes(), 4), "aç".as_bytes());
+        assert_eq!(
+            cut(b"a\xe7\xe3o longo", 3),
+            b"a\xe7\xe3",
+            "em Windows-1252 todo corte é inteiro"
+        );
+    }
+
+    #[test]
+    fn an_extracted_attachment_is_already_checked() -> TestResult {
+        let pdf = pdf_with(&[("nota.xml", b"<nota/>")])?;
+        let documents = Documents::default();
+        let document = documents.open_attachment("a.pdf".to_owned(), 0, AttachmentId::new(0), pdf)?;
+        let id = AttachmentId::new(0);
+        assert_eq!(document.checked(id), None);
+        document.attachments(None)?;
+        let (_, extracted) = extract(&document, 0, 1024)?;
+        assert_eq!(document.checked(id), Some(extracted.integrity));
+        Ok(())
     }
 
     #[test]

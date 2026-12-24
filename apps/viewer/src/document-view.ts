@@ -24,10 +24,10 @@ import {
 import { linkEventBus, Navigation } from "./navigation";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import {
-  ASSET_OPTIONS,
   createL10n,
   type EventBus,
   IMAGE_RESOURCES_PATH,
+  OPEN_OPTIONS,
   type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
   type PDFLinkService,
@@ -208,7 +208,7 @@ export class DocumentView {
     try {
       const bytes = await documentBytes(this.info.id);
       if (this.destroyed) return;
-      const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes), ...ASSET_OPTIONS });
+      const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes), ...OPEN_OPTIONS });
       this.loadingTask = task;
       task.onPassword = (update: (password: string) => void, reason: number) => {
         const retry = reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD;

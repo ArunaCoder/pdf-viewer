@@ -43,7 +43,10 @@ import {
 } from "./ipc";
 import { button, modal, toast, withProgress } from "./ui";
 
-/** O teto do texto exibido na prévia; o resto do arquivo fica para salvar. */
+/**
+ * O teto do texto exibido na prévia; o resto do arquivo fica para salvar. O Rust manda um pouco
+ * mais que isto (`MAX_TEXT_PREVIEW_BYTES`).
+ */
 const MAX_PREVIEW_CHARS = 400_000;
 
 const KIND_ICONS: Record<AttachmentKind, IconName> = {
@@ -464,8 +467,8 @@ class AttachmentPreview {
         : button({ label: "Fechar", variant: "primary", onClick: close }),
     );
     void closed.then(() => this.release());
-    void this.fillStage(stage);
-    void this.checkIntegrity(integrity);
+    // Nesta ordem: mostrar já confere, e pedir os dois juntos extrairia o anexo duas vezes.
+    void this.fillStage(stage).then(() => this.checkIntegrity(integrity));
   }
 
   private details(): HTMLElement {
