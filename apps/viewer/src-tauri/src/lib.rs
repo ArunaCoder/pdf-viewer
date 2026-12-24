@@ -31,6 +31,7 @@ mod opened_copies;
 mod recent;
 mod saving;
 mod state;
+mod stored_json;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

@@ -1,18 +1,14 @@
 //! Os PDFs abertos recentemente, guardados em `recent.json` no diretório de configuração.
 //!
-//! O arquivo é do app, mas mora no disco do usuário e pode chegar corrompido (gravação
-//! interrompida pela energia, edição à mão). A leitura é pelo schema: arquivo que não o
-//! cumpre não derruba o app — vira lista vazia, e o arquivo ruim é preservado ao lado com
-//! sufixo `.corrupt` em vez de sobrescrito na próxima gravação.
+//! A leitura é pelo schema: arquivo que não o cumpre vira lista vazia (`stored_json.rs`).
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::file_version::same_path;
-use crate::fs_ops::write_replacing;
+use crate::stored_json;
 
 /// Quantos recentes a lista guarda.
 const MAX_ENTRIES: usize = 12;
@@ -127,7 +123,8 @@ impl RecentFiles {
     fn loaded(&mut self) -> &mut Vec<RecentItem> {
         let (file, next_id) = (&self.file, &mut self.next_id);
         self.items.get_or_insert_with(|| {
-            read(file)
+            stored_json::read(file, parse)
+                .unwrap_or_default()
                 .into_iter()
                 .map(|entry| {
                     let id = *next_id;
@@ -140,32 +137,11 @@ impl RecentFiles {
 
     fn save(&mut self) -> io::Result<()> {
         let entries = self.loaded().iter().map(|item| item.entry.clone()).collect();
-        if let Some(dir) = self.file.parent() {
-            fs::create_dir_all(dir)?;
-        }
         let stored = Stored {
             version: SCHEMA_VERSION,
             entries,
         };
-        let mut bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
-        bytes.push(b'\n');
-        write_replacing(&self.file, &bytes)
-    }
-}
-
-/// Lê a lista de `file`; ausente ou inválido, ela começa vazia.
-fn read(file: &Path) -> Vec<RecentEntry> {
-    match fs::read(file) {
-        Ok(bytes) => parse(&bytes).unwrap_or_else(|reason| {
-            log::warn!("discarding the recent files list {}: {reason}", file.display());
-            preserve_corrupt(file);
-            Vec::new()
-        }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => {
-            log::warn!("could not read the recent files list {}: {error}", file.display());
-            Vec::new()
-        }
+        stored_json::write(&self.file, &stored)
     }
 }
 
@@ -177,14 +153,6 @@ fn parse(bytes: &[u8]) -> Result<Vec<RecentEntry>, String> {
     let mut entries = stored.entries;
     entries.truncate(MAX_ENTRIES);
     Ok(entries)
-}
-
-fn preserve_corrupt(file: &Path) {
-    let mut corrupt = file.as_os_str().to_owned();
-    corrupt.push(".corrupt");
-    if let Err(error) = fs::rename(file, &corrupt) {
-        log::warn!("could not set aside the corrupt list {}: {error}", file.display());
-    }
 }
 
 #[cfg(test)]
