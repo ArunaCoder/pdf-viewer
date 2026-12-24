@@ -193,6 +193,7 @@ export class App {
       openDocument: (opened) => this.add(opened, true),
       changed: (changed) => this.changed(changed),
       close: (closing) => void this.close(closing),
+      activate: (chosen) => this.activate(chosen),
     });
     this.views.splice(index, 0, view);
     this.stage.append(view.root);

@@ -78,6 +78,8 @@ export interface DocumentHost {
   openDocument(info: DocumentInfo): void;
   changed(view: DocumentView): void;
   close(view: DocumentView): void;
+  /** Traz a aba para a frente. */
+  activate(view: DocumentView): void;
 }
 
 export class DocumentView {
@@ -326,7 +328,10 @@ export class DocumentView {
           `${this.info.name} tem ${count === 1 ? "1 anexo" : `${count} anexos`}.`,
           {
             label: "Ver anexos",
-            run: () => this.setDrawer(true),
+            run: () => {
+              this.host.activate(this);
+              this.setDrawer(true);
+            },
           },
         );
       }

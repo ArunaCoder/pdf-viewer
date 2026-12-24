@@ -148,6 +148,25 @@ test("o convite para ver os anexos sai quando a gaveta abre ou a aba fecha", asy
   await expect(notice).toHaveCount(0, { timeout: 2000 });
 });
 
+test("o convite de um documento que está atrás o traz para a frente, com a gaveta", async ({
+  app,
+}) => {
+  await app.launch({
+    documents: [
+      {
+        name: "com-anexo.pdf",
+        bytes: textPdf("Um", 2),
+        listing: listing({ attachments: [attachment()] }),
+      },
+      { name: "outro.pdf", bytes: textPdf("Outro", 2) },
+    ],
+  });
+  await expect(app.page.locator(".tab.active")).toContainText("outro.pdf");
+  await app.page.getByRole("button", { name: "Ver anexos" }).click();
+  await expect(app.page.locator(".tab.active")).toContainText("com-anexo.pdf");
+  await expect(app.workspace.getByRole("button", { name: "nota.xml", exact: true })).toBeVisible();
+});
+
 test("Enter em cada botão do anexo faz o que o botão diz", async ({ app }) => {
   await app.launch(ONE_DOCUMENT);
   await app.page.keyboard.press("Control+Shift+A");
