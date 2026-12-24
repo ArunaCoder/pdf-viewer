@@ -1,0 +1,10 @@
+/* ── Leitura noturna ─────────────────────────────────────────────────────── */
+/* Inverte as páginas e as miniaturas, girando o matiz para as imagens manterem as cores. */
+
+.workspace.night .thumb-frame canvas {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+
+.workspace.night .pdfViewer .page canvas {
+  filter: invert(0.92) hue-rotate(180deg) brightness(0.95) contrast(0.92);
+}

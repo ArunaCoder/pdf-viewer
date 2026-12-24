@@ -1,6 +1,6 @@
 /*
  * Design system "Violeta" — os tokens. Todo valor de cor, raio, sombra e movimento do app
- * sai daqui; os componentes (app.css) só os consomem.
+ * sai daqui; os componentes só os consomem.
  *
  * O escuro é o tema de origem: o documento é a única superfície clara da tela, e o roxo
  * profundo em volta dele o põe em evidência sem competir com ele. O claro troca as

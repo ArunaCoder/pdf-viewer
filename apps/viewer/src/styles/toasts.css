@@ -1,0 +1,75 @@
+/* ── Toasts ──────────────────────────────────────────────────────────────── */
+
+.toast-stack {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 60;
+  display: grid;
+  gap: var(--space-2);
+  width: min(420px, calc(100vw - 32px));
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 10px 8px 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-lg);
+  animation: slide-in var(--dur-slow) var(--ease-spring);
+}
+
+.toast.leaving {
+  opacity: 0;
+  transform: translateX(16px);
+  transition:
+    opacity var(--dur-med) var(--ease-out),
+    transform var(--dur-med) var(--ease-out);
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+.toast-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 9px;
+}
+
+.toast-info .toast-icon {
+  background: var(--gradient-brand);
+  color: #fff;
+}
+
+.toast-success .toast-icon {
+  background: rgb(52 211 153 / 0.16);
+  color: var(--success);
+}
+
+.toast-error .toast-icon {
+  background: rgb(251 113 133 / 0.16);
+  color: var(--danger);
+}
+
+.toast-warning .toast-icon {
+  background: rgb(251 191 36 / 0.16);
+  color: var(--warning);
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}

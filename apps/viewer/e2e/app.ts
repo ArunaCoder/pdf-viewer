@@ -1,0 +1,187 @@
+// A bancada dos testes de interface: o webview de verdade, compilado, no Chromium, com a
+// CSP de produção e o lado Rust simulado. Os tipos do simulado são os da fronteira
+// (`src/ipc.ts`), e é o `tsc` que acusa quando os dois se afastam.
+
+import { test as base, expect, type Page } from "@playwright/test";
+
+import type { AttachmentListing, DocumentInfo, OpenOutcome, RecentEntry } from "../src/ipc";
+
+export { expect };
+
+/** Um documento que o Rust simulado entrega. */
+export interface FakeDocument {
+  name: string;
+  bytes: Buffer;
+  listing?: AttachmentListing;
+}
+
+export interface LaunchOptions {
+  documents?: FakeDocument[];
+  recent?: RecentEntry[];
+  /** Respostas fixas por comando, que vencem as da bancada. */
+  responses?: Record<string, unknown>;
+  /** Comandos que falham, com o código do erro. */
+  failures?: Record<string, string>;
+}
+
+export interface IpcCall {
+  command: string;
+  args: Record<string, unknown>;
+}
+
+interface MockSetup {
+  outcome: OpenOutcome;
+  listings: Record<number, AttachmentListing>;
+  recent: RecentEntry[];
+  responses: Record<string, unknown>;
+  failures: Record<string, string>;
+}
+
+declare global {
+  interface Window {
+    /** Só existe nos testes: o que o webview pediu ao Rust, na ordem. */
+    ipcCalls: IpcCall[];
+    /** Só existe nos testes: entrega um evento do Rust ao webview. */
+    emitFromRust: (event: string, payload: unknown) => void;
+  }
+}
+
+/** Roda dentro da página, antes do app: por isso não usa nada de fora de si. */
+function installFakeRust(setup: MockSetup): void {
+  type Callback = (message: unknown) => void;
+  const callbacks = new Map<number, Callback>();
+  const listeners = new Map<string, number[]>();
+  let nextCallback = 1;
+  let fullscreen = false;
+  let pending = setup.outcome;
+  window.ipcCalls = [];
+  window.emitFromRust = (event, payload) => {
+    for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
+  };
+  const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
+    take_pending_documents: () => {
+      const outcome = pending;
+      pending = { opened: [], failed: [] };
+      return outcome;
+    },
+    pick_documents: () => ({ opened: [], failed: [] }),
+    recent_documents: () => setup.recent,
+    document_bytes: async ({ documentId }) => {
+      const response = await fetch(`/__document/${String(documentId)}`);
+      return response.arrayBuffer();
+    },
+    list_attachments: ({ documentId }) =>
+      setup.listings[Number(documentId)] ?? { attachments: [], unreadable: [] },
+    attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
+    verify_attachment: () => ({ status: "not_declared" }),
+    save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
+    save_attachment: () => ({ path: "C:\\Documentos\\anexo.xml" }),
+    "plugin:event|listen": ({ event, handler }) => {
+      const name = String(event);
+      listeners.set(name, [...(listeners.get(name) ?? []), Number(handler)]);
+      return handler;
+    },
+    "plugin:window|is_fullscreen": () => fullscreen,
+    "plugin:window|set_fullscreen": ({ value }) => {
+      fullscreen = value === true;
+      return null;
+    },
+  };
+  const invoke = async (command: string, args: Record<string, unknown> = {}): Promise<unknown> => {
+    window.ipcCalls.push({ command, args });
+    const code = setup.failures[command];
+    if (code !== undefined) throw { code, message: "simulated failure" };
+    if (command in setup.responses) return setup.responses[command];
+    return handlers[command]?.(args) ?? null;
+  };
+  Object.assign(window, {
+    __TAURI_INTERNALS__: {
+      metadata: {
+        currentWindow: { label: "main" },
+        currentWebview: { windowLabel: "main", label: "main" },
+      },
+      transformCallback: (callback: Callback) => {
+        const id = nextCallback;
+        nextCallback += 1;
+        callbacks.set(id, callback);
+        return id;
+      },
+      unregisterCallback: (id: number) => callbacks.delete(id),
+      convertFileSrc: (path: string) => path,
+      invoke,
+    },
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => undefined },
+  });
+}
+
+/** O app aberto, com os atalhos que os cenários repetem. */
+export class ViewerApp {
+  /** Erros do webview durante o teste; todo cenário termina conferindo que não houve. */
+  readonly errors: string[] = [];
+
+  constructor(readonly page: Page) {
+    page.on("pageerror", (error) => this.errors.push(error.message));
+  }
+
+  async launch({
+    documents = [],
+    recent = [],
+    responses = {},
+    failures = {},
+  }: LaunchOptions = {}): Promise<void> {
+    const opened: DocumentInfo[] = documents.map(({ name, bytes }, index) => ({
+      id: index + 1,
+      name,
+      size: bytes.length,
+      path: `C:\\Documentos\\${name}`,
+      parentId: null,
+    }));
+    const listings = Object.fromEntries(
+      documents.flatMap(({ listing }, index) => (listing ? [[index + 1, listing]] : [])),
+    );
+    await this.page.route("**/__document/*", async (route) => {
+      const id = Number(new URL(route.request().url()).pathname.split("/").pop());
+      const found = documents[id - 1];
+      await route.fulfill(
+        found ? { body: found.bytes, contentType: "application/pdf" } : { status: 404 },
+      );
+    });
+    await this.page.addInitScript(installFakeRust, {
+      outcome: { opened, failed: [] },
+      listings,
+      recent,
+      responses,
+      failures,
+    });
+    await this.page.goto("/");
+    if (documents.length > 0) await this.waitForPage();
+  }
+
+  /** A área do documento da aba ativa. */
+  get workspace() {
+    return this.page.locator(".workspace.active");
+  }
+
+  /** Espera a primeira página da aba ativa ter sido desenhada. */
+  async waitForPage(): Promise<void> {
+    await expect(this.workspace.locator(".page canvas").first()).toBeVisible();
+  }
+
+  tab(name: string) {
+    return this.page.locator(".tab", { hasText: name });
+  }
+
+  /** Os comandos que o webview pediu ao Rust, filtrados pelo nome. */
+  async calls(command: string): Promise<IpcCall[]> {
+    const calls = await this.page.evaluate(() => window.ipcCalls);
+    return calls.filter((call) => call.command === command);
+  }
+}
+
+export const test = base.extend<{ app: ViewerApp }>({
+  app: async ({ page }, use) => {
+    const app = new ViewerApp(page);
+    await use(app);
+    expect(app.errors, "o webview não pode lançar erro sem tratar").toEqual([]);
+  },
+});

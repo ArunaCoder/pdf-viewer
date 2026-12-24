@@ -1,0 +1,96 @@
+/* ── Palco e área de trabalho ────────────────────────────────────────────── */
+
+/* As três faixas têm linha fixa: a barra some quando não há documento, e sem isto a área
+ * principal subiria para a linha `auto` dela, com altura zero. */
+.stage {
+  grid-row: 3;
+  position: relative;
+  min-height: 0;
+  background: var(--canvas-bg);
+}
+
+.workspace {
+  position: absolute;
+  inset: 0;
+  display: none;
+  grid-template-columns: 0 1fr 0;
+  transition: grid-template-columns var(--dur-slow) var(--ease-out);
+}
+
+.workspace.active {
+  display: grid;
+}
+
+.workspace.sidebar-open {
+  grid-template-columns: var(--sidebar-w) 1fr 0;
+}
+
+.workspace.drawer-open {
+  grid-template-columns: 0 1fr var(--drawer-w);
+}
+
+.workspace.sidebar-open.drawer-open {
+  grid-template-columns: var(--sidebar-w) 1fr var(--drawer-w);
+}
+
+.sidebar-slot {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.viewer-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+/* O pdf.js exige o contêiner posicionado de forma absoluta. */
+.viewer-container {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  outline: none;
+}
+
+.pdfViewer {
+  padding: var(--space-5) 0 var(--space-7);
+}
+
+.pdfViewer .page {
+  --page-bg-color: #fff;
+  margin: var(--space-4) auto;
+  border: 0;
+  border-radius: 3px;
+  box-shadow: var(--shadow-page);
+}
+
+.pdfViewer.removePageBorders .page {
+  margin: var(--space-4) auto;
+}
+
+.viewer-container .textLayer {
+  --highlight-bg-color: rgb(168 85 247 / 0.32);
+  --highlight-selected-bg-color: rgb(217 70 239 / 0.62);
+}
+
+.viewer-container .textLayer ::selection {
+  background: rgb(124 58 237 / 0.35);
+}
+
+.load-error {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  max-width: 420px;
+  margin: 18vh auto 0;
+  padding: var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-glass);
+  backdrop-filter: blur(16px);
+  text-align: center;
+}
+
+.load-error p {
+  margin: 0;
+  color: var(--text-2);
+}

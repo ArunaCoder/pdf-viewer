@@ -135,21 +135,19 @@ fn clear_dir(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-    use std::path::{Path, PathBuf};
-
     use super::document_paths;
+    use std::ffi::OsString;
 
     #[test]
     fn arguments_become_paths_relative_to_the_caller_folder() {
-        let args = ["contrato.pdf", "--flag", "C:\\abs\\nota.pdf"].map(OsString::from);
-        let paths = document_paths(args.into_iter(), Path::new("C:\\Users\\ana\\Downloads"));
-        assert_eq!(
-            paths,
-            [
-                PathBuf::from("C:\\Users\\ana\\Downloads\\contrato.pdf"),
-                PathBuf::from("C:\\abs\\nota.pdf")
-            ]
-        );
+        let caller = std::env::temp_dir().join("Downloads");
+        let absolute = std::env::temp_dir().join("abs").join("nota.pdf");
+        let args = [
+            OsString::from("contrato.pdf"),
+            OsString::from("--flag"),
+            absolute.clone().into_os_string(),
+        ];
+        let paths = document_paths(args.into_iter(), &caller);
+        assert_eq!(paths, [caller.join("contrato.pdf"), absolute]);
     }
 }

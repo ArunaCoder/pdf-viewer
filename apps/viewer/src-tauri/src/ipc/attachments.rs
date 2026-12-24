@@ -338,10 +338,13 @@ mod tests {
         let mut saved: Vec<String> = fs::read_dir(&folder)?
             .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
             .collect::<Result<_, _>>()?;
+        // Sem NTFS, a marca de download vira um arquivo ao lado em vez de fluxo alternativo.
+        saved.retain(|name| !name.ends_with(":Zone.Identifier"));
         saved.sort();
         // O NTFS não distingue caixa: `NOTA.xml` colide com o `nota.xml` do usuário, e o (2) já
         // é do lote.
-        assert_eq!(saved, ["NOTA (3).xml", "_CON", "fuga.txt", "nota (2).xml", "nota.xml"]);
+        let upper_case = if cfg!(windows) { "NOTA (3).xml" } else { "NOTA.xml" };
+        assert_eq!(saved, [upper_case, "_CON", "fuga.txt", "nota (2).xml", "nota.xml"]);
         assert_eq!(
             fs::read(folder.join("nota.xml"))?,
             b"do usuario",

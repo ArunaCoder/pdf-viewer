@@ -10,6 +10,7 @@
     "includes": [
       "apps/viewer/src/**/*.ts",
       "apps/viewer/src/**/*.css",
+      "apps/viewer/e2e/**/*.ts",
       "apps/viewer/*.ts",
       "*.json",
       "apps/viewer/*.json",
