@@ -43,6 +43,40 @@ pub struct Settings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Appearance {
     pub theme: ThemeChoice,
+    pub sidebar_width: SidebarWidth,
+}
+
+/// A largura da barra lateral, em pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16")]
+pub struct SidebarWidth(u16);
+
+impl SidebarWidth {
+    const MIN: u16 = 200;
+    const MAX: u16 = 420;
+}
+
+impl Default for SidebarWidth {
+    fn default() -> Self {
+        Self(248)
+    }
+}
+
+/// A largura não cabe na faixa que a barra aceita.
+#[derive(Debug, thiserror::Error)]
+#[error("sidebar width {0} is not between {min} and {max}", min = SidebarWidth::MIN, max = SidebarWidth::MAX)]
+pub struct WidthOutOfRange(u16);
+
+impl TryFrom<u16> for SidebarWidth {
+    type Error = WidthOutOfRange;
+
+    fn try_from(width: u16) -> Result<Self, Self::Error> {
+        if (Self::MIN..=Self::MAX).contains(&width) {
+            Ok(Self(width))
+        } else {
+            Err(WidthOutOfRange(width))
+        }
+    }
 }
 
 /// O tema da interface.
@@ -443,7 +477,7 @@ mod tests {
 
     use serde_json::{Map, Value, json};
 
-    use super::{Settings, SettingsFile, ThemeChoice, UpdateError, ZoomChoice};
+    use super::{Settings, SettingsFile, SidebarWidth, ThemeChoice, UpdateError, ZoomChoice};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -518,6 +552,9 @@ mod tests {
         for refused in [
             json!({ "appearance": { "theme": "sepia" } }),
             json!({ "appearance": { "colour": "red" } }),
+            json!({ "appearance": { "sidebarWidth": 199 } }),
+            json!({ "appearance": { "sidebarWidth": 421 } }),
+            json!({ "appearance": { "sidebarWidth": 300.5 } }),
             json!({ "future": {} }),
             json!({ "appearance": "light" }),
             json!({ "appearance": { "theme": "light" }, "reading": { "sidebar": 1 } }),
@@ -569,7 +606,7 @@ mod tests {
     #[test]
     fn the_wire_form_of_the_settings() -> TestResult {
         let expected: Value = serde_json::from_str(
-            r##"{"appearance":{"theme":"system"},
+            r##"{"appearance":{"theme":"system","sidebarWidth":248},
                 "reading":{"zoom":"auto","scrollMode":"vertical","spreadMode":"none","sidebar":true,"nightMode":false},
                 "attachments":{"notice":true},
                 "annotation":{"author":"","highlightColor":"#ffec5c","highlightSize":12,"textColor":"#000000","textSize":14,"drawingColor":"#d41111","drawingSize":3,"drawingOpacity":100},
@@ -590,8 +627,12 @@ mod tests {
              // Não edite: rode `REGENERATE=1 cargo test -p pdf-viewer generated_settings` após mudar\n\
              // as preferências.\n\n\
              import type {{ Settings }} from \"./settings\";\n\n\
-             export const DEFAULT_SETTINGS: Settings = {};\n",
-            literal(&serde_json::to_value(Settings::default())?, 0)
+             export const DEFAULT_SETTINGS: Settings = {};\n\n\
+             /** A faixa que a largura da barra lateral aceita, em pixels. */\n\
+             export const SIDEBAR_WIDTH = {{ min: {}, max: {} }};\n",
+            literal(&serde_json::to_value(Settings::default())?, 0),
+            SidebarWidth::MIN,
+            SidebarWidth::MAX,
         );
         let path = Path::new(GENERATED);
         if std::env::var_os("REGENERATE").is_some() {

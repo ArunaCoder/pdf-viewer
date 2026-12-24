@@ -33,7 +33,7 @@ const COMMANDS: &[&str] = &[
     "verify_attachment",
     "open_attachment_as_document",
     "save_attachment",
-    "save_all_attachments",
+    "save_attachments",
     "open_attachment_externally",
     "pick_image",
     "list_bookmarks",
@@ -55,6 +55,7 @@ const COMMANDS: &[&str] = &[
     "recent_log",
     "show_log_folder",
     "check_update",
+    "tabs_after_update",
     "download_update",
     "install_update",
 ];

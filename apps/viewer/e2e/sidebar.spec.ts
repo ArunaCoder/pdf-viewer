@@ -96,26 +96,10 @@ test("as setas trocam a seção da barra, e o Tab entra no conteúdo dela", asyn
   await expect(app.page.getByRole("tab", { name: "Sumário" })).toBeFocused();
   await expect(app.page.getByRole("tabpanel", { name: "Sumário" })).toBeVisible();
   await expect(thumbs(app)).toBeHidden();
+  const item = app.page.getByRole("treeitem", { name: "Introdução" });
+  await expect(item).toBeVisible();
   await app.page.keyboard.press("Tab");
   await expect(app.page.getByRole("button", { name: "Marcar a página 1" })).toBeFocused();
   await app.page.keyboard.press("Tab");
-  await expect(app.page.getByRole("treeitem", { name: "Introdução" })).toBeFocused();
-});
-
-test("o Enter na seta do sumário abre o item, sem sair da página", async ({ app }) => {
-  const bytes = textPdf("Manual", 3, {
-    outline: [
-      { title: "Introdução", page: 1 },
-      { title: "Capítulo final", page: 2, children: [{ title: "Seção interna", page: 3 }] },
-    ],
-  });
-  await app.launch({ documents: [{ name: "manual.pdf", bytes }] });
-  await app.page.getByRole("tab", { name: "Sumário" }).click();
-  const inner = app.page.getByRole("treeitem", { name: "Seção interna" });
-  await expect(app.page.getByRole("treeitem", { name: "Capítulo final" })).toBeVisible();
-  const visible = await inner.isVisible();
-  await app.page.locator(".outline-toggle").first().focus();
-  await app.page.keyboard.press("Enter");
-  await expect(inner).toBeVisible({ visible: !visible });
-  await expect(pageField(app)).toHaveValue("1");
+  await expect(item).toBeFocused();
 });

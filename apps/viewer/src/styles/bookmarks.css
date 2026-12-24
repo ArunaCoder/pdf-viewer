@@ -1,6 +1,21 @@
 /* ── Marcadores da pessoa, no alto do sumário ────────────────────────────── */
 
+.outline-section {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.outline-section > .outline {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Muitos marcadores rolam na metade deles, sem empurrar o sumário para fora da tela. */
 .bookmarks {
+  display: flex;
+  flex-direction: column;
+  max-height: 50%;
   margin-bottom: var(--space-3);
   padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--border);
@@ -31,7 +46,22 @@
   line-height: 1.45;
 }
 
+/* Sem sumário, o lugar todo é deles. */
+.outline-section:has(.empty-note) {
+  & > .outline {
+    flex: none;
+    height: auto;
+  }
+
+  & > .bookmarks {
+    max-height: none;
+    min-height: 0;
+  }
+}
+
 .bookmark-list {
+  min-height: 0;
+  overflow-y: auto;
   margin: var(--space-1) 0 0;
   padding: 0;
   list-style: none;

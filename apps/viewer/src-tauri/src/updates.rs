@@ -88,15 +88,19 @@ impl Updates {
         let tabs = stored_json::read(&self.tabs, |bytes| {
             serde_json::from_slice(bytes).map_err(|error| error.to_string())
         });
-        self.forget_tabs();
+        if let Err(error) = self.forget_tabs() {
+            log::warn!("could not erase the tabs kept for the update: {error}");
+        }
         tabs
     }
 
     /// Esquece as abas guardadas para a volta.
-    pub fn forget_tabs(&self) {
-        if let Err(error) = stored_json::erase(&self.tabs) {
-            log::warn!("could not erase the tabs kept for the update: {error}");
-        }
+    ///
+    /// # Errors
+    ///
+    /// A falha de apagar o arquivo.
+    pub fn forget_tabs(&self) -> io::Result<()> {
+        stored_json::erase(&self.tabs)
     }
 }
 

@@ -8,7 +8,7 @@
 //! últimos streams de objetos usados.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
@@ -18,8 +18,8 @@ use memchr::memmem;
 
 use crate::budget::{Budget, Exhausted};
 use crate::cipher::{Cipher, StreamCipher};
-use crate::decode::decode_structure;
-use crate::syntax::{Indirect, Parser, Unparsable};
+use crate::decode::{Decoded, decode_structure};
+use crate::syntax::{Indirect, Parser, Unparsable, is_whitespace};
 use crate::xref::{Place, Table};
 
 /// O trabalho de seguir uma referência, além do que ela manda ler.
@@ -32,6 +32,11 @@ const MAX_REFERENCE_CHAIN: usize = 16;
 /// objetos em cada stream de objetos, e isso dá algumas centenas de KB; a tabela de
 /// referências chega a este tamanho com mais de quatro milhões de objetos.
 const MAX_STRUCTURE_BYTES: usize = 32 * 1024 * 1024;
+
+/// Quantos streams de objetos se leem um por causa do outro. O dicionário de um pode citar um
+/// valor que está em outro, e a leitura é recursiva: sem teto, a fila deles estoura a pilha. A
+/// especificação só prevê o primeiro (PDF 32000-1 §7.5.7).
+const MAX_NESTED_CONTAINERS: usize = 8;
 
 /// O teto de objetos num stream de objetos.
 const MAX_MEMBERS: usize = 1_000_000;
@@ -62,7 +67,7 @@ impl From<Unparsable> for Lost {
 /// O conteúdo de um stream dentro do arquivo: onde está e como se decifra.
 pub struct Content {
     pub range: Range<usize>,
-    /// Se o fim é um palpite, porque o PDF não diz o tamanho do conteúdo.
+    /// Se o fim é um palpite, porque o PDF não diz o tamanho do conteúdo ou diz um maior.
     pub has_guessed_end: bool,
     pub cipher: Option<StreamCipher>,
 }
@@ -124,6 +129,9 @@ pub struct Pdf<'a> {
     pub table: Table,
     pub cipher: Option<Cipher>,
     containers: RefCell<Containers>,
+    /// Quantos streams de objetos estão sendo lidos agora, um por causa do outro.
+    nesting: Cell<usize>,
+    has_losses: Cell<bool>,
 }
 
 impl<'a> Pdf<'a> {
@@ -135,7 +143,19 @@ impl<'a> Pdf<'a> {
             table: Table::default(),
             cipher: None,
             containers: RefCell::default(),
+            nesting: Cell::new(0),
+            has_losses: Cell::new(false),
         }
+    }
+
+    /// Anota que uma parte do arquivo está danificada, e podia dizer algo que se procura.
+    pub fn note_loss(&self) {
+        self.has_losses.set(true);
+    }
+
+    /// Se a leitura deu com alguma parte danificada.
+    pub const fn has_losses(&self) -> bool {
+        self.has_losses.get()
     }
 
     /// O objeto `id`, já decifrado.
@@ -170,6 +190,16 @@ impl<'a> Pdf<'a> {
     /// documento for.
     pub fn object_at(&self, offset: usize) -> Result<Indirect, Lost> {
         self.parse(self.bytes, offset, Parser::indirect)
+    }
+
+    /// Se a tabela diz onde o objeto `id` está, e ele não está lá ou não se lê: perdeu-se, e não
+    /// foi apagado.
+    pub fn is_damaged(&self, (number, generation): ObjectId) -> bool {
+        match self.table.place(number) {
+            None | Some(Place::Free) => false,
+            Some(Place::At(offset)) => self.object_at(offset).map_or(true, |found| found.id.0 != number),
+            Some(Place::In(_)) => generation == 0,
+        }
     }
 
     fn decipher(&self, found: &mut Indirect) -> Result<(), Lost> {
@@ -229,17 +259,23 @@ impl<'a> Pdf<'a> {
             .size(dict, b"Length")
             .and_then(|length| start.checked_add(length))
             .filter(|&end| end <= self.bytes.len());
-        let confirmed = declared.filter(|&end| {
-            self.parse(self.bytes, end, |parser| {
-                Ok(parser.keyword(b"endstream") || parser.keyword(b"endobj"))
-            }) == Ok(true)
-        });
+        let confirmed = declared.filter(|&end| self.is_end_of_stream(end));
         let found = confirmed.or_else(|| self.end_of_stream(start));
         Content {
             range: start..found.or(declared).unwrap_or(self.bytes.len()),
-            has_guessed_end: confirmed.is_none() && (declared.is_none() || found.is_none()),
+            // O conteúdo que acaba antes do que o PDF diz pode ter um `endstream` dele mesmo.
+            has_guessed_end: confirmed.is_none() && (declared.is_none() || found.is_none() || found < declared),
             cipher: self.cipher.as_ref().and_then(|cipher| cipher.of_stream(self, id, dict)),
         }
+    }
+
+    /// Se o conteúdo de um stream pode acabar em `end`, pelo que vem depois.
+    pub fn is_end_of_stream(&self, end: usize) -> bool {
+        let rest = self.bytes.get(end..).unwrap_or_default();
+        // Um comentário aqui seria o resto do conteúdo, e não espaço.
+        let space = rest.iter().take_while(|&&byte| is_whitespace(byte)).count();
+        let rest = rest.get(space..).unwrap_or_default();
+        self.budget.spend(space).is_ok() && (rest.starts_with(b"endstream") || rest.starts_with(b"endobj"))
     }
 
     /// O fim do conteúdo pelo primeiro `endstream`, sem a quebra de linha que o antecede.
@@ -253,8 +289,9 @@ impl<'a> Pdf<'a> {
         Some(start + content.len())
     }
 
-    /// Os bytes de um stream que descreve o próprio PDF, sem os filtros dele.
-    fn structure(&self, found: &Indirect) -> Result<Vec<u8>, Lost> {
+    /// Os bytes de um stream que descreve o próprio PDF, sem os filtros dele. O que saiu
+    /// danificado vale pelo que se recuperou.
+    fn structure(&self, found: &Indirect) -> Result<Decoded, Lost> {
         let dict = found.object.as_dict().map_err(|_| Lost)?;
         let content = self.content(found.id, dict, found.stream_start.ok_or(Lost)?);
         let raw = self.bytes.get(content.range).ok_or(Lost)?;
@@ -274,15 +311,17 @@ impl<'a> Pdf<'a> {
                 filters.set(key, value.into_owned());
             }
         }
-        let worst = MAX_STRUCTURE_BYTES.min(raw.len().saturating_mul(MAX_EXPANSION));
-        let decoded = decode_structure(&filters, raw, MAX_STRUCTURE_BYTES);
-        // O que falhou, ou passou por mais de um filtro, trabalhou mais do que rendeu.
-        let is_simple = filters
+        // O que falhou pode ter trabalhado o máximo em cada filtro.
+        let filter_count = filters
             .get(b"Filter")
             .and_then(Object::as_array)
-            .map_or(true, |filters| filters.len() <= 1);
-        let work = decoded.as_ref().ok().filter(|_| is_simple).map(Vec::len);
-        self.budget.spend(work.unwrap_or(worst))?;
+            .map_or(1, |filters| filters.len().max(1));
+        let worst = MAX_STRUCTURE_BYTES
+            .min(raw.len().saturating_mul(MAX_EXPANSION))
+            .saturating_mul(filter_count);
+        let decoded = decode_structure(&filters, raw, MAX_STRUCTURE_BYTES);
+        self.budget
+            .spend(decoded.as_ref().map_or(worst, |decoded| decoded.work))?;
         decoded.map_err(|error| {
             if error.is_too_large() {
                 self.budget.refuse();
@@ -299,8 +338,12 @@ impl<'a> Pdf<'a> {
         }
         let rows = self.structure(&found)?;
         match found.object {
-            Object::Dictionary(dict) => Ok((dict, rows)),
-            _ => Err(Lost),
+            // Uma linha errada aponta para o objeto errado, sem nada que o denuncie.
+            Object::Dictionary(dict) if !rows.damaged => Ok((dict, rows.bytes)),
+            _ => {
+                self.note_loss();
+                Err(Lost)
+            }
         }
     }
 
@@ -309,10 +352,21 @@ impl<'a> Pdf<'a> {
         if let Some(known) = self.containers.borrow().ready.get(&number) {
             return known.clone().ok_or(Lost);
         }
+        let nesting = self.nesting.get();
+        if nesting >= MAX_NESTED_CONTAINERS {
+            self.budget.refuse();
+            return Err(Lost);
+        }
         // Enquanto se lê, ele não existe: o que o próprio dicionário dele pede não pode estar
         // dentro dele.
         self.containers.borrow_mut().ready.insert(number, None);
-        let container = Rc::new(self.read_container(number)?);
+        self.nesting.set(nesting + 1);
+        let read = self.read_container(number);
+        self.nesting.set(nesting);
+        if read.is_err() {
+            self.note_loss();
+        }
+        let container = Rc::new(read?);
         self.containers.borrow_mut().store(number, Rc::clone(&container));
         Ok(container)
     }
@@ -332,7 +386,7 @@ impl<'a> Pdf<'a> {
         if count > MAX_MEMBERS {
             self.budget.refuse();
         }
-        let bytes = self.structure(&found)?;
+        let Decoded { bytes, damaged, .. } = self.structure(&found)?;
         let header = bytes.get(..first).ok_or(Lost)?;
         let mut members = self.parse(header, 0, |parser| {
             let member = |parser: &mut Parser<'_>| Some((parser.number().ok()?, parser.number().ok()?));
@@ -344,6 +398,9 @@ impl<'a> Pdf<'a> {
                 })
                 .collect::<Vec<_>>())
         })?;
+        if damaged || members.len() < count {
+            self.note_loss();
+        }
         members.sort_by_key(|&(number, _)| number);
         Ok(Container { bytes, members })
     }

@@ -1,6 +1,7 @@
 //! O conteúdo de um parágrafo: texto, campos, imagens, desenhos e chamadas de nota.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use roxmltree::Node;
 
@@ -8,7 +9,7 @@ use super::alternate;
 use super::fields::Output;
 use super::reader::{Place, Reader};
 use super::styles::RunProps;
-use crate::sink::has_content;
+use crate::sink::{Extent, has_content};
 use crate::symbols::SymbolFont;
 use crate::xml::{attr, child, elements, is};
 use crate::{Align, Block, FootnoteKind, Inline, Marks, Omission, Paragraph, Role};
@@ -42,6 +43,14 @@ impl Reader<'_, '_> {
                 "r" => self.run(node, base, at, out),
                 "oMath" | "oMathPara" => self.omit(Omission::Equation, at, out),
                 "subDoc" => self.omit(Omission::Import, at, out),
+                "hyperlink" => {
+                    let start = Extent::of(out);
+                    self.inlines(node, base, at.deeper(), out);
+                    let rels = Rc::clone(&self.part.rels);
+                    if let Some(target) = attr(node, "id").and_then(|id| rels.link(id)) {
+                        self.sink.push_link_target(out, start, target);
+                    }
+                }
                 "fldSimple" if self.part.fields.is_hidden(node) => {}
                 "fldSimple" => {
                     let output = self.part.fields.output(node).cloned();

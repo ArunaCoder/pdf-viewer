@@ -49,6 +49,8 @@ function entriesFor(target: Element, pointer: MenuPoint | null, host: ContextHos
 
   const selected = selectionAt(pointer);
   const view = host.activeView();
+  const attachment = target.closest<HTMLElement>(".attachment");
+  if (view && attachment) return view.panel.entriesOf(Number(attachment.dataset.attachment));
   if (!view?.state.loaded || !target.closest(".viewer-container")) {
     return selected === "" ? [] : [copyEntry(true)];
   }

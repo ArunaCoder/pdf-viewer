@@ -12,9 +12,12 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Formulários: preencher e salvar no próprio arquivo ou numa cópia, com pergunta antes de fechar sem salvar.
 - Impressão com escolha de páginas, folha e ajuste, com o que foi preenchido no papel.
 - Extrair páginas para um PDF novo e juntar vários PDFs num só, sem mudar os originais.
-- O app lembra onde a leitura de cada documento parou, as abas e o lugar da janela.
+- O app lembra onde a leitura de cada documento parou, as abas e o lugar da janela. Com "Lembrar os documentos abertos" desligado, ele não guarda quais foram abertos, nem quando fecha para se atualizar: as abas não voltam, e a pergunta avisa antes.
 - Assinaturas digitais: aviso de documento assinado e lista do que cada assinatura abrange.
 - Prévia de documentos `.docx` e `.odt` anexados, com a numeração das cláusulas e o aviso do que não aparece.
+- Muitos anexos de uma vez: filtrar, ordenar, marcar vários e salvar só os marcados. O que pode executar código já aparece marcado na lista.
+- O portfólio PDF abre direto nos arquivos, com as pastas, e o documento abre como ele pede na primeira vez.
+- Propriedades dizem a segurança do documento, as restrições do autor e os padrões que ele diz seguir.
 - Links mostram para onde levam antes de abrir.
 - Configurações, lista de atalhos e tela Sobre, com o diagnóstico para copiar quando algo dá errado.
 - Voltar e avançar depois de um salto no documento, e os números de página do próprio documento.

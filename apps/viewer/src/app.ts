@@ -212,7 +212,6 @@ export class App {
     if (session.interrupted > 0) this.offerTabs(session.interrupted);
     if (session.updates) {
       this.updates = new Updates({
-        losesTabs: () => this.views.some((view) => view.info.path === null),
         install: () => this.closer.run(installUpdate),
       });
       void this.updates.checkQuietly();
@@ -725,8 +724,8 @@ export class App {
   private returnToDocument(event: MouseEvent): void {
     if (event.detail === 0) return;
     const target = event.target as Element;
-    const destination = ".thumb, .outline-item, .bookmark-go, .comment-row";
-    if (target.closest(destination) && !target.closest(".outline-toggle")) {
+    const goes = target.closest(".thumb, .outline-item, .find-result, .bookmark-go, .comment-row");
+    if (goes && !target.closest(".outline-toggle")) {
       this.active?.focus();
     }
   }

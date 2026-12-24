@@ -562,6 +562,7 @@ pub enum InlineDto {
     Note { index: usize },
     PageNumber,
     PageCount,
+    LinkTarget { address: String },
     Omitted { kind: OmissionDto },
 }
 
@@ -577,6 +578,7 @@ impl From<Inline> for InlineDto {
             Inline::Note(index) => Self::Note { index },
             Inline::PageNumber => Self::PageNumber,
             Inline::PageCount => Self::PageCount,
+            Inline::LinkTarget(address) => Self::LinkTarget { address },
             Inline::Omitted(omission) => Self::Omitted { kind: omission.into() },
         }
     }
@@ -799,6 +801,15 @@ pub struct UpdateDto {
     pub notes: Vec<String>,
 }
 
+/// O que é das abas abertas quando o app fecha para se atualizar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct TabsAfterUpdate {
+    /// Quantas voltam.
+    pub returning: usize,
+    /// Os documentos que não voltam, na ordem da tela.
+    pub lost: Vec<String>,
+}
+
 /// Um PDF que a pessoa escolheu para juntar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChosenFile {
@@ -855,7 +866,8 @@ mod tests {
         AboutDto, AttachmentDto, AttachmentListing, ChosenFile, CloseOutcome, DocumentBookmarks, DocumentInfo,
         DocumentPreviewDto, FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, NewFileDto, OmissionDto,
         OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto, Reopened,
-        RiskDto, SavedAttachment, SavedBatch, SavedFile, Session, UnreadableDto, UnreadableReasonDto, UpdateDto,
+        RiskDto, SavedAttachment, SavedBatch, SavedFile, Session, TabsAfterUpdate, UnreadableDto, UnreadableReasonDto,
+        UpdateDto,
     };
     use crate::documents::Entry;
     use crate::error::{IpcError, IpcErrorCode};
@@ -1031,6 +1043,19 @@ mod tests {
     }
 
     #[test]
+    fn tabs_after_update_wire_form() -> TestResult {
+        let tabs = TabsAfterUpdate {
+            returning: 2,
+            lost: vec!["anexo.pdf".to_owned()],
+        };
+        assert_eq!(
+            serde_json::to_value(&tabs)?,
+            json(r#"{"returning":2,"lost":["anexo.pdf"]}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
     fn saved_attachments_wire_form() -> TestResult {
         let saved = SavedAttachment {
             path: "C:\\x.zip".to_owned(),
@@ -1201,6 +1226,7 @@ mod tests {
                         Inline::Break,
                         Inline::Image(0),
                         Inline::Note(0),
+                        Inline::LinkTarget("https://a.br".to_owned()),
                         Inline::Omitted(Omission::Equation),
                     ],
                 ),
@@ -1240,7 +1266,8 @@ mod tests {
                 "blocks":[
                     {"type":"paragraph","role":{"kind":"heading","level":2},"marker":{"kind":"unknown"},"align":"center",
                      "inlines":[{"type":"text","text":"a","marks":["bold","italic"]},{"type":"break"},{"type":"image","index":0},
-                                {"type":"note","index":0},{"type":"omitted","kind":"equation"}]},
+                                {"type":"note","index":0},{"type":"link_target","address":"https://a.br"},
+                                {"type":"omitted","kind":"equation"}]},
                     {"type":"table","rows":[{"cells":[{"colSpan":2,"rowSpan":1,"blocks":[
                         {"type":"paragraph","role":{"kind":"list_item","level":1},
                          "marker":{"kind":"label","text":"1.","gap":"tab"},"align":"center","inlines":[]}]}]}]},

@@ -15,7 +15,11 @@ export type SpreadModeName = "none" | "odd" | "even";
 
 /** A forma do fio de `Settings`, travada lá por teste. */
 export interface Settings {
-  appearance: { theme: ThemeChoice };
+  appearance: {
+    theme: ThemeChoice;
+    /** Em pixels, dentro de `SIDEBAR_WIDTH`. */
+    sidebarWidth: number;
+  };
   /** Como um documento é mostrado ao abrir. */
   reading: {
     zoom: ZoomChoice;

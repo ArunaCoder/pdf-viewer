@@ -184,6 +184,9 @@ test("as setas andam pelos itens, e o Enter vai sem tirar o foco da lista", asyn
   await expect(pageField(app)).toHaveValue("9");
   await expect(items(app).nth(2)).toBeFocused();
   await app.page.keyboard.press("Home");
+  await app.page.keyboard.press("PageDown");
+  await expect(items(app).nth(2), "a tela inteira cabe na lista").toBeFocused();
+  await app.page.keyboard.press("Home");
   await app.page.keyboard.press("ArrowUp");
   await expect(filterField(app), "acima do primeiro está o filtro").toBeFocused();
 });
@@ -316,6 +319,17 @@ test("num documento com centenas de comentários, eles entram por partes", async
   await more.click();
   await expect(items(app)).toHaveCount(450);
   await expect(more).toBeHidden();
+});
+
+test("na largura original da barra lateral, o nome de cada seção cabe inteiro", async ({ app }) => {
+  await app.launch({ documents: [reviewed(REVIEW)] });
+  for (const name of ["Páginas", "Sumário", "Busca", "Comentários"]) {
+    await app.workspace.getByRole("tab", { name }).click();
+    const label = app.workspace.locator(".segment.active .segment-label");
+    await expect(label).toHaveText(name);
+    const cut = await label.evaluate((node) => node.scrollWidth - node.clientWidth);
+    expect(cut, name).toBeLessThanOrEqual(0);
+  }
 });
 
 test("em 720 px a faixa das seções e a lista cabem na barra lateral", async ({ app }) => {

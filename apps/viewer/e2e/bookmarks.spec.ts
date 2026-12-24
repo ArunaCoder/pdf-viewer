@@ -286,3 +286,28 @@ test("em 720 px a lista cabe na barra lateral, com os botões da linha", async (
     });
   expect(fits).toEqual({ inside: true, apart: true });
 });
+
+test("muitos marcadores rolam sozinhos e deixam metade da seção para o sumário", async ({
+  app,
+}) => {
+  const pages = Array.from({ length: 40 }, (_, index) => index + 1);
+  const bytes = textPdf("Livro", 40, {
+    outline: pages.map((page) => ({ title: `Capítulo ${page}`, page })),
+  });
+  const bookmarks = pages.map((page) => ({ page, name: `Trecho ${page}` }));
+  await app.launch({ documents: [file({ bytes, bookmarks })] });
+  await openOutline(app);
+  const tree = app.workspace.getByRole("tree", { name: "Sumário" });
+  await expect(tree).toBeVisible();
+  const panel = app.workspace.getByRole("tabpanel", { name: "Sumário" });
+  const { whole, content, half } = await panel.evaluate((node) => ({
+    whole: node.clientHeight,
+    content: node.scrollHeight,
+    half: node.querySelector(".outline-tree")?.clientHeight ?? 0,
+  }));
+  expect(content, "a seção não rola inteira").toBeLessThanOrEqual(whole);
+  expect(half).toBeGreaterThan(whole * 0.4);
+  await bookmark(app, "Trecho 40, página 40").click();
+  await expect(pageField(app)).toHaveValue("40");
+  await expect(tree.getByText("Capítulo 40", { exact: true })).toBeInViewport();
+});

@@ -15,6 +15,7 @@ import type { CommentSource } from "./comment-source";
 import { el, replaceChildren } from "./dom";
 import { countLabel } from "./format";
 import { type IconName, icon } from "./icons";
+import { listTarget } from "./list-keys";
 import type { SidebarContent } from "./sidebar-sections";
 import { button, showMenu } from "./ui";
 
@@ -448,19 +449,17 @@ export class CommentsPanel implements SidebarContent {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
     const rows = this.shownRows();
     const from = rows.findIndex(({ button }) => button === event.target);
-    const last = rows.length - 1;
-    const targets: Record<string, number> = {
-      ArrowDown: from + 1,
-      ArrowUp: from - 1,
-      Home: 0,
-      End: last,
-    };
-    const target = targets[event.key];
-    if (from < 0 || target === undefined) return;
+    const row = rows[from];
+    if (!row) return;
+    // As linhas não têm todas a mesma altura: a tela se mede pela que está com o foco.
+    const height = this.root.parentElement?.clientHeight ?? 0;
+    const screen = Math.floor(height / Math.max(1, row.item.offsetHeight));
+    const target = listTarget(event.key, from, { count: rows.length, screen });
+    if (target === null) return;
     event.preventDefault();
     event.stopPropagation();
-    if (target < 0) this.field.focus();
-    else rows[Math.min(target, last)]?.button.focus();
+    if (event.key === "ArrowUp" && from === 0) this.field.focus();
+    else rows[target]?.button.focus();
   }
 
   /** As linhas à vista, na ordem da tela. */

@@ -22,6 +22,10 @@ pub struct ReadingView {
     pub scroll_mode: ScrollMode,
     pub spread_mode: SpreadMode,
     pub sidebar: bool,
+    /// Se o painel de anexos estava aberto. A posição guardada antes de isto existir não o diz,
+    /// e nem por isso se perde.
+    #[serde(default)]
+    pub drawer: bool,
 }
 
 /// O zoom como o pdf.js o escreve: um ajuste (`page-width`) ou uma escala (`1.25`).
@@ -89,7 +93,7 @@ pub mod tests {
     pub fn view_json(page: u32) -> Value {
         json!({
             "page": page, "left": -10, "top": 640, "zoom": "1.25", "rotation": 90,
-            "scrollMode": "vertical", "spreadMode": "odd", "sidebar": false
+            "scrollMode": "vertical", "spreadMode": "odd", "sidebar": false, "drawer": true
         })
     }
 
@@ -100,6 +104,18 @@ pub mod tests {
     #[test]
     fn the_view_wire_form() -> Result<(), Box<dyn Error>> {
         assert_eq!(serde_json::to_value(view_at(3)?)?, view_json(3));
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_saved_before_the_drawer_existed_is_kept() -> Result<(), Box<dyn Error>> {
+        let mut old = view_json(3);
+        if let Some(fields) = old.as_object_mut() {
+            fields.remove("drawer");
+        }
+        let mut closed = view_at(3)?;
+        closed.drawer = false;
+        assert_eq!(serde_json::from_value::<ReadingView>(old)?, closed);
         Ok(())
     }
 

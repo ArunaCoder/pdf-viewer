@@ -9,8 +9,8 @@
   position: sticky;
   z-index: 1;
   top: 0;
-  margin: 0 calc(-1 * var(--space-3));
-  padding: 0 var(--space-3) var(--space-2);
+  margin: 0 -5px 0 calc(-1 * var(--space-3));
+  padding: 0 5px var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--border);
   background: var(--surface-1);
 }

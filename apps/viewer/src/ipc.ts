@@ -36,6 +36,8 @@ export interface ReadingView {
   scrollMode: ScrollModeName;
   spreadMode: SpreadModeName;
   sidebar: boolean;
+  /** Se o painel de anexos estava aberto. */
+  drawer: boolean;
 }
 
 /** Uma página que a pessoa marcou, com o nome que lhe deu. */
@@ -243,6 +245,8 @@ export type DocumentInline =
   | { type: "note"; index: number }
   | { type: "page_number" }
   | { type: "page_count" }
+  /** Aonde leva o link que acabou aqui, quando o texto dele não diz. */
+  | { type: "link_target"; address: string }
   | { type: "omitted"; kind: DocumentOmission };
 
 export interface DocumentCell {
@@ -580,6 +584,16 @@ export interface UpdateInfo {
 export const checkUpdate = (automatic: boolean): Promise<UpdateInfo | null> =>
   call("check_update", { automatic });
 
+/** O que é das abas abertas quando o app fecha para se atualizar. */
+export interface TabsAfterUpdate {
+  /** Quantas voltam. */
+  returning: number;
+  /** Os nomes dos documentos que não voltam. */
+  lost: string[];
+}
+
+export const tabsAfterUpdate = (): Promise<TabsAfterUpdate> => call("tabs_after_update");
+
 /** Baixa e confere a versão encontrada. */
 export const downloadUpdate = (): Promise<void> => call("download_update");
 
@@ -620,11 +634,16 @@ export const saveAttachment = (
   attachmentId: number,
 ): Promise<SavedAttachment | null> => call("save_attachment", { documentId, attachmentId });
 
-/** Salva todos numa pasta; sem `includeBlocked`, ficam de fora os que executam código. */
-export const saveAllAttachments = (
+/**
+ * Salva numa pasta os anexos de `attachmentIds`, ou todos, com `null`. Sem `includeBlocked`,
+ * ficam de fora os que executam código.
+ */
+export const saveAttachments = (
   documentId: number,
+  attachmentIds: number[] | null,
   includeBlocked: boolean,
-): Promise<SavedBatch | null> => call("save_all_attachments", { documentId, includeBlocked });
+): Promise<SavedBatch | null> =>
+  call("save_attachments", { documentId, attachmentIds, includeBlocked });
 
 /** Abre no programa padrão; o tipo que pede confirmação é recusado sem `confirmed`. */
 export const openAttachmentExternally = (

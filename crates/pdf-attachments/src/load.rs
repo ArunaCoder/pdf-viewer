@@ -64,6 +64,12 @@ impl Scope {
                     | b"M"
                     | b"Reason"
                     | b"Location"
+                    // As páginas, pelos campos que o formulário não lista.
+                    | b"Subtype"
+                    | b"Pages"
+                    | b"Count"
+                    | b"Annots"
+                    | b"Parent"
             ),
         }
     }
@@ -75,6 +81,9 @@ pub struct Loaded {
     pub contents: HashMap<ObjectId, Content>,
     /// Se a leitura já foi pela varredura, e repeti-la não traria nada de novo.
     pub was_scanned: bool,
+    /// Se há no arquivo partes danificadas, que podiam levar a algo que se consulta: entre os
+    /// objetos citados e, na varredura, em qualquer lugar.
+    pub has_losses: bool,
 }
 
 /// Abre o PDF pela tabela de referências dele, como qualquer leitor; se ela não se lê ou não
@@ -194,7 +203,12 @@ fn graph(pdf: &Pdf<'_>, scope: Scope, was_scanned: bool) -> Loaded {
             continue;
         }
         // O que não se lê fica faltando, e quem segue a referência é que dá pela falta.
-        let Ok(found) = pdf.object(id) else { continue };
+        let Ok(found) = pdf.object(id) else {
+            if pdf.is_damaged(id) {
+                pdf.note_loss();
+            }
+            continue;
+        };
         let pruned = graph.pruned(found.object, found.stream_start.is_some());
         if graph.weight > MAX_GRAPH_BYTES {
             pdf.budget.refuse();
@@ -213,6 +227,7 @@ fn graph(pdf: &Pdf<'_>, scope: Scope, was_scanned: bool) -> Loaded {
         document,
         contents,
         was_scanned,
+        has_losses: pdf.has_losses(),
     }
 }
 
@@ -264,9 +279,13 @@ impl Graph {
         let subtype = dict.get(b"Subtype").and_then(Object::as_name).unwrap_or_default();
         let is_clip = subtype == b"FileAttachment";
         let is_annotation = !is_stream && !subtype.is_empty() && !has_other_type(&dict);
-        // Um link, um carimbo, um comentário: não tem arquivo, e são quase todas. Já o campo
-        // de assinatura costuma ser a própria anotação que o desenha.
-        if self.scope == Scope::Attachments && is_annotation && !is_clip && !dict.has(b"AF") {
+        // Um link, um carimbo, um comentário: não tem arquivo nem assinatura, e são quase todas.
+        // Já o campo de assinatura costuma ser a própria anotação que o desenha.
+        let is_wanted = match self.scope {
+            Scope::Attachments => is_clip || dict.has(b"AF"),
+            Scope::Signatures => subtype == b"Widget" || dict.has(b"FT"),
+        };
+        if is_annotation && !is_wanted {
             return Object::Null;
         }
         let mut kept = Dictionary::new();
@@ -277,7 +296,9 @@ impl Graph {
             }
             self.weight += ENTRY_BYTES + key.len();
             let value = match value {
-                Object::Reference(pages) if key == b"Pages" => {
+                // Só a do catálogo espera, e ela vem primeiro: `/Pages` também é uma chave do
+                // dicionário `/Names`.
+                Object::Reference(pages) if key == b"Pages" && self.pages.is_none() => {
                     self.pages = Some(pages);
                     value
                 }

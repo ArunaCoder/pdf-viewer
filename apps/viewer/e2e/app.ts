@@ -192,6 +192,10 @@ function installFakeRust(setup: MockSetup): void {
     recent_log: () => "[INFO] violeta-pdf 0.1.0\n[WARN] simulated",
     show_log_folder: () => null,
     check_update: () => null,
+    tabs_after_update: () => ({
+      returning: setup.session.documents.filter(({ path }) => path !== null).length,
+      lost: setup.session.documents.filter(({ path }) => path === null).map(({ name }) => name),
+    }),
     download_update: () => null,
     install_update: () => ({ state: "closed" }),
     recent_documents: () => recent.map(({ id, name, folder }) => ({ id, name, folder })),
