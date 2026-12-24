@@ -98,6 +98,11 @@ export class FileReload {
     }
   }
 
+  /** Se há uma mudança por resolver na aba, ou uma troca em curso. */
+  concerns(view: DocumentView): boolean {
+    return this.changes.has(view) || this.reloading.has(view);
+  }
+
   private forget(view: DocumentView): void {
     this.changes.delete(view);
     view.fileNotice.hide();
@@ -157,7 +162,7 @@ export class FileReload {
     this.reloading.add(view);
     try {
       const info = await reloadDocument(view.info.id);
-      if (info) await this.put(view, info, revision);
+      if (info) await this.exchange(view, info, revision);
     } finally {
       this.reloading.delete(view);
     }
@@ -168,7 +173,16 @@ export class FileReload {
    * agora. A aba nova se abre escondida: se ela não abrir, ou se a pessoa mexer na antiga
    * enquanto isso, é a antiga que fica.
    */
-  async put(old: DocumentView, info: DocumentInfo, revision = old.saver.revision): Promise<void> {
+  async put(old: DocumentView, info: DocumentInfo): Promise<void> {
+    this.reloading.add(old);
+    try {
+      await this.exchange(old, info, old.saver.revision);
+    } finally {
+      this.reloading.delete(old);
+    }
+  }
+
+  private async exchange(old: DocumentView, info: DocumentInfo, revision: number): Promise<void> {
     const next = this.host.prepare({ ...info, view: old.currentReading() ?? old.info.view });
     if (!this.host.includes(next)) next.inherit(old);
     const failure = await next.opened();

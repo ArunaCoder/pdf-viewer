@@ -35,6 +35,7 @@ import {
 } from "./ipc";
 import { showJoin } from "./join-dialog";
 import { installLinkHint } from "./link-hint";
+import { LoadedTabs } from "./loaded-tabs";
 import { OpeningNotice } from "./opening-notice";
 import { viewerLib } from "./pdfjs";
 import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
@@ -88,6 +89,7 @@ export class App {
     erased: () => this.dismissOffer?.(),
     settled: () => this.closing,
   });
+  private readonly loaded = new LoadedTabs<DocumentView>(() => this.views);
   private readonly reloads = new FileReload({
     active: () => this.active,
     includes: (view) => this.views.includes(view),
@@ -312,11 +314,8 @@ export class App {
   private olderVersionOf({ path }: DocumentInfo): DocumentView | undefined {
     if (path === null) return undefined;
     return this.views.find(
-      ({ info, state, saver }) =>
-        info.path?.toLowerCase() === path.toLowerCase() &&
-        state.loaded &&
-        !saver.canSave &&
-        !saver.saving,
+      ({ info, saver }) =>
+        info.path?.toLowerCase() === path.toLowerCase() && !saver.canSave && !saver.saving,
     );
   }
 
@@ -343,7 +342,7 @@ export class App {
     const view = this.create(info);
     this.views.splice(index, 0, view);
     // A aba que voltou da última vez espera ser escolhida para ir ao disco.
-    if (info.size !== null) void view.load();
+    if (info.size !== null && this.loaded.hasRoom) void view.load();
     return view;
   }
 
@@ -365,10 +364,35 @@ export class App {
     this.active = view;
     for (const v of this.views) v.setShown(v === view);
     this.toolbar.bind(view);
-    void view?.load();
     if (focus) view?.focus();
     void this.refresh();
+    if (view) void this.show(view);
+  }
+
+  private async show(view: DocumentView): Promise<void> {
+    this.loaded.show(view);
+    await view.load();
+    this.restOthers();
     void this.reloads.check();
+  }
+
+  /** As abas que há muito não se veem soltam o documento; escolhidas, elas o carregam de novo
+   * no mesmo ponto. */
+  private restOthers(): void {
+    // No meio de um diálogo, de um menu ou de um arrasto, alguém pode estar com a aba na mão.
+    if (hasLayer() || this.tabs.held) return;
+    const idle = this.loaded
+      .surplus()
+      .filter((view) => view.canRest && !this.reloads.concerns(view));
+    if (idle.length === 0) return;
+    for (const old of idle) {
+      const next = this.create({ ...old.info, view: old.currentReading() ?? old.info.view });
+      next.inherit(old);
+      this.views.splice(this.views.indexOf(old), 1, next);
+      void old.rememberReading();
+      void old.destroy();
+    }
+    void this.refresh();
   }
 
   /** Põe `next` no lugar da aba `old`: é o mesmo arquivo, como ele está agora. */

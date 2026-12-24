@@ -50,7 +50,7 @@ import { ReadingMemory } from "./reading-memory";
 import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
 import { settings } from "./settings";
-import { Sidebar } from "./sidebar";
+import { Sidebar, type SidebarTab } from "./sidebar";
 import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
 import { modeName, SCROLL_MODES, SPREAD_MODES } from "./view-modes";
@@ -132,10 +132,14 @@ export class DocumentView {
     this.tellPasswordAsked = resolve;
   });
   private loading: Promise<void> | null = null;
+  /** O pdf.js já leu todas as páginas. */
+  private settled = false;
   /** O que a tela diz de o documento não ter aberto. */
   private failure: string | null = null;
   /** Tenta abrir de novo o documento que falhou. */
   retry = (): void => undefined;
+  /** A seção do painel lateral que estava à vista na aba de que esta tomou o lugar. */
+  private section: SidebarTab = "pages";
   /** Se a pessoa quer o painel lateral, que numa janela estreita começa fechado mesmo assim. */
   private sidebarWanted: boolean;
   /** Se o Rust ainda espera saber que o documento apareceu. */
@@ -281,6 +285,26 @@ export class DocumentView {
     return this.failure;
   }
 
+  /** O documento está carregado, ou a caminho. */
+  get holding(): boolean {
+    return this.loading !== null && this.failure === null;
+  }
+
+  /** Se outra aba pode tomar o lugar desta sem que nada se perca: ela está fora da vista, e
+   * nada depende do que está carregado — uma alteração, mesmo já salva, uma busca ou uma cópia
+   * em curso. */
+  get canRest(): boolean {
+    return (
+      this.state.loaded &&
+      this.settled &&
+      !this.foreground.active &&
+      this.saver.revision === 0 &&
+      !this.saver.saving &&
+      this.state.find.query === "" &&
+      !this.root.classList.contains("copying")
+    );
+  }
+
   /** O documento não abriu, e a tela diz por quê. */
   get failed(): boolean {
     return this.failure !== null;
@@ -323,10 +347,15 @@ export class DocumentView {
       this.saver.attach(pdf);
       watchPageFailures(pdf, this.viewer, this.eventBus);
       this.viewer.setDocument(pdf);
-      // A primeira página ilegível falha aqui, depois de o documento já ter sido aceito.
-      this.viewer.pagesPromise?.catch((error: unknown) => {
-        if (!this.destroyed) this.showLoadError(error);
-      });
+      this.viewer.pagesPromise?.then(
+        () => {
+          this.settled = true;
+        },
+        // A primeira página ilegível falha aqui, depois de o documento já ter sido aceito.
+        (error: unknown) => {
+          if (!this.destroyed) this.showLoadError(error);
+        },
+      );
       this.linkService.setDocument(pdf, null);
       this.state.pages = pdf.numPages;
       this.state.loaded = true;
@@ -340,6 +369,7 @@ export class DocumentView {
           this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
       });
       this.sidebarSlot.append(this.sidebar.root);
+      this.sidebar.show(this.section);
       this.sidebar.setOpen(this.state.sidebarShown);
       this.host.changed(this);
       if (this.container.clientWidth === 0) this.announce();
@@ -805,13 +835,16 @@ export class DocumentView {
     return this.memory.flush();
   }
 
-  /** Toma o lugar de `old`, que é o mesmo arquivo antes de mudar no disco: o que a pessoa já
-   * disse àquela aba vale nesta. */
+  /** Toma o lugar de `old`, que é o mesmo arquivo: o que a pessoa já disse àquela aba, e como a
+   * arrumou, vale nesta. */
   inherit(old: DocumentView): void {
+    const { nightMode, sidebarOpen, drawerOpen, attachmentCount } = old.state;
     this.password = old.password;
     this.attachmentsTold = true;
-    this.state.nightMode = old.state.nightMode;
-    this.setDrawer(old.state.drawerOpen);
+    this.section = old.sidebar?.current ?? old.section;
+    Object.assign(this.state, { nightMode, sidebarOpen, drawerOpen, attachmentCount });
+    this.navigation.continueFrom(old.navigation);
+    this.applyLayout();
   }
 
   /** Retoma a leitura onde ela ficou na aba de que esta toma o lugar. */
@@ -834,6 +867,9 @@ export class DocumentView {
     this.viewer.cleanup();
     this.viewer.setDocument(null);
     this.linkService.setDocument(null);
+    // Recém-carregado, o documento ainda espera a primeira página, e soltá-lo antes dela deixa
+    // no pdf.js um erro que ninguém trata.
+    await this.pdf?.getPage(1).catch(() => undefined);
     // No pdf.js 6 o documento é liberado pela tarefa que o carregou: worker, páginas e
     // fontes vão juntos.
     await this.loadingTask?.destroy();

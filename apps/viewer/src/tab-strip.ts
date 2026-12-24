@@ -59,6 +59,11 @@ export class TabStrip {
     return this.scroller.listButton;
   }
 
+  /** Uma aba está sob o botão do mouse: trocá-la agora perderia o clique ou o arrasto. */
+  get held(): boolean {
+    return this.drag.held;
+  }
+
   /** Deixa uma aba por documento, na ordem de `views`, com a de `active` em destaque. */
   sync(views: readonly DocumentView[], active: DocumentView | null): void {
     const arrived = views.some((view) => !this.tabs.has(view));

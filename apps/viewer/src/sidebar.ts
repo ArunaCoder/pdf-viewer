@@ -10,7 +10,7 @@ export interface SidebarHost extends ThumbnailHost {
   openLink(url: string, label: string): void;
 }
 
-type SidebarTab = "pages" | "outline";
+export type SidebarTab = "pages" | "outline";
 
 interface OutlineItem {
   title: string;
@@ -69,7 +69,12 @@ export class Sidebar {
     );
   }
 
-  private show(which: SidebarTab): void {
+  /** A seção à vista. */
+  get current(): SidebarTab {
+    return this.tab;
+  }
+
+  show(which: SidebarTab): void {
     this.tab = which;
     for (const [key, tab] of Object.entries(this.tabs)) {
       const active = key === which;

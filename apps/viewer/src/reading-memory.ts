@@ -36,9 +36,7 @@ export class ReadingMemory {
   resume(): void {
     const { target, viewer } = this;
     if (!target || viewer.pagesCount === 0 || viewer.container.clientWidth === 0) return;
-    // O arquivo pode ter encolhido desde então.
-    const page = Math.min(target.page, viewer.pagesCount);
-    this.navigation.show({ page, left: target.left, top: target.top });
+    this.navigation.show(target);
     if (this.measured) this.settle();
     else this.waitForPages();
   }

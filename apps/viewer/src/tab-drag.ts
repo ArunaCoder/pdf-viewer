@@ -66,6 +66,11 @@ export class TabDrag {
     );
   }
 
+  /** O botão do mouse está apertado sobre uma aba. */
+  get held(): boolean {
+    return this.gesture !== null;
+  }
+
   /** Desiste do arrasto: tudo volta para onde estava. */
   cancel(): void {
     const { gesture, strip } = this;
