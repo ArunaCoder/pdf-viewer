@@ -3,10 +3,10 @@
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
-use crate::collect::{Found, resolve_dict};
+use crate::collect::{Filespec, Found, resolve_dict};
 use crate::date::PdfDate;
 use crate::index::UnreadableReason;
-use crate::text::display_text;
+use crate::reader::Reader;
 
 /// As chaves de nome da especificação, na ordem de preferência: `/UF` é a única em Unicode
 /// garantido; `/F` é a de compatibilidade; as três últimas são de plataforma, obsoletas
@@ -16,10 +16,8 @@ const NAME_KEYS: [&[u8]; 5] = [b"UF", b"F", b"Unix", b"Mac", b"DOS"];
 /// As chaves do `/EF` que apontam para o stream embutido, na mesma preferência.
 const STREAM_KEYS: [&[u8]; 5] = [b"UF", b"F", b"Unix", b"Mac", b"DOS"];
 
-/// Tudo o que a especificação diz do anexo, ainda sem o id que o índice atribui.
-pub struct Draft {
-    pub stream: Stream,
-    pub name: Option<String>,
+/// O que a especificação e o stream dizem do anexo, além do nome.
+pub struct Details {
     pub description: Option<String>,
     pub mime_type: Option<String>,
     pub declared_size: Option<u64>,
@@ -29,81 +27,90 @@ pub struct Draft {
     pub relationship: Option<String>,
 }
 
-/// O nome que a especificação dá ao arquivo, sem caminho, ou a chave da árvore de nomes.
-pub fn name_of(document: &Document, found: &Found<'_>) -> Option<String> {
-    NAME_KEYS
-        .iter()
-        .find_map(|key| {
-            found
-                .filespec
-                .get(key)
-                .ok()
-                .and_then(|value| display_text(document, value))
-        })
-        .map(|name| last_component(&name).to_owned())
-        .filter(|name| !name.is_empty())
-        .or_else(|| found.tree_key.clone())
+/// O nome que a especificação dá ao arquivo, sem caminho.
+pub fn name_of(reader: &Reader<'_>, filespec: Filespec<'_>) -> Option<String> {
+    let name = match filespec {
+        Filespec::Dictionary(dict) => NAME_KEYS.iter().find_map(|key| text_value(reader, dict, key)),
+        Filespec::Path(path) => reader.text(path),
+    }?;
+    let name = last_component(&name);
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// O id do stream que guarda os bytes do arquivo — a identidade do anexo. A especificação
-/// sem `/EF` é de arquivo **externo** (o PDF só cita um caminho); com `/EF` mas sem
-/// referência a stream, está quebrada.
-pub fn embedded_stream_id(document: &Document, found: &Found<'_>) -> Result<ObjectId, UnreadableReason> {
-    let embedded = resolve_dict(document, found.filespec.get(b"EF").ok()).ok_or(UnreadableReason::NotEmbedded)?;
+/// O stream que guarda os bytes do arquivo, com o id que o identifica. A especificação sem
+/// `/EF` é de arquivo **externo** (o PDF só cita um caminho); com `/EF` mas sem nenhuma chave
+/// que leve a um stream, está quebrada.
+pub fn embedded_stream<'a>(
+    document: &'a Document,
+    filespec: Filespec<'a>,
+) -> Result<(ObjectId, &'a Stream), UnreadableReason> {
+    let Filespec::Dictionary(filespec) = filespec else {
+        return Err(UnreadableReason::NotEmbedded);
+    };
+    let embedded = filespec.get(b"EF").map_err(|_| UnreadableReason::NotEmbedded)?;
+    let embedded = resolve_dict(document, Some(embedded)).ok_or(UnreadableReason::MissingStream)?;
     STREAM_KEYS
         .iter()
-        .find_map(|key| embedded.get(key).and_then(Object::as_reference).ok())
+        .find_map(|key| match document.dereference(embedded.get(key).ok()?).ok()? {
+            (Some(id), Object::Stream(stream)) => Some((id, stream)),
+            _ => None,
+        })
         .ok_or(UnreadableReason::MissingStream)
 }
 
-/// Lê a especificação e o stream `stream_id` que [`embedded_stream_id`] achou nela.
-pub fn read(document: &Document, found: &Found<'_>, stream_id: ObjectId) -> Result<Draft, UnreadableReason> {
-    let filespec = found.filespec;
-    let stream = document
-        .get_object(stream_id)
-        .and_then(Object::as_stream)
-        .map_err(|_| UnreadableReason::MissingStream)?
-        .clone();
-
-    let params = resolve_dict(document, stream.dict.get(b"Params").ok());
+/// Lê a especificação e os parâmetros do `stream` que [`embedded_stream`] achou nela.
+pub fn details(reader: &Reader<'_>, found: &Found<'_>, stream: &Stream) -> Details {
+    let filespec = match found.filespec {
+        Filespec::Dictionary(dict) => Some(dict),
+        Filespec::Path(_) => None,
+    };
+    let params = resolve_dict(reader.document, stream.dict.get(b"Params").ok());
     let date = |key: &[u8]| {
         params
-            .and_then(|params| text_value(document, params, key))
+            .and_then(|params| text_value(reader, params, key))
             .and_then(|text| PdfDate::parse(&text))
     };
-
-    Ok(Draft {
-        name: name_of(document, found),
-        description: text_value(document, filespec, b"Desc").or_else(|| found.annotation_text.clone()),
-        mime_type: name_value(&stream.dict, b"Subtype").filter(|mime| mime.contains('/')),
+    Details {
+        description: filespec
+            .and_then(|filespec| text_value(reader, filespec, b"Desc"))
+            .or_else(|| reader.text(found.annotation_text?)),
+        mime_type: reader.name(&stream.dict, b"Subtype").filter(|mime| mime.contains('/')),
         declared_size: params
-            .and_then(|params| params.get(b"Size").and_then(Object::as_i64).ok())
+            .and_then(|params| reader.value(params, b"Size")?.as_i64().ok())
             .and_then(|size| u64::try_from(size).ok()),
         created: date(b"CreationDate"),
         modified: date(b"ModDate"),
-        checksum: params.and_then(|params| checksum(document, params)),
-        relationship: name_value(filespec, b"AFRelationship"),
-        stream,
-    })
+        checksum: params.and_then(|params| checksum(reader.value(params, b"CheckSum")?.as_str().ok()?)),
+        relationship: filespec.and_then(|filespec| reader.name(filespec, b"AFRelationship")),
+    }
 }
 
 /// O texto de `key` em `dict`, decodificado para exibição.
-fn text_value(document: &Document, dict: &Dictionary, key: &[u8]) -> Option<String> {
-    dict.get(key).ok().and_then(|value| display_text(document, value))
+fn text_value(reader: &Reader<'_>, dict: &Dictionary, key: &[u8]) -> Option<String> {
+    reader.text(dict.get(key).ok()?)
 }
 
-/// O nome PDF de `key` em `dict`, como texto. O parser já desfez os escapes `#2F`.
-fn name_value(dict: &Dictionary, key: &[u8]) -> Option<String> {
-    let name = dict.get(key).and_then(Object::as_name).ok()?;
-    let text = String::from_utf8_lossy(name);
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+/// O MD5 declarado em `/CheckSum`: os 16 bytes, ou os 32 dígitos hexadecimais que alguns
+/// produtores gravam como texto.
+///
+/// Tudo zero é o valor de quem reservou o campo e não o preencheu; tomá-lo por declaração
+/// faria todo anexo desse produtor parecer alterado.
+fn checksum(declared: &[u8]) -> Option<[u8; 16]> {
+    let bytes = declared.try_into().ok().or_else(|| from_hex(declared))?;
+    (bytes != [0; 16]).then_some(bytes)
 }
 
-/// O MD5 declarado em `/CheckSum`: uma string de exatamente 16 bytes, ou nada.
-fn checksum(document: &Document, params: &Dictionary) -> Option<[u8; 16]> {
-    let value = document.dereference(params.get(b"CheckSum").ok()?).ok()?.1;
-    value.as_str().ok()?.try_into().ok()
+/// Os 16 bytes que os 32 dígitos hexadecimais de `text` representam.
+fn from_hex(text: &[u8]) -> Option<[u8; 16]> {
+    let (pairs, []) = text.as_chunks::<2>() else {
+        return None;
+    };
+    let digit = |byte: u8| char::from(byte).to_digit(16).and_then(|digit| u8::try_from(digit).ok());
+    let bytes: Vec<u8> = pairs
+        .iter()
+        .map(|&[high, low]| Some(digit(high)? * 16 + digit(low)?))
+        .collect::<Option<_>>()?;
+    bytes.try_into().ok()
 }
 
 /// O último componente de um caminho de especificação de arquivo, que separa com `/` e,

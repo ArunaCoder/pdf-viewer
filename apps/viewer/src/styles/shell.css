@@ -5,6 +5,8 @@
   grid-template-rows: var(--topbar-h) auto 1fr;
   height: 100%;
   background: var(--bg);
+  /* Nada na janela rola a casca: nem o foco que cai num elemento fora da área visível. */
+  overflow: clip;
 }
 
 .topbar {
@@ -34,7 +36,7 @@
   height: 26px;
   border-radius: 8px;
   background: var(--gradient-brand);
-  color: #fff;
+  color: var(--text-on-accent);
   box-shadow: var(--glow);
 }
 
@@ -51,6 +53,27 @@
 
 .topbar-spacer {
   flex: 1;
+}
+
+.topbar > .btn {
+  flex: none;
+}
+
+/* ── Painéis fechados ────────────────────────────────────────────────────── */
+
+/* O painel fechado some da leitura, do Tab e da pintura — a sombra dele cairia sobre a
+ * página. A visibilidade só muda no fim do movimento, para o fechar continuar animado. */
+.workspace:not(.sidebar-open) > .sidebar-slot,
+.workspace:not(.drawer-open) > .drawer {
+  visibility: hidden;
+  transition: visibility 0s linear var(--dur-slow);
+}
+
+/* O contorno do documento diz que as teclas de leitura são dele. Só para quem anda pelo
+ * teclado: quem usa o mouse não precisa de uma moldura em volta da página. */
+[data-navigation="keyboard"] .viewer-container:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: -2px;
 }
 
 /* ── Abas ────────────────────────────────────────────────────────────────── */
@@ -76,8 +99,9 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  flex: 0 1 220px;
+  flex: 0 1 auto;
   min-width: 120px;
+  max-width: 220px;
   height: 100%;
   padding: 0 6px 0 12px;
   border-radius: 10px 10px 0 0;
@@ -86,6 +110,12 @@
   transition:
     background var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
+}
+
+/* Para dentro: a barra corta o que passa da altura dela. */
+.tab:focus-visible,
+.tab-close:focus-visible {
+  outline-offset: -2px;
 }
 
 .tab:hover {
@@ -137,6 +167,7 @@
 }
 
 .tab:hover .tab-close,
+.tab:focus-within .tab-close,
 .tab.active .tab-close {
   opacity: 1;
 }

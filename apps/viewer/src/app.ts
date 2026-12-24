@@ -5,41 +5,58 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf, shortcutText } from "./commands";
+import { copyText, installContextMenu } from "./context-menu";
+import { limitCopyTo } from "./copy";
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
+import { oncePerFrame } from "./frame";
 import { icon } from "./icons";
 import {
   clearRecent,
   closeDocument,
   type DocumentInfo,
+  type OpenFailure,
   type OpenOutcome,
+  onCloseRequested,
   onDocumentsOpened,
+  onDocumentsOpening,
   openRecent,
   pickDocuments,
   type RecentEntry,
   recentDocuments,
-  saveDocumentCopy,
+  removeRecent,
+  type Session,
   showInFolder,
-  takePendingDocuments,
+  startSession,
   toFailure,
 } from "./ipc";
+import { OpeningNotice } from "./opening-notice";
+import { viewerLib } from "./pdfjs";
+import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
+import { recentSection } from "./recents";
+import { focusNextArea } from "./regions";
+import { WindowCloser } from "./saving";
+import { rememberedTabs, rememberTabs } from "./session-tabs";
 import { comboOf } from "./shortcuts";
-import { cycleIndex, indexAfterClose, insertionIndex } from "./tab-order";
+import { cycleIndex, indexAfterClose, insertionIndex, restoredOrder } from "./tab-order";
+import { TabStrip } from "./tab-strip";
 import { applyTheme, currentTheme } from "./theme";
-import { Toolbar } from "./toolbar";
-import { button, toast } from "./ui";
+import { Toolbar, type ToolbarActions } from "./toolbar";
+import { button, hasLayer, type MenuEntry, mountToasts, setFocusHome, toast } from "./ui";
 
 const APP_NAME = "Violeta PDF";
 
 export class App {
   private readonly views: DocumentView[] = [];
   private active: DocumentView | null = null;
-  private readonly tabs = el("div", {
-    class: "tabs",
-    attrs: { role: "tablist", "aria-label": "Documentos" },
+  private readonly tabs = new TabStrip({
+    activate: (view) => this.activate(view),
+    close: (view) => void this.close(view),
   });
   private readonly stage = el("main", { class: "stage" });
   private readonly welcome = el("div", { class: "welcome" });
+  private readonly opening = new OpeningNotice();
   private readonly dropOverlay = el(
     "div",
     { class: "drop-overlay", attrs: { "aria-hidden": "true" } },
@@ -50,16 +67,29 @@ export class App {
       ]),
     ],
   );
+  private readonly actions: ToolbarActions = {
+    open: () => void this.pick(),
+    save: () => this.active?.saver.save(),
+    saveCopy: () => void this.active?.saver.saveCopy(),
+    showInFolder: () => void this.showInFolder(),
+    print: () => void this.active?.print(),
+    toggleFullscreen: () => void toggleFullscreen(),
+  };
+  private readonly closer = new WindowCloser<DocumentView>(
+    () => this.views,
+    () => this.active,
+    (view) => this.activate(view),
+  );
+  /** Quantas vezes o Rust já entregou cada documento, o que ele confere ao fechar um. */
+  private readonly deliveries = new Map<number, number>();
+  private windowTitle = "";
+  /** Tira da tela o aviso de que um recente não abriu. */
+  private dismissRecentFailure: (() => void) | null = null;
   private readonly toolbar: Toolbar;
   private readonly themeButton: HTMLButtonElement;
 
   constructor(private readonly mount: HTMLElement) {
-    this.toolbar = new Toolbar({
-      open: () => void this.pick(),
-      saveCopy: () => void this.saveCopy(),
-      showInFolder: () => void this.showInFolder(),
-      toggleFullscreen: () => void toggleFullscreen(),
-    });
+    this.toolbar = new Toolbar(this.actions);
     this.themeButton = button({
       icon: "sun",
       title: "Alternar tema",
@@ -76,10 +106,11 @@ export class App {
             el("span", { class: "brand-mark" }, [icon("paperclip", 16)]),
             el("span", { class: "brand-name", text: "Violeta" }),
           ]),
-          this.tabs,
+          this.tabs.root,
           button({
             icon: "plus",
-            title: "Abrir PDF (Ctrl+O)",
+            command: "open",
+            title: "Abrir PDF em nova aba",
             class: "tab-new",
             onClick: () => void this.pick(),
           }),
@@ -87,7 +118,7 @@ export class App {
           this.themeButton,
           button({
             icon: "maximize",
-            title: "Tela cheia (F11)",
+            command: "fullscreen",
             onClick: () => void toggleFullscreen(),
           }),
         ]),
@@ -97,51 +128,103 @@ export class App {
       this.dropOverlay,
     );
     this.stage.append(this.welcome);
+    mountToasts();
+    setFocusHome(() => this.active?.focus());
     window.addEventListener("keydown", (event) => this.onKey(event));
+    // Como a pessoa anda pela janela: o estilo mostra o contorno do documento só a quem usa
+    // o teclado para isso.
+    window.addEventListener("pointerdown", () => markNavigation("pointer"), true);
+    window.addEventListener("mouseup", (event) => this.onMouseUp(event));
+    this.stage.addEventListener("click", (event) => this.returnToDocument(event));
+    limitCopyTo(() => this.active);
+    installContextMenu({
+      activeView: () => this.active,
+      tabEntries: (id) => this.tabEntries(id),
+      search: (text) => this.toolbar.search(text),
+    });
     await this.listenForDrops();
-    await onDocumentsOpened((outcome) => this.receive(outcome));
-    this.receive(await takePendingDocuments());
+    await this.listenToRust();
     await this.refresh();
+  }
+
+  /** Liga os avisos do Rust e mostra o que ele já tem. O aviso que chegar antes da resposta
+   * espera por ela: fala de uma mudança posterior ao que ela conta. */
+  private async listenToRust(): Promise<void> {
+    let ready = (): void => undefined;
+    const restored = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    await onCloseRequested(() => void this.closer.run());
+    await onDocumentsOpened((outcome) => void restored.then(() => this.receive(outcome)));
+    await onDocumentsOpening((names) => void restored.then(() => this.opening.update(names)));
+    this.restore(await startSession());
+    ready();
   }
 
   // ── Documentos ────────────────────────────────────────────────────────────
 
-  private receive(outcome: OpenOutcome): void {
-    for (const failure of outcome.failed) {
-      toast("error", `${failure.name}: ${toFailure(failure.error).message}`);
+  /** As abas dos documentos que o Rust já tinha: os da linha de comando ou, numa recarga, os
+   * de antes dela, na mesma ordem e com a mesma aba à frente. */
+  private restore(session: Session): void {
+    this.opening.update(session.opening);
+    session.failed.forEach(reportFailure);
+    for (const info of session.documents) this.countDelivery(info);
+    const saved = rememberedTabs();
+    for (const info of restoredOrder(session.documents, saved)) {
+      this.insert(info, this.views.length);
     }
-    outcome.opened.forEach((info, position) => {
-      this.add(info, position === outcome.opened.length - 1);
-    });
-    if (outcome.opened.length > 0) void this.refreshRecent();
+    const front = this.views.find((view) => view.info.id === saved.active) ?? this.views.at(-1);
+    if (front) this.activate(front);
   }
 
+  private receive(outcome: OpenOutcome): void {
+    outcome.failed.forEach(reportFailure);
+    for (const info of outcome.opened) this.add(info, !outcome.background);
+  }
+
+  /** A aba do documento: a que já existe, se ele já está aberto, ou uma nova. */
   private add(info: DocumentInfo, activate: boolean): void {
+    this.countDelivery(info);
+    const open = this.views.find((view) => view.info.id === info.id);
+    const tabs = this.views.map((view) => view.info);
+    const view = open ?? this.insert(info, insertionIndex(info, tabs));
+    if (activate || !this.active) this.activate(view);
+    else void this.refresh();
+  }
+
+  private countDelivery({ id }: DocumentInfo): void {
+    this.deliveries.set(id, (this.deliveries.get(id) ?? 0) + 1);
+  }
+
+  private insert(info: DocumentInfo, index: number): DocumentView {
     const view = new DocumentView(info, {
       openDocument: (opened) => this.add(opened, true),
       changed: (changed) => this.changed(changed),
       close: (closing) => void this.close(closing),
+      activate: (chosen) => this.activate(chosen),
     });
-    const parent =
-      info.parentId === null ? -1 : this.views.findIndex((v) => v.info.id === info.parentId);
-    this.views.splice(insertionIndex(parent >= 0 ? parent : null, this.views.length), 0, view);
+    this.views.splice(index, 0, view);
     this.stage.append(view.root);
-    if (activate || !this.active) this.activate(view);
-    else void this.refresh();
     void view.load();
+    return view;
   }
 
   private activate(view: DocumentView | null): void {
     this.active = view;
-    for (const v of this.views) v.root.classList.toggle("active", v === view);
+    for (const v of this.views) v.setShown(v === view);
     this.toolbar.bind(view);
     view?.focus();
     void this.refresh();
   }
 
-  private async close(view: DocumentView): Promise<void> {
+  /** Fecha a aba; `false` se a pessoa preferiu mantê-la, com o que há nela por salvar. */
+  private async close(view: DocumentView): Promise<boolean> {
+    if (!this.views.includes(view)) return true;
+    // A pergunta é sobre o que está na tela.
+    if (view.state.modified && view !== this.active) this.activate(view);
+    if (!(await view.saver.confirmClose())) return false;
     const index = this.views.indexOf(view);
-    if (index < 0) return;
+    if (index < 0) return true;
     this.views.splice(index, 1);
     if (this.active === view) {
       const next = indexAfterClose(index, this.views.length + 1);
@@ -149,53 +232,140 @@ export class App {
     } else {
       void this.refresh();
     }
-    try {
-      await view.destroy();
-    } finally {
-      // O documento já sumiu da interface; a falha de liberar os bytes só pesa na memória.
-      await closeDocument(view.info.id).catch(() => undefined);
-    }
+    // O Rust fica sabendo já, antes de a aba terminar de se desfazer: o mesmo arquivo pedido
+    // de novo tem de abrir, e não voltar para o documento que está saindo. Se ele já respondeu
+    // com este, a conta das entregas não fecha, e o documento fica para a aba que vem. A falha
+    // de liberar os bytes só pesa na memória.
+    const { id } = view.info;
+    const released = closeDocument(id, this.deliveries.get(id) ?? 0).catch(() => undefined);
+    await view.destroy();
+    await released;
+    return true;
   }
 
+  /**
+   * Fecha `closing` um a um; a aba `keep` fica à vista se a ativa estiver entre elas. Desistir
+   * de fechar uma delas para ali: ela fica à vista, e as seguintes não se fecham.
+   */
+  private async closeAll(closing: DocumentView[], keep: DocumentView): Promise<void> {
+    const home = this.active && !closing.includes(this.active) ? this.active : keep;
+    if (this.active !== home) this.activate(home);
+    for (const view of closing) {
+      if (!(await this.close(view))) return;
+    }
+    // Perguntar sobre uma aba a trouxe para a frente.
+    if (this.active !== home && this.views.includes(home)) this.activate(home);
+  }
+
+  private tabEntries(id: number): MenuEntry[] {
+    const index = this.views.findIndex((view) => view.info.id === id);
+    const view = this.views[index];
+    if (!view) return [];
+    const { path } = view.info;
+    const others = this.views.filter((other) => other !== view);
+    const right = this.views.slice(index + 1);
+    return [
+      {
+        label: "Fechar",
+        icon: "x",
+        ...(view === this.active ? { shortcut: shortcutText("closeTab") } : {}),
+        run: () => void this.close(view),
+      },
+      {
+        label: "Fechar as outras",
+        disabled: others.length === 0,
+        run: () => void this.closeAll(others, view),
+      },
+      {
+        label: "Fechar as da direita",
+        disabled: right.length === 0,
+        run: () => void this.closeAll(right, view),
+      },
+      { separator: true },
+      {
+        label: "Mostrar na pasta",
+        icon: "folder-open",
+        disabled: path === null,
+        run: () => void this.showInFolder(view),
+      },
+      {
+        label: "Copiar caminho",
+        icon: "copy",
+        disabled: path === null,
+        run: () => void copyText(path ?? "", "Caminho copiado."),
+      },
+    ];
+  }
+
+  // Uma busca em documento longo avisa de um resultado por página.
+  private readonly renderToolbar = oncePerFrame(() => this.toolbar.render());
+
   private changed(view: DocumentView): void {
-    if (view === this.active) this.toolbar.render();
-    this.renderTabs();
+    if (view === this.active) {
+      this.renderToolbar();
+      this.renderTitle();
+    }
+    this.tabs.update(view);
   }
 
   // ── Comandos ──────────────────────────────────────────────────────────────
 
   private async pick(): Promise<void> {
     try {
-      this.receive(await pickDocuments());
+      await pickDocuments();
     } catch (error) {
       toast("error", toFailure(error).message);
     }
   }
 
-  private async openRecentAt(index: number): Promise<void> {
+  private async openRecent(entry: RecentEntry): Promise<void> {
     try {
-      this.add(await openRecent(index), true);
+      this.add(await openRecent(entry.id), true);
+    } catch (error) {
+      const failure = toFailure(error);
+      const gone = failure.code === "file_not_found" || failure.code === "location_unavailable";
+      this.dismissRecentFailure = toast(
+        "error",
+        `${entry.name}: ${failure.message}`,
+        gone ? { label: "Tirar da lista", run: () => void this.removeRecent(entry) } : undefined,
+      );
       await this.refreshRecent();
-    } catch (error) {
-      toast("error", toFailure(error).message);
-      await this.refreshRecent();
     }
   }
 
-  private async saveCopy(): Promise<void> {
-    if (!this.active) return;
+  private async removeRecent(entry: RecentEntry): Promise<void> {
+    this.dismissRecentFailure?.();
+    const rows = [...this.welcome.querySelectorAll<HTMLElement>(".recent-row")];
+    const position = rows.findIndex((row) => row.dataset.recent === String(entry.id));
     try {
-      const saved = await saveDocumentCopy(this.active.info.id);
-      if (saved) toast("success", `Cópia salva em ${saved.path}`);
+      await removeRecent(entry.id);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
+    await this.refreshRecent();
+    this.focusRecent(position);
   }
 
-  private async showInFolder(): Promise<void> {
-    if (!this.active) return;
+  /** O botão acionado saiu com o item: o foco passa para o vizinho, e não para o nada. */
+  private focusRecent(position: number): void {
+    const buttons = [...this.welcome.querySelectorAll<HTMLElement>(".recent-remove")];
+    const next = buttons[Math.min(Math.max(position, 0), buttons.length - 1)];
+    (next ?? this.welcome.querySelector<HTMLElement>(".btn-primary"))?.focus();
+  }
+
+  private async clearRecent(): Promise<void> {
     try {
-      await showInFolder(this.active.info.id);
+      await clearRecent();
+    } catch (error) {
+      toast("error", toFailure(error).message);
+    }
+    await this.refreshRecent();
+  }
+
+  private async showInFolder(view = this.active): Promise<void> {
+    if (!view) return;
+    try {
+      await showInFolder(view.info.id);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
@@ -209,7 +379,9 @@ export class App {
   private renderThemeButton(): void {
     const dark = currentTheme() === "dark";
     this.themeButton.replaceChildren(icon(dark ? "sun" : "moon"));
-    this.themeButton.title = dark ? "Tema claro" : "Tema escuro";
+    const name = dark ? "Tema claro" : "Tema escuro";
+    this.themeButton.title = name;
+    this.themeButton.setAttribute("aria-label", name);
   }
 
   // ── Renderização ──────────────────────────────────────────────────────────
@@ -218,54 +390,26 @@ export class App {
     const empty = this.views.length === 0;
     this.welcome.hidden = !empty;
     this.toolbar.root.hidden = empty;
-    this.renderTabs();
-    const title = this.active ? `${this.active.info.name} · ${APP_NAME}` : APP_NAME;
-    document.title = title;
-    await getCurrentWindow()
-      .setTitle(title)
-      .catch(() => undefined);
+    this.tabs.sync(this.views, this.active);
+    this.renderTitle();
+    rememberTabs({
+      order: this.views.map((view) => view.info.id),
+      active: this.active?.info.id ?? null,
+    });
     if (empty) await this.refreshRecent();
   }
 
-  private renderTabs(): void {
-    clear(this.tabs);
-    for (const view of this.views) {
-      const active = view === this.active;
-      const count = view.state.attachmentCount ?? 0;
-      const tab = el(
-        "div",
-        {
-          class: `tab${active ? " active" : ""}`,
-          title: view.info.path ?? `${view.info.name} (anexo)`,
-          attrs: { role: "tab", "aria-selected": String(active), tabindex: active ? "0" : "-1" },
-          on: {
-            click: () => this.activate(view),
-            auxclick: (event) => {
-              if (event.button === 1) void this.close(view);
-            },
-          },
-        },
-        [
-          el("span", { class: "tab-icon" }, [
-            icon(view.info.parentId === null ? "file-pdf" : "paperclip", 15),
-          ]),
-          el("span", { class: "tab-name", text: view.info.name }),
-          count > 0 ? el("span", { class: "tab-dot", title: `${count} anexo(s)` }) : null,
-          button({
-            icon: "x",
-            title: "Fechar (Ctrl+W)",
-            size: "sm",
-            class: "tab-close",
-            onClick: (event) => {
-              event.stopPropagation();
-              void this.close(view);
-            },
-          }),
-        ],
-      );
-      this.tabs.append(tab);
-    }
-    this.tabs.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  private renderTitle(): void {
+    const view = this.active;
+    const title = view
+      ? `${view.state.modified ? "• " : ""}${view.info.name} · ${APP_NAME}`
+      : APP_NAME;
+    if (title === this.windowTitle) return;
+    this.windowTitle = title;
+    document.title = title;
+    void getCurrentWindow()
+      .setTitle(title)
+      .catch(() => undefined);
   }
 
   private async refreshRecent(): Promise<void> {
@@ -317,44 +461,11 @@ export class App {
     );
     if (recent.length === 0) return;
     this.welcome.append(
-      el("section", { class: "recent" }, [
-        el("header", { class: "recent-header" }, [
-          el("h2", {}, [icon("clock", 16), el("span", { text: "Recentes" })]),
-          button({
-            label: "Limpar",
-            size: "sm",
-            onClick: () =>
-              void clearRecent()
-                .then(() => this.refreshRecent())
-                .catch((error: unknown) => toast("error", toFailure(error).message)),
-          }),
-        ]),
-        el(
-          "ul",
-          { class: "recent-list" },
-          recent.map((entry, index) =>
-            el("li", {}, [
-              el(
-                "button",
-                {
-                  class: "recent-item",
-                  attrs: { type: "button" },
-                  title: `${entry.folder}\\${entry.name}`,
-                  on: { click: () => void this.openRecentAt(index) },
-                },
-                [
-                  el("span", { class: "recent-icon" }, [icon("file-pdf", 20)]),
-                  el("span", { class: "recent-text" }, [
-                    el("span", { class: "recent-name", text: entry.name }),
-                    el("span", { class: "recent-folder", text: entry.folder }),
-                  ]),
-                  icon("chevron-right", 16),
-                ],
-              ),
-            ]),
-          ),
-        ),
-      ]),
+      recentSection(recent, {
+        open: (entry) => void this.openRecent(entry),
+        remove: (entry) => void this.removeRecent(entry),
+        clear: () => void this.clearRecent(),
+      }),
     );
   }
 
@@ -368,62 +479,106 @@ export class App {
     });
   }
 
-  /** Os atalhos que valem com ou sem documento aberto. */
-  private readonly globalKeys: Record<string, (event: KeyboardEvent) => void> = {
-    "ctrl+o": () => void this.pick(),
-    "ctrl+tab": () => this.cycle(1),
-    "ctrl+shift+tab": () => this.cycle(-1),
-    f11: () => void toggleFullscreen(),
-    // Recarregar trocaria a sessão inteira por uma vazia, e imprimir imprimiria a
-    // interface do app, não o documento.
-    f5: () => undefined,
-    "ctrl+p": () => undefined,
-    "ctrl+shift+r": () => this.active?.rotate(-90),
-    "ctrl+r": () => this.active?.rotate(90),
+  /** O que cada comando que dispensa documento faz. */
+  private readonly appCommands: Record<CommandsOf<"app">, () => void> = {
+    open: () => this.actions.open(),
+    nextTab: () => this.cycle(1),
+    previousTab: () => this.cycle(-1),
+    nextArea: () => focusNextArea(this.mount, 1),
+    previousArea: () => focusNextArea(this.mount, -1),
+    fullscreen: () => this.actions.toggleFullscreen(),
   };
 
-  /** Os atalhos do documento ativo. */
-  private readonly documentKeys: Record<
-    string,
-    (view: DocumentView, event: KeyboardEvent) => void
+  /** O que cada comando faz no documento ativo. */
+  private readonly documentCommands: Record<CommandsOf<"document">, (view: DocumentView) => void> =
+    {
+      save: () => void this.actions.save(),
+      saveCopy: () => this.actions.saveCopy(),
+      print: () => this.actions.print(),
+      properties: (view) => void view.properties(),
+      closeTab: (view) => void this.close(view),
+      goToPage: () => this.toolbar.focusPage(),
+      back: (view) => view.goBack(),
+      forward: (view) => view.goForward(),
+      find: () => this.toolbar.focusSearch(),
+      findNext: () => this.toolbar.findNext(false),
+      findPrevious: () => this.toolbar.findNext(true),
+      zoomIn: (view) => view.zoomIn(),
+      zoomOut: (view) => view.zoomOut(),
+      fitPage: (view) => view.setScale("page-fit"),
+      actualSize: (view) => view.setScale("page-actual"),
+      fitWidth: (view) => view.setScale("page-width"),
+      rotateRight: (view) => view.rotate(90),
+      rotateLeft: (view) => view.rotate(-90),
+      sidebar: (view) => view.setSidebar(!view.state.sidebarShown),
+      attachments: (view) => view.setDrawer(!view.state.drawerOpen),
+    };
+
+  /**
+   * O que cada comando de leitura faz. Devolve `false` quando deixa a tecla para o navegador,
+   * que rola melhor quando o foco já está no documento.
+   */
+  private readonly readingCommands: Record<
+    CommandsOf<"reading">,
+    (view: DocumentView) => boolean | undefined
   > = {
-    "ctrl+w": (view) => void this.close(view),
-    "ctrl+f": () => this.toolbar.focusSearch(),
-    f3: () => this.toolbar.findNext(false),
-    "shift+f3": () => this.toolbar.findNext(true),
-    "ctrl+=": (view) => view.zoomIn(),
-    "ctrl++": (view) => view.zoomIn(),
-    "ctrl+shift++": (view) => view.zoomIn(),
-    "ctrl+-": (view) => view.zoomOut(),
-    "ctrl+0": (view) => view.setScale("page-width"),
-    "ctrl+s": () => void this.saveCopy(),
-    "ctrl+d": (view) => void view.properties(),
-    "ctrl+shift+a": (view) => view.setDrawer(!view.state.drawerOpen),
-    f4: (view) => view.setSidebar(!view.state.sidebarOpen),
-  };
-
-  /** Os atalhos de navegação, que não valem enquanto se digita num campo. */
-  private readonly navigationKeys: Record<string, (view: DocumentView) => void> = {
-    home: (view) => view.goToPage(1),
-    end: (view) => view.goToPage(view.state.pages),
-    n: (view) => view.nextPage(),
-    j: (view) => view.nextPage(),
-    p: (view) => view.previousPage(),
-    k: (view) => view.previousPage(),
+    nextPage: (view) => void view.nextPage(),
+    previousPage: (view) => void view.previousPage(),
+    firstPage: (view) => void view.goToPage(1),
+    lastPage: (view) => void view.goToPage(view.state.pages),
+    pageDown: (view) => scroll(view, "pageDown"),
+    pageUp: (view) => scroll(view, "pageUp"),
+    scrollDown: (view) => scroll(view, "scrollDown"),
+    scrollUp: (view) => scroll(view, "scrollUp"),
+    scrollRight: (view) => scroll(view, "scrollRight"),
+    scrollLeft: (view) => scroll(view, "scrollLeft"),
+    selectAll: (view) => void view.selectAll(),
   };
 
   private onKey(event: KeyboardEvent): void {
     const combo = comboOf(event);
-    const view = this.active;
-    const global = this.globalKeys[combo];
-    const forDocument = view ? this.documentKeys[combo] : undefined;
-    const forNavigation = view && !isTyping(event.target) ? this.navigationKeys[combo] : undefined;
-    if (!global && !forDocument && !forNavigation) return;
+    if (event.key === "Tab" || event.key === "F6") markNavigation("keyboard");
+    const id = commandOf(combo);
+    if (id === undefined) {
+      if (BLOCKED_KEYS.has(combo)) event.preventDefault();
+    } else if (isCommandOf(id, "reading")) {
+      // Quem já tratou a tecla — uma lista, um menu, uma caixa do pdf.js — fica com ela.
+      const taken = event.defaultPrevented || hasLayer() || focusOwnsKey(event.target, combo);
+      if (!taken && this.read(id)) event.preventDefault();
+    } else {
+      // Mesmo quando não há o que fazer, a tecla não chega ao navegador: ele imprimiria,
+      // buscaria ou ampliaria a interface do app no lugar do documento.
+      event.preventDefault();
+      if (!hasLayer()) this.run(id);
+    }
+  }
+
+  private run(id: CommandsOf<"app" | "document">): void {
+    if (isCommandOf(id, "app")) this.appCommands[id]();
+    else if (this.active) this.documentCommands[id](this.active);
+  }
+
+  /** Executa o comando de leitura; `false` quando a tecla fica para o navegador. */
+  private read(id: CommandsOf<"reading">): boolean {
+    // Sem documento lido, o Ctrl+A do navegador selecionaria os textos da interface.
+    if (!this.active?.state.loaded) return id === "selectAll";
+    return this.readingCommands[id](this.active) !== false;
+  }
+
+  /** Os botões laterais do mouse, que no navegador voltam e avançam. */
+  private onMouseUp(event: MouseEvent): void {
+    if (event.button !== 3 && event.button !== 4) return;
     event.preventDefault();
-    event.stopPropagation();
-    if (global) global(event);
-    else if (view && forDocument) forDocument(view, event);
-    else if (view && forNavigation) forNavigation(view);
+    if (!hasLayer()) this.run(event.button === 3 ? "back" : "forward");
+  }
+
+  /** O clique que leva a um ponto do documento deixa o teclado nele, para seguir lendo. */
+  private returnToDocument(event: MouseEvent): void {
+    if (event.detail === 0) return;
+    const target = event.target as Element;
+    if (target.closest(".thumb, .outline-item") && !target.closest(".outline-toggle")) {
+      this.active?.focus();
+    }
   }
 
   private cycle(delta: number): void {
@@ -433,12 +588,17 @@ export class App {
   }
 }
 
-function isTyping(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLElement && target.isContentEditable)
-  );
+function reportFailure(failure: OpenFailure): void {
+  toast("error", `${failure.name}: ${toFailure(failure.error).message}`);
+}
+
+function scroll(view: DocumentView, gesture: ScrollGesture): boolean {
+  const { HORIZONTAL, PAGE } = viewerLib.ScrollMode;
+  return scrollDocument(view, gesture, { horizontal: HORIZONTAL, page: PAGE });
+}
+
+function markNavigation(by: "keyboard" | "pointer"): void {
+  document.documentElement.dataset.navigation = by;
 }
 
 async function toggleFullscreen(): Promise<void> {

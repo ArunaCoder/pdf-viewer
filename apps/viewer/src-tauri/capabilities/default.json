@@ -10,9 +10,11 @@
     "core:window:allow-is-fullscreen",
     "log:allow-log",
     "allow-pick-documents",
-    "allow-take-pending-documents",
+    "allow-start-session",
     "allow-recent-documents",
+    "allow-recent-state",
     "allow-open-recent",
+    "allow-remove-recent",
     "allow-clear-recent",
     "allow-document-bytes",
     "allow-close-document",
@@ -26,6 +28,12 @@
     "allow-open-attachment-as-document",
     "allow-save-attachment",
     "allow-save-all-attachments",
-    "allow-open-attachment-externally"
+    "allow-open-attachment-externally",
+    "allow-save-document",
+    "allow-save-edited-copy",
+    "allow-set-unsaved",
+    "allow-acknowledge-close",
+    "allow-close-window",
+    "allow-list-signatures"
   ]
 }

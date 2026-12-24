@@ -6,14 +6,17 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use office_preview::{Align, Block, Cell, Format, Image, Inline, Marks, Notes, Paragraph, Preview, Role, Row, Table};
-use pdf_attachments::file_name::safe_file_name;
-use pdf_attachments::kind::{FileKind, is_executable};
-use pdf_attachments::{Attachment, Integrity, Origin, Unreadable, UnreadableReason};
+use office_preview::{
+    Align, Block, Cell, Footnote, FootnoteKind, Format, Image, Inline, Marker, MarkerGap, Marks, Notes, Omission,
+    PageRegion, PageScope, Paragraph, Preview, Role, Row, Table,
+};
+use pdf_attachments::kind::{FileKind, OpenVerdict, Risk};
+use pdf_attachments::{Attachment, AttachmentId, AttachmentIndex, Integrity, Origin, Unreadable, UnreadableReason};
 use serde::Serialize;
 
 use crate::documents::{DocumentId, OpenDocument, Source};
 use crate::error::IpcError;
+use crate::recent::RecentId;
 
 /// Um documento aberto, como a aba o mostra.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,11 +54,23 @@ pub struct OpenFailure {
     pub error: IpcError,
 }
 
-/// O desfecho de abrir vários arquivos de uma vez.
+/// O desfecho de abrir arquivos por fora do webview, no evento que o entrega.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct OpenOutcome {
     pub opened: Vec<DocumentInfo>,
     pub failed: Vec<OpenFailure>,
+    /// Se outro arquivo do mesmo pedido é o que deve ficar à frente.
+    pub background: bool,
+}
+
+/// O que a página que acabou de subir precisa mostrar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Session {
+    /// Os documentos abertos, na ordem em que foram pedidos.
+    pub documents: Vec<DocumentInfo>,
+    pub failed: Vec<OpenFailure>,
+    /// Os nomes dos arquivos que ainda estão abrindo.
+    pub opening: Vec<String>,
 }
 
 /// Onde o anexo está preso.
@@ -90,10 +105,51 @@ impl From<FileKind> for KindDto {
     fn from(kind: FileKind) -> Self {
         match kind {
             FileKind::Pdf => Self::Pdf,
-            FileKind::Image => Self::Image,
+            FileKind::Image(_) => Self::Image,
             FileKind::Text => Self::Text,
             FileKind::Document => Self::Document,
             FileKind::Other => Self::Other,
+        }
+    }
+}
+
+/// O que acontece ao abrir o anexo com o programa padrão. A régua é do núcleo: o webview a
+/// mostra — desabilita o botão, pergunta antes — e o comando de abrir a aplica de novo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "verdict", rename_all = "snake_case")]
+pub enum OpenVerdictDto {
+    Blocked,
+    Confirm { risk: RiskDto },
+    Free,
+}
+
+impl From<OpenVerdict> for OpenVerdictDto {
+    fn from(verdict: OpenVerdict) -> Self {
+        match verdict {
+            OpenVerdict::Blocked => Self::Blocked,
+            OpenVerdict::Confirm(risk) => Self::Confirm { risk: risk.into() },
+            OpenVerdict::Free => Self::Free,
+        }
+    }
+}
+
+/// Por que o tipo do anexo pede confirmação.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RiskDto {
+    WebPage,
+    Archive,
+    Office,
+    WindowsFeature,
+}
+
+impl From<Risk> for RiskDto {
+    fn from(risk: Risk) -> Self {
+        match risk {
+            Risk::WebPage => Self::WebPage,
+            Risk::Archive => Self::Archive,
+            Risk::Office => Self::Office,
+            Risk::WindowsFeature => Self::WindowsFeature,
         }
     }
 }
@@ -104,6 +160,8 @@ impl From<FileKind> for KindDto {
 pub struct AttachmentDto {
     pub id: u32,
     pub name: String,
+    /// O nome com que o anexo é gravado, que é o que os vereditos avaliaram.
+    pub file_name: String,
     pub description: Option<String>,
     pub mime_type: Option<String>,
     pub declared_size: Option<u64>,
@@ -113,17 +171,22 @@ pub struct AttachmentDto {
     pub has_checksum: bool,
     pub relationship: Option<String>,
     pub origin: OriginDto,
+    /// O caminho da pasta do portfólio; vazio na raiz e em PDF comum.
+    pub folder: Vec<String>,
     pub kind: KindDto,
-    /// Se o app recusa abrir o anexo com o programa padrão — a régua é do núcleo, e o
-    /// webview só a mostra (desabilita o botão), sem reimplementá-la.
-    pub executable: bool,
+    /// O MIME com que o webview desenha a imagem — o do formato que o núcleo reconheceu, e
+    /// não o que o PDF declara; `None` no que não é imagem.
+    pub image_type: Option<&'static str>,
+    pub open: OpenVerdictDto,
 }
 
 impl From<&Attachment> for AttachmentDto {
     fn from(attachment: &Attachment) -> Self {
+        let kind = attachment.kind();
         Self {
             id: attachment.id.get(),
             name: attachment.name.clone(),
+            file_name: attachment.file_name().into(),
             description: attachment.description.clone(),
             mime_type: attachment.mime_type.clone(),
             declared_size: attachment.declared_size,
@@ -132,8 +195,13 @@ impl From<&Attachment> for AttachmentDto {
             has_checksum: attachment.has_checksum,
             relationship: attachment.relationship.clone(),
             origin: attachment.origin.into(),
-            kind: attachment.kind().into(),
-            executable: is_executable(&safe_file_name(&attachment.name)),
+            folder: attachment.folder.clone(),
+            kind: kind.into(),
+            image_type: match kind {
+                FileKind::Image(format) => Some(format.mime()),
+                _ => None,
+            },
+            open: attachment.open_verdict().into(),
         }
     }
 }
@@ -170,28 +238,56 @@ impl From<&Unreadable> for UnreadableDto {
 
 /// Os anexos de um documento.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AttachmentListing {
     pub attachments: Vec<AttachmentDto>,
     pub unreadable: Vec<UnreadableDto>,
+    /// Se uma parte da lista não pôde ser lida: com ele, uma lista vazia não quer dizer que
+    /// o PDF não tem anexos.
+    pub incomplete: bool,
+    /// Se o PDF é um portfólio, cujo conteúdo de fato são os arquivos.
+    pub portfolio: bool,
+    /// Se o documento pede o painel de anexos aberto junto com ele.
+    pub open_panel: bool,
+    /// O anexo que o portfólio mostra primeiro.
+    pub initial_id: Option<u32>,
+}
+
+impl From<&AttachmentIndex> for AttachmentListing {
+    fn from(index: &AttachmentIndex) -> Self {
+        let presentation = index.presentation();
+        Self {
+            attachments: index.attachments().map(AttachmentDto::from).collect(),
+            unreadable: index.unreadable().iter().map(UnreadableDto::from).collect(),
+            incomplete: index.is_incomplete(),
+            portfolio: presentation.is_portfolio,
+            open_panel: presentation.opens_panel,
+            initial_id: presentation.initial.map(AttachmentId::get),
+        }
+    }
 }
 
 /// O veredito da conferência de um anexo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum IntegrityDto {
-    Verified,
+    ChecksumMatches,
+    SizeMatches,
     NotDeclared,
     SizeMismatch { declared: u64, actual: u64 },
     ChecksumMismatch,
+    Damaged,
 }
 
 impl From<Integrity> for IntegrityDto {
     fn from(integrity: Integrity) -> Self {
         match integrity {
-            Integrity::Verified => Self::Verified,
+            Integrity::ChecksumMatches => Self::ChecksumMatches,
+            Integrity::SizeMatches => Self::SizeMatches,
             Integrity::NotDeclared => Self::NotDeclared,
             Integrity::SizeMismatch { declared, actual } => Self::SizeMismatch { declared, actual },
             Integrity::ChecksumMismatch => Self::ChecksumMismatch,
+            Integrity::Damaged => Self::Damaged,
         }
     }
 }
@@ -200,7 +296,10 @@ impl From<Integrity> for IntegrityDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentPreviewDto {
     pub format: FormatDto,
+    pub headers: Vec<PageRegionDto>,
     pub blocks: Vec<BlockDto>,
+    pub footers: Vec<PageRegionDto>,
+    pub footnotes: Vec<FootnoteDto>,
     pub images: Vec<ImageDto>,
     pub notes: NotesDto,
 }
@@ -209,7 +308,10 @@ impl From<Preview> for DocumentPreviewDto {
     fn from(preview: Preview) -> Self {
         Self {
             format: preview.format.into(),
+            headers: preview.headers.into_iter().map(PageRegionDto::from).collect(),
             blocks: preview.blocks.into_iter().map(BlockDto::from).collect(),
+            footers: preview.footers.into_iter().map(PageRegionDto::from).collect(),
+            footnotes: preview.footnotes.into_iter().map(FootnoteDto::from).collect(),
             images: preview.images.into_iter().map(ImageDto::from).collect(),
             notes: preview.notes.into(),
         }
@@ -232,18 +334,77 @@ impl From<Format> for FormatDto {
     }
 }
 
+/// Um cabeçalho ou rodapé de página.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageRegionDto {
+    pub scope: PageScopeDto,
+    pub blocks: Vec<BlockDto>,
+}
+
+impl From<PageRegion> for PageRegionDto {
+    fn from(region: PageRegion) -> Self {
+        Self {
+            scope: match region.scope {
+                PageScope::All => PageScopeDto::All,
+                PageScope::First => PageScopeDto::First,
+                PageScope::Even => PageScopeDto::Even,
+            },
+            blocks: region.blocks.into_iter().map(BlockDto::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageScopeDto {
+    All,
+    First,
+    Even,
+}
+
+/// Uma nota de rodapé ou de fim. Sem `label`, o número dela não é conhecido.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FootnoteDto {
+    pub kind: FootnoteKindDto,
+    pub label: Option<String>,
+    pub blocks: Vec<BlockDto>,
+}
+
+impl From<Footnote> for FootnoteDto {
+    fn from(note: Footnote) -> Self {
+        Self {
+            kind: match note.kind {
+                FootnoteKind::Footnote => FootnoteKindDto::Footnote,
+                FootnoteKind::Endnote => FootnoteKindDto::Endnote,
+            },
+            label: note.label,
+            blocks: note.blocks.into_iter().map(BlockDto::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FootnoteKindDto {
+    Footnote,
+    Endnote,
+}
+
 /// Um bloco do corpo do documento.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BlockDto {
     Paragraph {
         role: RoleDto,
-        marker: Option<String>,
+        marker: Option<MarkerDto>,
         align: AlignDto,
         inlines: Vec<InlineDto>,
     },
     Table {
         rows: Vec<RowDto>,
+    },
+    TextBox {
+        blocks: Vec<Self>,
     },
 }
 
@@ -257,15 +418,50 @@ impl From<Block> for BlockDto {
                 inlines,
             }) => Self::Paragraph {
                 role: role.into(),
-                marker,
+                marker: marker.map(MarkerDto::from),
                 align: align.into(),
                 inlines: inlines.into_iter().map(InlineDto::from).collect(),
             },
             Block::Table(Table { rows }) => Self::Table {
                 rows: rows.into_iter().map(RowDto::from).collect(),
             },
+            Block::TextBox(blocks) => Self::TextBox {
+                blocks: blocks.into_iter().map(Self::from).collect(),
+            },
         }
     }
+}
+
+/// O marcador de um item: o texto pronto, ou o aviso de que o número não é conhecido.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MarkerDto {
+    Label { text: String, gap: MarkerGapDto },
+    Unknown,
+}
+
+impl From<Marker> for MarkerDto {
+    fn from(marker: Marker) -> Self {
+        match marker {
+            Marker::Label { text, gap } => Self::Label {
+                text,
+                gap: match gap {
+                    MarkerGap::Tab => MarkerGapDto::Tab,
+                    MarkerGap::Space => MarkerGapDto::Space,
+                    MarkerGap::None => MarkerGapDto::None,
+                },
+            },
+            Marker::Unknown => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkerGapDto {
+    Tab,
+    Space,
+    None,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -306,13 +502,18 @@ impl From<Align> for AlignDto {
     }
 }
 
-/// Um pedaço de parágrafo. A imagem é citada pela posição em `images`.
+/// Um pedaço de parágrafo. A imagem é citada pela posição em `images`, e a nota, pela
+/// posição em `footnotes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InlineDto {
     Text { text: String, marks: Vec<MarkDto> },
     Break,
     Image { index: usize },
+    Note { index: usize },
+    PageNumber,
+    PageCount,
+    Omitted { kind: OmissionDto },
 }
 
 impl From<Inline> for InlineDto {
@@ -324,6 +525,49 @@ impl From<Inline> for InlineDto {
             },
             Inline::Break => Self::Break,
             Inline::Image(index) => Self::Image { index },
+            Inline::Note(index) => Self::Note { index },
+            Inline::PageNumber => Self::PageNumber,
+            Inline::PageCount => Self::PageCount,
+            Inline::Omitted(omission) => Self::Omitted { kind: omission.into() },
+        }
+    }
+}
+
+/// O que a prévia deixou de fora.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OmissionDto {
+    Number,
+    Image,
+    Drawing,
+    Object,
+    Equation,
+    Symbol,
+    Field,
+    Import,
+    NoteText,
+    PageRegion,
+    Comment,
+    HiddenText,
+    Styles,
+}
+
+impl From<Omission> for OmissionDto {
+    fn from(omission: Omission) -> Self {
+        match omission {
+            Omission::Number => Self::Number,
+            Omission::Image => Self::Image,
+            Omission::Drawing => Self::Drawing,
+            Omission::Object => Self::Object,
+            Omission::Equation => Self::Equation,
+            Omission::Symbol => Self::Symbol,
+            Omission::Field => Self::Field,
+            Omission::Import => Self::Import,
+            Omission::NoteText => Self::NoteText,
+            Omission::PageRegion => Self::PageRegion,
+            Omission::Comment => Self::Comment,
+            Omission::HiddenText => Self::HiddenText,
+            Omission::Styles => Self::Styles,
         }
     }
 }
@@ -335,6 +579,11 @@ pub enum MarkDto {
     Italic,
     Underline,
     Strike,
+    Superscript,
+    Subscript,
+    Caps,
+    Inserted,
+    Deleted,
 }
 
 impl MarkDto {
@@ -345,6 +594,11 @@ impl MarkDto {
             (Marks::ITALIC, Self::Italic),
             (Marks::UNDERLINE, Self::Underline),
             (Marks::STRIKE, Self::Strike),
+            (Marks::SUPERSCRIPT, Self::Superscript),
+            (Marks::SUBSCRIPT, Self::Subscript),
+            (Marks::CAPS, Self::Caps),
+            (Marks::INSERTED, Self::Inserted),
+            (Marks::DELETED, Self::Deleted),
         ]
         .into_iter()
         .filter(|(mark, _)| marks.contains(*mark))
@@ -401,21 +655,35 @@ impl From<Image> for ImageDto {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotesDto {
     pub has_macros: bool,
-    pub skipped_images: u32,
-    pub skipped_objects: u32,
+    pub tracked_changes: bool,
+    pub omitted: Vec<OmittedDto>,
     pub truncated: bool,
+}
+
+/// Quantas vezes uma coisa ficou de fora.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct OmittedDto {
+    pub kind: OmissionDto,
+    pub count: u32,
 }
 
 impl From<Notes> for NotesDto {
     fn from(notes: Notes) -> Self {
         Self {
             has_macros: notes.has_macros,
-            skipped_images: notes.skipped_images,
-            skipped_objects: notes.skipped_objects,
+            tracked_changes: notes.tracked_changes,
+            omitted: notes
+                .omitted
+                .into_iter()
+                .map(|(omission, count)| OmittedDto {
+                    kind: omission.into(),
+                    count,
+                })
+                .collect(),
             truncated: notes.truncated,
         }
     }
@@ -424,15 +692,54 @@ impl From<Notes> for NotesDto {
 /// Um item da lista de recentes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RecentDto {
+    pub id: RecentId,
     pub name: String,
     /// A pasta onde o arquivo estava, para exibir.
     pub folder: String,
 }
 
-/// Um arquivo gravado.
+/// Se o arquivo de um recente está onde estava.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecentStateDto {
+    Available,
+    /// A pasta responde, e o arquivo não está mais nela.
+    Missing,
+    /// A unidade ou a rede está fora do ar; o arquivo pode voltar com ela.
+    Unreachable,
+}
+
+/// Um documento gravado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedFile {
     pub path: String,
+    /// Se é o arquivo de onde o documento veio. O texto do caminho não o diria: o mesmo
+    /// arquivo se escolhe por outra unidade, por outra caixa ou por um atalho.
+    pub original: bool,
+}
+
+/// O que veio do pedido de fechar a janela.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CloseOutcome {
+    Closed,
+    /// Uma gravação terminou enquanto se esperava: dá para pedir de novo.
+    Retry,
+    /// Uma gravação terminou mal, e a janela fica para a pessoa ler o aviso dela.
+    Failed,
+    /// Isto ainda está sendo gravado.
+    Writing {
+        names: Vec<String>,
+    },
+}
+
+/// Um anexo gravado, com o que o usuário precisa saber dele.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedAttachment {
+    pub path: String,
+    /// Se o arquivo leva a marca de "veio da internet", que liga as proteções do Windows.
+    pub marked: bool,
+    pub integrity: IntegrityDto,
 }
 
 /// O desfecho de salvar todos os anexos.
@@ -440,6 +747,13 @@ pub struct SavedFile {
 pub struct SavedBatch {
     pub folder: String,
     pub saved: usize,
+    /// Quantos ficaram de fora por serem de um tipo que o app não abre.
+    pub skipped: usize,
+    /// Os nomes, na pasta, dos que saíram danificados ou diferentes do que o PDF declara.
+    pub suspect: Vec<String>,
+    /// Quantos dos que não abrem direto ficaram sem a marca de "veio da internet", que faria
+    /// o Windows avisar.
+    pub unmarked: usize,
     pub failed: Vec<OpenFailure>,
 }
 
@@ -448,13 +762,16 @@ mod tests {
     use std::error::Error;
 
     use office_preview::{
-        Align, Block, Cell, Format, Image, ImageType, Inline, Marks, Notes, Paragraph, Preview, Role, Row, Table,
+        Align, Block, Cell, Footnote, FootnoteKind, Format, Image, ImageType, Inline, Marker, MarkerGap, Marks, Notes,
+        Omission, PageRegion, PageScope, Paragraph, Preview, Role, Row, Table,
     };
     use serde_json::Value;
 
     use super::{
-        AttachmentDto, DocumentInfo, DocumentPreviewDto, IntegrityDto, KindDto, OpenFailure, OriginDto, UnreadableDto,
-        UnreadableReasonDto,
+        AttachmentDto, AttachmentListing, CloseOutcome, DocumentInfo, DocumentPreviewDto, FootnoteKindDto,
+        IntegrityDto, KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto,
+        PageScopeDto, RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch, SavedFile, Session,
+        UnreadableDto, UnreadableReasonDto,
     };
     use crate::error::{IpcError, IpcErrorCode};
 
@@ -484,7 +801,8 @@ mod tests {
     fn attachment_wire_form() -> TestResult {
         let attachment = AttachmentDto {
             id: 0,
-            name: "x.xml".to_owned(),
+            name: "x/y.xml".to_owned(),
+            file_name: "y.xml".to_owned(),
             description: Some("d".to_owned()),
             mime_type: Some("text/xml".to_owned()),
             declared_size: Some(5),
@@ -493,18 +811,108 @@ mod tests {
             has_checksum: true,
             relationship: Some("Data".to_owned()),
             origin: OriginDto::Page { number: 2 },
+            folder: vec!["A".to_owned(), "B".to_owned()],
             kind: KindDto::Text,
-            executable: false,
+            image_type: None,
+            open: OpenVerdictDto::Free,
         };
         let expected = json(
-            r#"{"id":0,"name":"x.xml","description":"d","mimeType":"text/xml","declaredSize":5,
+            r#"{"id":0,"name":"x/y.xml","fileName":"y.xml","description":"d","mimeType":"text/xml","declaredSize":5,
                 "created":"2024-03-09T14:05:00-03:00","modified":null,"hasChecksum":true,
-                "relationship":"Data","origin":{"kind":"page","number":2},"kind":"text","executable":false}"#,
+                "relationship":"Data","origin":{"kind":"page","number":2},"folder":["A","B"],
+                "kind":"text","imageType":null,"open":{"verdict":"free"}}"#,
         )?;
         assert_eq!(serde_json::to_value(&attachment)?, expected);
         assert_eq!(
             serde_json::to_value(OriginDto::Document)?,
             json(r#"{"kind":"document"}"#)?
+        );
+        assert_eq!(
+            serde_json::to_value(OpenVerdictDto::Confirm { risk: RiskDto::WebPage })?,
+            json(r#"{"verdict":"confirm","risk":"web_page"}"#)?
+        );
+        assert_eq!(
+            serde_json::to_value(RiskDto::WindowsFeature)?,
+            json(r#""windows_feature""#)?
+        );
+        assert_eq!(
+            serde_json::to_value(OpenVerdictDto::Blocked)?,
+            json(r#"{"verdict":"blocked"}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn attachment_listing_wire_form() -> TestResult {
+        let listing = AttachmentListing {
+            attachments: Vec::new(),
+            unreadable: Vec::new(),
+            incomplete: true,
+            portfolio: true,
+            open_panel: true,
+            initial_id: Some(2),
+        };
+        assert_eq!(
+            serde_json::to_value(&listing)?,
+            json(
+                r#"{"attachments":[],"unreadable":[],"incomplete":true,"portfolio":true,
+                    "openPanel":true,"initialId":2}"#
+            )?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn saved_file_wire_form() -> TestResult {
+        let saved = SavedFile {
+            path: "C:\\a.pdf".to_owned(),
+            original: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&saved)?,
+            json(r#"{"path":"C:\\a.pdf","original":true}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn close_outcome_wire_form() -> TestResult {
+        let writing = CloseOutcome::Writing {
+            names: vec!["contrato.pdf".to_owned()],
+        };
+        for (outcome, expected) in [
+            (CloseOutcome::Closed, r#"{"state":"closed"}"#),
+            (CloseOutcome::Retry, r#"{"state":"retry"}"#),
+            (CloseOutcome::Failed, r#"{"state":"failed"}"#),
+            (writing, r#"{"state":"writing","names":["contrato.pdf"]}"#),
+        ] {
+            assert_eq!(serde_json::to_value(&outcome)?, json(expected)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn saved_attachments_wire_form() -> TestResult {
+        let saved = SavedAttachment {
+            path: "C:\\x.zip".to_owned(),
+            marked: false,
+            integrity: IntegrityDto::Damaged,
+        };
+        assert_eq!(
+            serde_json::to_value(&saved)?,
+            json(r#"{"path":"C:\\x.zip","marked":false,"integrity":{"status":"damaged"}}"#)?
+        );
+        let batch = SavedBatch {
+            folder: "C:\\".to_owned(),
+            saved: 2,
+            skipped: 1,
+            suspect: vec!["x.zip".to_owned()],
+            unmarked: 2,
+            failed: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(&batch)?,
+            json(r#"{"folder":"C:\\","saved":2,"skipped":1,"suspect":["x.zip"],"unmarked":2,"failed":[]}"#)?
         );
         Ok(())
     }
@@ -544,22 +952,79 @@ mod tests {
         Ok(())
     }
 
+    fn preview_paragraph(role: Role, marker: Option<Marker>, inlines: Vec<Inline>) -> Block {
+        Block::Paragraph(Paragraph {
+            role,
+            marker,
+            align: Align::Center,
+            inlines,
+        })
+    }
+
+    #[test]
+    fn session_and_outcome_wire_forms() -> TestResult {
+        let outcome = OpenOutcome {
+            background: true,
+            ..OpenOutcome::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&outcome)?,
+            json(r#"{"opened":[],"failed":[],"background":true}"#)?
+        );
+        let session = Session {
+            documents: Vec::new(),
+            failed: Vec::new(),
+            opening: vec!["a.pdf".to_owned()],
+        };
+        assert_eq!(
+            serde_json::to_value(&session)?,
+            json(r#"{"documents":[],"failed":[],"opening":["a.pdf"]}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn recent_wire_forms() -> TestResult {
+        let recent = RecentDto {
+            id: 4,
+            name: "a.pdf".to_owned(),
+            folder: "E:\\".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(&recent)?,
+            json(r#"{"id":4,"name":"a.pdf","folder":"E:\\"}"#)?
+        );
+        assert_eq!(
+            serde_json::to_value([
+                RecentStateDto::Available,
+                RecentStateDto::Missing,
+                RecentStateDto::Unreachable
+            ])?,
+            json(r#"["available","missing","unreachable"]"#)?
+        );
+        Ok(())
+    }
+
     #[test]
     fn document_preview_wire_form() -> TestResult {
-        let paragraph = |role, marker: Option<&str>, inlines| {
-            Block::Paragraph(Paragraph {
-                role,
-                marker: marker.map(str::to_owned),
-                align: Align::Center,
-                inlines,
-            })
+        let label = Marker::Label {
+            text: "1.".to_owned(),
+            gap: MarkerGap::Tab,
         };
         let preview = Preview {
             format: Format::Odt,
-            blocks: vec![
-                paragraph(
-                    Role::Heading(2),
+            headers: vec![PageRegion {
+                scope: PageScope::First,
+                blocks: vec![preview_paragraph(
+                    Role::Body,
                     None,
+                    vec![Inline::PageNumber, Inline::PageCount],
+                )],
+            }],
+            blocks: vec![
+                preview_paragraph(
+                    Role::Heading(2),
+                    Some(Marker::Unknown),
                     vec![
                         Inline::Text {
                             text: "a".to_owned(),
@@ -567,6 +1032,8 @@ mod tests {
                         },
                         Inline::Break,
                         Inline::Image(0),
+                        Inline::Note(0),
+                        Inline::Omitted(Omission::Equation),
                     ],
                 ),
                 Block::Table(Table {
@@ -574,34 +1041,100 @@ mod tests {
                         cells: vec![Cell {
                             col_span: 2,
                             row_span: 1,
-                            blocks: vec![paragraph(Role::ListItem(1), Some("1."), vec![])],
+                            blocks: vec![preview_paragraph(Role::ListItem(1), Some(label), vec![])],
                         }],
                     }],
                 }),
+                Block::TextBox(vec![]),
             ],
+            footers: vec![],
+            footnotes: vec![Footnote {
+                kind: FootnoteKind::Endnote,
+                label: Some("i".to_owned()),
+                blocks: vec![],
+            }],
             images: vec![Image {
                 kind: ImageType::Png,
                 bytes: b"png".to_vec(),
             }],
             notes: Notes {
                 has_macros: true,
-                skipped_images: 1,
-                skipped_objects: 2,
+                tracked_changes: true,
+                omitted: [(Omission::Equation, 1), (Omission::HiddenText, 2)].into(),
                 truncated: false,
             },
         };
         let expected = json(
             r#"{"format":"odt",
+                "headers":[{"scope":"first","blocks":[
+                    {"type":"paragraph","role":{"kind":"body"},"marker":null,"align":"center",
+                     "inlines":[{"type":"page_number"},{"type":"page_count"}]}]}],
                 "blocks":[
-                    {"type":"paragraph","role":{"kind":"heading","level":2},"marker":null,"align":"center",
-                     "inlines":[{"type":"text","text":"a","marks":["bold","italic"]},{"type":"break"},{"type":"image","index":0}]},
+                    {"type":"paragraph","role":{"kind":"heading","level":2},"marker":{"kind":"unknown"},"align":"center",
+                     "inlines":[{"type":"text","text":"a","marks":["bold","italic"]},{"type":"break"},{"type":"image","index":0},
+                                {"type":"note","index":0},{"type":"omitted","kind":"equation"}]},
                     {"type":"table","rows":[{"cells":[{"colSpan":2,"rowSpan":1,"blocks":[
-                        {"type":"paragraph","role":{"kind":"list_item","level":1},"marker":"1.","align":"center","inlines":[]}]}]}]}],
+                        {"type":"paragraph","role":{"kind":"list_item","level":1},
+                         "marker":{"kind":"label","text":"1.","gap":"tab"},"align":"center","inlines":[]}]}]}]},
+                    {"type":"text_box","blocks":[]}],
+                "footers":[],
+                "footnotes":[{"kind":"endnote","label":"i","blocks":[]}],
                 "images":[{"mimeType":"image/png","data":"cG5n"}],
-                "notes":{"hasMacros":true,"skippedImages":1,"skippedObjects":2,"truncated":false}}"#,
+                "notes":{"hasMacros":true,"trackedChanges":true,"truncated":false,
+                         "omitted":[{"kind":"equation","count":1},{"kind":"hidden_text","count":2}]}}"#,
         )?;
         assert_eq!(serde_json::to_value(DocumentPreviewDto::from(preview))?, expected);
         assert_eq!(serde_json::to_value(KindDto::Document)?, json(r#""document""#)?);
+        Ok(())
+    }
+
+    #[test]
+    fn document_preview_names_on_the_wire() -> TestResult {
+        let all = [
+            Marks::BOLD,
+            Marks::ITALIC,
+            Marks::UNDERLINE,
+            Marks::STRIKE,
+            Marks::SUPERSCRIPT,
+            Marks::SUBSCRIPT,
+            Marks::CAPS,
+            Marks::INSERTED,
+            Marks::DELETED,
+        ]
+        .into_iter()
+        .fold(Marks::default(), |all, mark| all.with(mark, true));
+        assert_eq!(
+            serde_json::to_value(MarkDto::all_in(all))?,
+            json(r#"["bold","italic","underline","strike","superscript","subscript","caps","inserted","deleted"]"#)?
+        );
+        let omissions = [
+            Omission::Number,
+            Omission::Image,
+            Omission::Drawing,
+            Omission::Object,
+            Omission::Equation,
+            Omission::Symbol,
+            Omission::Field,
+            Omission::Import,
+            Omission::NoteText,
+            Omission::PageRegion,
+            Omission::Comment,
+            Omission::HiddenText,
+            Omission::Styles,
+        ]
+        .map(OmissionDto::from);
+        assert_eq!(
+            serde_json::to_value(omissions)?,
+            json(
+                r#"["number","image","drawing","object","equation","symbol","field","import","note_text",
+                    "page_region","comment","hidden_text","styles"]"#
+            )?
+        );
+        let gaps = [MarkerGapDto::Tab, MarkerGapDto::Space, MarkerGapDto::None];
+        assert_eq!(serde_json::to_value(gaps)?, json(r#"["tab","space","none"]"#)?);
+        let scopes = [PageScopeDto::All, PageScopeDto::First, PageScopeDto::Even];
+        assert_eq!(serde_json::to_value(scopes)?, json(r#"["all","first","even"]"#)?);
+        assert_eq!(serde_json::to_value(FootnoteKindDto::Footnote)?, json(r#""footnote""#)?);
         Ok(())
     }
 }

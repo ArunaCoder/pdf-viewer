@@ -1,6 +1,6 @@
 //! O contêiner ZIP do documento, lido parte a parte com teto do que sai da descompressão.
 
-use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io::{Cursor, Read as _};
 
 use zip::ZipArchive;
@@ -11,8 +11,8 @@ use crate::{Limits, PreviewError};
 /// O ZIP aberto e quanto já se descomprimiu dele.
 pub struct Archive<'a> {
     zip: ZipArchive<Cursor<&'a [u8]>>,
-    /// Os nomes das entradas, lidos uma vez do diretório central.
-    names: Vec<String>,
+    /// O nome de cada entrada, pelo mesmo nome em minúsculas.
+    names: HashMap<String, String>,
     max_part_bytes: u64,
     /// O que ainda se pode descomprimir, somando todas as partes.
     budget: u64,
@@ -31,7 +31,11 @@ impl<'a> Archive<'a> {
         }
         // O nome que nem a página de código do ZIP decodifica não é de parte nenhuma que a
         // prévia procure.
-        let names = zip.file_names().filter_map(Result::ok).map(Cow::into_owned).collect();
+        let names = zip
+            .file_names()
+            .filter_map(Result::ok)
+            .map(|name| (name.to_ascii_lowercase(), name.into_owned()))
+            .collect();
         Ok(Self {
             zip,
             names,
@@ -41,9 +45,9 @@ impl<'a> Archive<'a> {
         })
     }
 
-    /// Os nomes das entradas, como o ZIP os grava.
-    pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.names.iter().map(String::as_str)
+    /// Os nomes das entradas, em minúsculas.
+    pub fn lowercase_names(&self) -> impl Iterator<Item = &str> {
+        self.names.keys().map(String::as_str)
     }
 
     /// Os bytes da parte `name`, com no máximo `cap` bytes; `None` se a parte não existe.
@@ -56,6 +60,9 @@ impl<'a> Archive<'a> {
             return Ok(None);
         };
         let cap = cap.min(self.max_part_bytes);
+        if self.budget == 0 {
+            return Err(self.too_large_document());
+        }
         let mut file = self.zip.by_name(&actual).map_err(PreviewError::Archive)?;
         // O tamanho declarado é do autor; vale só para recusar cedo. Quem garante o teto é o
         // `take`, sobre o que a descompressão de fato produz.
@@ -63,31 +70,42 @@ impl<'a> Archive<'a> {
             return Err(too_large_part(cap));
         }
         let mut bytes = Vec::new();
-        file.by_ref()
-            .take(cap.saturating_add(1))
-            .read_to_end(&mut bytes)
-            .map_err(|error| PreviewError::Archive(ZipError::Io(error)))?;
+        let outcome = file
+            .by_ref()
+            .take(cap.min(self.budget).saturating_add(1))
+            .read_to_end(&mut bytes);
+        drop(file);
+        // O que se descomprimiu conta mesmo quando a parte é recusada: o trabalho já foi
+        // feito, e um pacote com milhares de partes acima do teto o repetiria em cada uma.
         let read = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let left = self.budget.checked_sub(read);
+        self.budget = left.unwrap_or(0);
+        outcome.map_err(|error| PreviewError::Archive(ZipError::Io(error)))?;
         if read > cap {
             return Err(too_large_part(cap));
         }
-        self.budget = self.budget.checked_sub(read).ok_or(PreviewError::TooLarge {
-            what: "the decompressed size of the document",
-            limit: self.max_total_bytes,
-        })?;
+        if left.is_none() {
+            return Err(self.too_large_document());
+        }
         Ok(Some(bytes))
     }
 
-    /// O texto da parte `name`, que é XML em UTF-8; `None` se a parte não existe.
+    const fn too_large_document(&self) -> PreviewError {
+        PreviewError::TooLarge {
+            what: "the decompressed size of the document",
+            limit: self.max_total_bytes,
+        }
+    }
+
+    /// O texto da parte `name`, que é XML em UTF-8 ou UTF-16; `None` se a parte não existe.
     pub fn read_text(&mut self, name: &str) -> Result<Option<String>, PreviewError> {
         let Some(bytes) = self.read(name, u64::MAX)? else {
             return Ok(None);
         };
-        let text = String::from_utf8(bytes).map_err(|error| {
-            PreviewError::Archive(ZipError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                error,
-            )))
+        let text = decode(bytes).ok_or_else(|| {
+            let kind = std::io::ErrorKind::InvalidData;
+            let error = std::io::Error::new(kind, "the part is neither UTF-8 nor UTF-16");
+            PreviewError::Archive(ZipError::Io(error))
         })?;
         Ok(Some(text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text)))
     }
@@ -96,10 +114,23 @@ impl<'a> Archive<'a> {
         if self.zip.index_for_name(name).is_some() {
             return Some(name.to_owned());
         }
-        self.names()
-            .find(|candidate| candidate.eq_ignore_ascii_case(name))
-            .map(str::to_owned)
+        self.names.get(&name.to_ascii_lowercase()).cloned()
     }
+}
+
+/// O texto dos bytes: UTF-16 quando a marca de ordem do começo diz, UTF-8 sem ela — as duas
+/// codificações que o OOXML e o ODF aceitam.
+fn decode(bytes: Vec<u8>) -> Option<String> {
+    let read_unit: fn([u8; 2]) -> u16 = match bytes.get(..2) {
+        Some([0xFF, 0xFE]) => u16::from_le_bytes,
+        Some([0xFE, 0xFF]) => u16::from_be_bytes,
+        _ => return String::from_utf8(bytes).ok(),
+    };
+    let units = bytes
+        .chunks_exact(2)
+        .filter_map(|pair| <[u8; 2]>::try_from(pair).ok())
+        .map(read_unit);
+    char::decode_utf16(units).collect::<Result<String, _>>().ok()
 }
 
 const fn too_large_part(limit: u64) -> PreviewError {

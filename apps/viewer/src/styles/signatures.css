@@ -1,0 +1,67 @@
+/* ── Faixa do documento assinado ─────────────────────────────────────────── */
+
+.notice {
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.notice-icon {
+  display: grid;
+  color: var(--accent-text);
+}
+
+.notice-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+/* ── Lista de assinaturas ────────────────────────────────────────────────── */
+
+.signature-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.signature {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.signature-name {
+  overflow-wrap: anywhere;
+}
+
+.signature-coverage {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.signature-coverage.attention {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.signature-coverage.attention .icon {
+  color: var(--warning);
+}

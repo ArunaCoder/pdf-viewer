@@ -4,14 +4,28 @@
 mod support;
 
 use std::assert_matches;
+use std::fmt::Write as _;
 
-use lopdf::{Dictionary, EncryptionState, EncryptionVersion, Object, Permissions, dictionary};
+use lopdf::{Dictionary, EncryptionState, EncryptionVersion, Object, ObjectId, Permissions, dictionary};
 use md5::{Digest as _, Md5};
 use pdf_attachments::kind::FileKind;
 use pdf_attachments::{
-    AttachmentId, AttachmentIndex, ExtractError, ExtractLimits, Integrity, OpenError, Origin, UnreadableReason,
+    AttachmentId, AttachmentIndex, ExtractError, ExtractLimits, INDEX_SLACK_BYTES, Integrity, OpenError, Origin,
+    Presentation, UnreadableReason,
 };
 use support::{FileParams, PdfBuilder, TestResult, literal, save, utf16};
+
+/// O veredito de cada anexo, na ordem da lista.
+fn verdicts(index: &AttachmentIndex) -> Result<Vec<Integrity>, ExtractError> {
+    index
+        .attachments()
+        .map(|attachment| Ok(index.extract(attachment.id, ExtractLimits::default())?.integrity))
+        .collect()
+}
+
+fn names(index: &AttachmentIndex) -> Vec<&str> {
+    index.attachments().map(|attachment| attachment.name.as_str()).collect()
+}
 
 fn md5(bytes: &[u8]) -> [u8; 16] {
     Md5::digest(bytes).into()
@@ -30,6 +44,8 @@ fn a_pdf_without_attachments_has_an_empty_index() -> TestResult {
     let index = AttachmentIndex::open(&PdfBuilder::with_pages(2).build()?, None)?;
     assert_eq!(index.attachments().len(), 0);
     assert!(index.unreadable().is_empty());
+    assert!(!index.is_incomplete(), "nada faltou: o PDF não tem anexos mesmo");
+    assert_eq!(index.presentation(), Presentation::default());
     Ok(())
 }
 
@@ -79,7 +95,7 @@ fn the_name_tree_attachments_are_listed_with_their_metadata() -> TestResult {
 
     let extracted = index.extract(planilha.id, ExtractLimits::default())?;
     assert_eq!(extracted.bytes, csv);
-    assert_eq!(extracted.integrity, Integrity::Verified);
+    assert_eq!(extracted.integrity, Integrity::ChecksumMatches);
     Ok(())
 }
 
@@ -123,8 +139,7 @@ fn a_cyclic_name_tree_is_walked_once_and_terminates() -> TestResult {
     pdf.set_catalog("Names", dictionary! { "EmbeddedFiles" => root_id });
 
     let index = AttachmentIndex::open(&pdf.build()?, None)?;
-    let names: Vec<_> = index.attachments().map(|attachment| attachment.name.as_str()).collect();
-    assert_eq!(names, ["a.txt", "b.txt"]);
+    assert_eq!(names(&index), ["a.txt", "b.txt"]);
     Ok(())
 }
 
@@ -225,8 +240,7 @@ fn the_name_falls_back_from_uf_to_f_to_tree_key_to_a_numbered_default() -> TestR
     pdf.set_catalog("AF", vec![nameless.into()]);
     let index = AttachmentIndex::open(&pdf.build()?, None)?;
 
-    let names: Vec<_> = index.attachments().map(|attachment| attachment.name.as_str()).collect();
-    assert_eq!(names, ["nota.xml", "chave-da-arvore.bin", "anexo 3"]);
+    assert_eq!(names(&index), ["nota.xml", "chave-da-arvore.bin", "anexo 3"]);
     Ok(())
 }
 
@@ -279,16 +293,8 @@ fn a_wrong_size_or_checksum_is_reported_without_failing_the_extraction() -> Test
     );
     let index = AttachmentIndex::open(&pdf.build()?, None)?;
 
-    let verdicts: Vec<_> = index
-        .attachments()
-        .map(|attachment| {
-            index
-                .extract(attachment.id, ExtractLimits::default())
-                .map(|extracted| extracted.integrity)
-        })
-        .collect::<Result<_, _>>()?;
     assert_eq!(
-        verdicts,
+        verdicts(&index)?,
         [
             Integrity::SizeMismatch { declared: 9, actual: 5 },
             Integrity::ChecksumMismatch
@@ -298,19 +304,405 @@ fn a_wrong_size_or_checksum_is_reported_without_failing_the_extraction() -> Test
 }
 
 #[test]
-fn the_declared_size_is_refused_above_the_limit_before_decoding() -> TestResult {
+fn the_checksum_decides_when_there_is_one() -> TestResult {
+    let content = b"conteudo";
+    let digest = md5(content);
+    let hex = digest
+        .iter()
+        .fold(String::new(), |hex, byte| format!("{hex}{byte:02X}"));
     let mut pdf = PdfBuilder::with_pages(1);
+    let params = |checksum, size| FileParams {
+        size,
+        checksum,
+        ..FileParams::default()
+    };
+    pdf.attach("certo.txt", content, &params(Some(digest), Some(3)));
+    pdf.attach("zerado.txt", content, &params(Some([0; 16]), None));
+    pdf.attach("so-tamanho.txt", content, &params(None, Some(8)));
+    let stream = pdf.embedded_stream(content, &FileParams::default());
+    let doc = pdf.doc_mut();
+    let size = doc.add_object(8);
+    let params = dictionary! { "CheckSum" => literal(&hex), "Size" => size };
+    doc.get_object_mut(stream)?.as_stream_mut()?.dict.set("Params", params);
+    let spec = pdf.filespec(dictionary! { "UF" => utf16("hexadecimal.txt") }, Some(stream));
+    pdf.add_to_tree("hexadecimal.txt", spec);
+    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+
+    assert_eq!(
+        verdicts(&index)?,
+        [
+            Integrity::ChecksumMatches,
+            Integrity::NotDeclared,
+            Integrity::SizeMatches,
+            Integrity::ChecksumMatches
+        ],
+        "o MD5 vence o tamanho errado, e o campo zerado não é declaração"
+    );
+    let sizes: Vec<_> = index.attachments().map(|attachment| attachment.declared_size).collect();
+    assert_eq!(
+        sizes,
+        [Some(3), None, Some(8), Some(8)],
+        "o tamanho por referência se lê"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_same_content_under_two_names_is_two_attachments() -> TestResult {
+    let mut pdf = PdfBuilder::with_pages(1);
+    let stream = pdf.embedded_stream(b"igual", &FileParams::default());
+    for name in ["contrato-a.txt", "contrato-b.txt"] {
+        let spec = pdf.filespec(dictionary! { "UF" => utf16(name) }, Some(stream));
+        pdf.add_to_tree(name, spec);
+    }
+    let nameless = pdf.filespec(Dictionary::new(), Some(stream));
+    pdf.set_catalog("AF", vec![nameless.into()]);
+    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+    assert_eq!(
+        names(&index),
+        ["contrato-a.txt", "contrato-b.txt"],
+        "a citação sem nome é a de um arquivo já listado"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_dangling_stream_key_does_not_hide_the_good_one() -> TestResult {
+    let mut pdf = PdfBuilder::with_pages(1);
+    let stream = pdf.embedded_stream(b"certo", &FileParams::default());
+    let missing = pdf.doc_mut().new_object_id();
+    let spec = pdf.filespec(
+        dictionary! { "UF" => utf16("nota.txt"), "EF" => dictionary! { "UF" => missing, "F" => stream } },
+        None,
+    );
+    pdf.add_to_tree("nota.txt", spec);
+    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+    assert_eq!(index.extract(first(&index)?, ExtractLimits::default())?.bytes, b"certo");
+    assert!(index.unreadable().is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_list_that_could_not_be_followed_says_so() -> TestResult {
+    let mut pdf = PdfBuilder::with_pages(1);
+    let missing = pdf.doc_mut().new_object_id();
+    pdf.set_catalog("Names", dictionary! { "EmbeddedFiles" => missing });
+    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+    assert_eq!(index.attachments().len(), 0);
+    assert!(
+        index.is_incomplete(),
+        "uma lista vazia aqui não quer dizer \"nenhum anexo\""
+    );
+
+    let mut pdf = PdfBuilder::with_pages(1);
+    let stream = pdf.embedded_stream(b"a", &FileParams::default());
+    let spec = pdf.filespec(dictionary! { "UF" => utf16("a.txt") }, Some(stream));
+    let doc = pdf.doc_mut();
+    let lost_leaf = doc.new_object_id();
+    let leaf = doc.add_object(dictionary! { "Names" => vec![literal("a.txt"), spec.into()] });
+    let tree = dictionary! { "Kids" => vec![leaf.into(), lost_leaf.into()] };
+    pdf.set_catalog("Names", dictionary! { "EmbeddedFiles" => tree });
+    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+    assert_eq!(names(&index), ["a.txt"], "o que se lê aparece");
+    assert!(index.is_incomplete(), "e a parte perdida é dita");
+    Ok(())
+}
+
+#[test]
+fn a_deleted_annotation_is_not_a_missing_attachment() -> TestResult {
+    let pdf = PdfBuilder::with_pages(1);
+    let mut doc = pdf.finish();
+    let missing = doc.new_object_id();
+    let page_id = *doc.get_pages().get(&1).ok_or("página 1")?;
+    doc.get_dictionary_mut(page_id)?.set("Annots", vec![missing.into()]);
+    let index = AttachmentIndex::open(&save(&mut doc)?, None)?;
+    assert!(!index.is_incomplete());
+    Ok(())
+}
+
+#[test]
+fn a_plain_path_is_an_external_file() -> TestResult {
+    let mut pdf = PdfBuilder::with_pages(1);
+    pdf.set_catalog("AF", vec![literal("pasta/externo.txt")]);
+    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+    let reasons: Vec<_> = index
+        .unreadable()
+        .iter()
+        .map(|item| (item.name.as_deref(), item.reason))
+        .collect();
+    assert_eq!(reasons, [(Some("externo.txt"), UnreadableReason::NotEmbedded)]);
+    assert!(!index.is_incomplete());
+    Ok(())
+}
+
+#[test]
+fn files_associated_with_an_annotation_are_found() -> TestResult {
+    let mut pdf = PdfBuilder::with_pages(1);
+    let stream = pdf.embedded_stream(b"dados", &FileParams::default());
+    let spec = pdf.filespec(dictionary! { "UF" => utf16("dados.csv") }, Some(stream));
+    let mut doc = pdf.finish();
+    let annotation = doc.add_object(dictionary! { "Subtype" => "Square", "AF" => vec![spec.into()] });
+    let page_id = *doc.get_pages().get(&1).ok_or("página 1")?;
+    doc.get_dictionary_mut(page_id)?.set("Annots", vec![annotation.into()]);
+    let index = AttachmentIndex::open(&save(&mut doc)?, None)?;
+    assert_eq!(names(&index), ["dados.csv"]);
+    Ok(())
+}
+
+/// Um `/AF` partilhado por todas as páginas custaria páginas × citações se fosse percorrido
+/// em cada uma; a lista citada além do teto se declara incompleta.
+#[test]
+fn repeated_citations_do_not_multiply_the_work() -> TestResult {
+    let mut pdf = PdfBuilder::with_pages(400);
+    let external = pdf.filespec(dictionary! { "F" => literal("externo.txt") }, None);
+    let mut doc = pdf.finish();
+    let shared = doc.add_object(Object::Array(vec![external.into(); 40_000]));
+    for page_id in doc.get_pages().into_values() {
+        doc.get_dictionary_mut(page_id)?.set("AF", shared);
+    }
+    let index = AttachmentIndex::open(&save(&mut doc)?, None)?;
+    assert_eq!(index.unreadable().len(), 1);
+    assert!(!index.is_incomplete(), "a mesma lista conta uma vez");
+
+    let mut pdf = PdfBuilder::with_pages(1);
+    let external = pdf.filespec(dictionary! { "F" => literal("externo.txt") }, None);
+    pdf.set_catalog("AF", vec![external.into(); 60_000]);
+    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+    assert_eq!(index.unreadable().len(), 1);
+    assert!(index.is_incomplete(), "a leitura parou no teto de citações");
+    Ok(())
+}
+
+/// Os bytes de texto que a lista guarda.
+fn listed_text_bytes(index: &AttachmentIndex) -> usize {
+    let of = |text: &Option<String>| text.as_ref().map_or(0, String::len);
+    let attachments = index.attachments().map(|attachment| {
+        attachment.name.len()
+            + of(&attachment.description)
+            + of(&attachment.mime_type)
+            + of(&attachment.relationship)
+            + attachment.folder.iter().map(String::len).sum::<usize>()
+    });
+    attachments.sum::<usize>() + index.unreadable().iter().map(|item| of(&item.name)).sum::<usize>()
+}
+
+/// Um texto citado por referência existe uma vez no arquivo, e na lista cada anexo leva uma
+/// cópia dele.
+#[test]
+fn a_text_cited_by_every_attachment_does_not_multiply_in_memory() -> TestResult {
+    /// Põe no PDF o anexo de número dado, citando o texto de um dos lugares possíveis.
+    type Cite = fn(&mut PdfBuilder, ObjectId, usize);
+    const CITATIONS: usize = 1_000;
+    // O que um anexo só pode ter de texto: ele entra inteiro, mesmo sendo o último que cabe.
+    const ONE_ITEM_BYTES: usize = 256 * 1024;
+
+    let cites: [(&str, Cite); 5] = [
+        ("descrição", |pdf, text, n| {
+            let stream = pdf.embedded_stream(&n.to_be_bytes(), &FileParams::default());
+            let spec = pdf.filespec(dictionary! { "Desc" => text }, Some(stream));
+            pdf.add_to_tree("anexo.txt", spec);
+        }),
+        ("nome", |pdf, text, n| {
+            let stream = pdf.embedded_stream(&n.to_be_bytes(), &FileParams::default());
+            let spec = pdf.filespec(dictionary! { "UF" => text }, Some(stream));
+            pdf.add_to_tree("anexo.txt", spec);
+        }),
+        ("nome de arquivo externo", |pdf, text, n| {
+            let spec = pdf.filespec(dictionary! { "UF" => text }, None);
+            pdf.annotate(n + 1, spec, None);
+        }),
+        ("texto da anotação", |pdf, text, n| {
+            let stream = pdf.embedded_stream(&n.to_be_bytes(), &FileParams::default());
+            let spec = pdf.filespec(Dictionary::new(), Some(stream));
+            pdf.annotate(n + 1, spec, Some(text.into()));
+        }),
+        ("pasta do portfólio", |pdf, text, n| {
+            if n == 0 {
+                let doc = pdf.doc_mut();
+                let folder = doc.add_object(dictionary! { "ID" => 1, "Name" => text });
+                let root = doc.add_object(dictionary! { "ID" => 0, "Child" => folder });
+                pdf.set_catalog("Collection", dictionary! { "Folders" => root });
+            }
+            let stream = pdf.embedded_stream(&n.to_be_bytes(), &FileParams::default());
+            let spec = pdf.filespec(dictionary! { "UF" => literal("anexo.txt") }, Some(stream));
+            pdf.add_to_tree("<1>anexo.txt", spec);
+        }),
+    ];
+    for (place, cite) in cites {
+        let mut pdf = PdfBuilder::with_pages(CITATIONS);
+        let text = pdf.doc_mut().add_object(literal(&"x".repeat(128 * 1024)));
+        for n in 0..CITATIONS {
+            cite(&mut pdf, text, n);
+        }
+        let bytes = pdf.build()?;
+        let index = AttachmentIndex::open(&bytes, None)?;
+
+        let listed = index.attachments().len() + index.unreadable().len();
+        let text_bytes = listed_text_bytes(&index);
+        assert!(
+            text_bytes <= bytes.len() + INDEX_SLACK_BYTES + ONE_ITEM_BYTES,
+            "{place}: {listed} itens com {text_bytes} bytes de texto, num PDF de {}",
+            bytes.len()
+        );
+        assert!(listed > 100, "{place}: o que coube no orçamento continua na lista");
+        assert!(index.is_incomplete(), "{place}: e o que ficou de fora é dito");
+    }
+    Ok(())
+}
+
+/// Sem `/Length`, o conteúdo vai até o `endstream` seguinte: vários streams que dividem o
+/// mesmo fim repetem os bytes uns dos outros.
+#[test]
+fn streams_that_share_an_end_do_not_multiply_in_memory() -> TestResult {
+    const STREAMS: usize = 300;
+    const SHARED_BYTES: usize = 256 * 1024;
+
+    let mut names = String::new();
+    for n in 0..STREAMS {
+        write!(names, "(k{n}) << /F (arquivo {n}.txt) /EF << /F {} 0 R >> >> ", n + 4)?;
+    }
+    let mut objects = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [{names}] >> >> >>\nendobj"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>\nendobj".to_owned(),
+    ];
+    objects.resize(objects.len() + STREAMS, "<< >>\nstream\nx".to_owned());
+    let mut pdf = "%PDF-1.7\n".to_owned();
+    let mut offsets = String::new();
+    for (n, object) in (1..).zip(&objects) {
+        writeln!(offsets, "{:010} 00000 n ", pdf.len())?;
+        writeln!(pdf, "{n} 0 obj\n{object}")?;
+    }
+    writeln!(pdf, "{}\nendstream\nendobj", "z".repeat(SHARED_BYTES))?;
+    let table = pdf.len();
+    let size = objects.len() + 1;
+    writeln!(pdf, "xref\n0 {size}\n0000000000 65535 f \n{offsets}")?;
+    writeln!(
+        pdf,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF"
+    )?;
+    let index = AttachmentIndex::open(pdf.as_bytes(), None)?;
+
+    let mut content_bytes = 0;
+    for attachment in index.attachments() {
+        content_bytes += index.extract(attachment.id, ExtractLimits::default())?.bytes.len();
+    }
+    assert!(
+        content_bytes <= INDEX_SLACK_BYTES + 2 * pdf.len(),
+        "{} anexos com {content_bytes} bytes, num PDF de {}",
+        index.attachments().len(),
+        pdf.len()
+    );
+    assert!(
+        index.attachments().len() > 10,
+        "o que coube no orçamento continua na lista"
+    );
+    assert!(index.is_incomplete(), "e o que ficou de fora é dito");
+    Ok(())
+}
+
+#[test]
+fn a_portfolio_exposes_folders_and_the_first_file() -> TestResult {
+    let mut pdf = PdfBuilder::with_pages(1);
+    for (key, name) in [
+        ("<0>capa.pdf", "capa.pdf"),
+        ("<2>nota.xml", "nota.xml"),
+        ("<9>solto.txt", ""),
+    ] {
+        let stream = pdf.embedded_stream(key.as_bytes(), &FileParams::default());
+        let entries = if name.is_empty() {
+            Dictionary::new()
+        } else {
+            dictionary! { "UF" => utf16(name) }
+        };
+        let spec = pdf.filespec(entries, Some(stream));
+        pdf.add_to_tree(key, spec);
+    }
+    let doc = pdf.doc_mut();
+    let root = doc.new_object_id();
+    let year = doc.new_object_id();
+    let month = doc.add_object(dictionary! { "ID" => 2, "Name" => utf16("Março"), "Parent" => year, "Next" => year });
+    doc.objects.insert(
+        year,
+        dictionary! { "ID" => 1, "Name" => literal("2024"), "Child" => month }.into(),
+    );
+    doc.objects
+        .insert(root, dictionary! { "ID" => 0, "Child" => year }.into());
+    pdf.set_catalog(
+        "Collection",
+        dictionary! { "View" => "T", "D" => literal("<2>nota.xml"), "Folders" => root },
+    );
+    let index = AttachmentIndex::open(&pdf.build()?, None)?;
+
+    let listed: Vec<_> = index
+        .attachments()
+        .map(|attachment| (attachment.name.as_str(), attachment.folder.join("/")))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("capa.pdf", String::new()),
+            ("nota.xml", "2024/Março".to_owned()),
+            ("<9>solto.txt", String::new())
+        ],
+        "a pasta que não existe não apaga parte do nome"
+    );
+    assert_eq!(
+        index.presentation(),
+        Presentation {
+            is_portfolio: true,
+            opens_panel: true,
+            initial: Some(AttachmentId::new(1))
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn the_document_says_whether_the_panel_opens() -> TestResult {
+    let opens = |entries: Vec<(&str, Object)>| -> Result<bool, Box<dyn std::error::Error>> {
+        let mut pdf = PdfBuilder::with_pages(1);
+        for (key, value) in entries {
+            pdf.set_catalog(key, value);
+        }
+        Ok(AttachmentIndex::open(&pdf.build()?, None)?.presentation().opens_panel)
+    };
+    let hidden: Object = dictionary! { "View" => "H" }.into();
+    assert!(opens(vec![("PageMode", "UseAttachments".into())])?);
+    assert!(!opens(vec![("PageMode", "UseOutlines".into())])?);
+    assert!(!opens(vec![("Collection", hidden.clone())])?);
+    assert!(opens(vec![
+        ("Collection", hidden),
+        ("PageMode", "UseAttachments".into())
+    ])?);
+    Ok(())
+}
+
+#[test]
+fn only_the_real_size_counts_against_the_limit() -> TestResult {
+    let mut pdf = PdfBuilder::with_pages(1);
+    let content = b"pequeno de verdade";
     pdf.attach(
-        "grande.bin",
-        b"pequeno de verdade",
+        "mentira.bin",
+        content,
         &FileParams {
             size: Some(10_000),
             ..FileParams::default()
         },
     );
     let index = AttachmentIndex::open(&pdf.build()?, None)?;
-    let result = index.extract(first(&index)?, ExtractLimits { max_bytes: 1_000 });
-    assert_matches!(result, Err(ExtractError::TooLarge { limit: 1_000 }));
+    let id = first(&index)?;
+    let extracted = index.extract(id, ExtractLimits { max_bytes: 1_000 })?;
+    assert_eq!(extracted.bytes, content, "o tamanho declarado é só um número");
+    assert_eq!(
+        extracted.integrity,
+        Integrity::SizeMismatch {
+            declared: 10_000,
+            actual: u64::try_from(content.len())?
+        }
+    );
+    let result = index.extract(id, ExtractLimits { max_bytes: 5 });
+    assert_matches!(result, Err(ExtractError::TooLarge { limit: 5 }));
     Ok(())
 }
 

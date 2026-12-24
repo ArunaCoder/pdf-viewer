@@ -5,17 +5,23 @@
 //! documento: o grafo inteiro do `lopdf` custa várias vezes o tamanho do arquivo, e o
 //! visualizador já tem os bytes do PDF para desenhar as páginas.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 
-use lopdf::{DecompressError, Document, LoadOptions, ObjectId, Stream};
+use lopdf::{Document, ObjectId};
 use md5::{Digest as _, Md5};
 
-use crate::collect::find_filespecs;
+use crate::collect::{Found, survey};
 use crate::date::PdfDate;
+use crate::decode::{DecodeError, Decoded, EncodedFile};
 use crate::error::{ExtractError, OpenError};
-use crate::filespec::{self, Draft};
-use crate::kind::{self, FileKind};
+use crate::file_name::{FALLBACK_STEM, SafeFileName, safe_file_name};
+use crate::filespec;
+use crate::kind::{self, FileKind, OpenVerdict};
+use crate::load;
+use crate::portfolio::{self, Portfolio};
+use crate::reader::Reader;
 
 /// O teto de bytes de cada stream descomprimido durante a abertura.
 ///
@@ -24,8 +30,15 @@ use crate::kind::{self, FileKind};
 /// a memória antes de qualquer código daqui rodar.
 pub const MAX_OBJECT_STREAM_BYTES: usize = 256 * 1024 * 1024;
 
-/// O teto de anexos listados. Um PDF real tem dezenas; o teto existe para o PDF montado
-/// com milhões de especificações vazias, cuja lista travaria a interface.
+/// Quanto o índice pode copiar do PDF, além do tamanho do próprio arquivo.
+///
+/// Os conteúdos dos anexos são pedaços do arquivo e, juntos, cabem no tamanho dele. A folga é
+/// para os textos: numa lista com o máximo de itens, ainda dá mais de 1 KB para cada um.
+pub const INDEX_SLACK_BYTES: usize = 16 * 1024 * 1024;
+
+/// O teto de itens listados, entre anexos e citações que não rendem um. Um PDF real tem
+/// dezenas; o teto existe para o PDF montado com milhões de especificações vazias, cuja
+/// lista travaria a interface.
 const MAX_ATTACHMENTS: usize = 10_000;
 
 /// A identidade de um anexo dentro do seu índice: a posição dele na lista.
@@ -53,7 +66,7 @@ impl fmt::Display for AttachmentId {
 }
 
 /// Onde o PDF prende o anexo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Origin {
     /// Ao documento: a árvore de anexos ou os arquivos associados do catálogo.
     Document,
@@ -70,8 +83,7 @@ pub enum Origin {
 pub struct Attachment {
     /// A identidade do anexo neste índice.
     pub id: AttachmentId,
-    /// O nome para exibir, já limpo; para gravar em disco, passe-o por
-    /// [`crate::file_name::safe_file_name`].
+    /// O nome para exibir, já limpo; o que vai ao disco é o de [`Self::file_name`].
     pub name: String,
     /// A descrição do autor, quando há.
     pub description: Option<String>,
@@ -90,18 +102,34 @@ pub struct Attachment {
     pub relationship: Option<String>,
     /// Onde o anexo está preso.
     pub origin: Origin,
+    /// O caminho da pasta do portfólio em que o anexo está; vazio na raiz, e em todo PDF que
+    /// não é um portfólio com pastas.
+    pub folder: Vec<String>,
 }
 
 impl Attachment {
+    /// O nome com que o anexo é gravado — e o que os vereditos avaliam.
+    #[must_use]
+    pub fn file_name(&self) -> SafeFileName {
+        safe_file_name(&self.name)
+    }
+
     /// Como o visualizador apresenta o anexo — régua em [`crate::kind::classify`].
     #[must_use]
     pub fn kind(&self) -> FileKind {
-        kind::classify(&self.name, self.mime_type.as_deref())
+        kind::classify(&self.file_name(), self.mime_type.as_deref())
+    }
+
+    /// Se o anexo pode ser entregue ao programa padrão — régua em
+    /// [`crate::kind::open_verdict`].
+    #[must_use]
+    pub fn open_verdict(&self) -> OpenVerdict {
+        kind::open_verdict(&self.file_name())
     }
 }
 
 /// Uma especificação de arquivo que o PDF cita e que não rende anexo legível.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Unreadable {
     /// O nome citado, quando a especificação tem um.
     pub name: Option<String>,
@@ -112,7 +140,7 @@ pub struct Unreadable {
 }
 
 /// Por que uma especificação de arquivo não rende anexo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UnreadableReason {
     /// O arquivo não está dentro do PDF: a especificação só cita um caminho externo.
     NotEmbedded,
@@ -139,11 +167,16 @@ impl Default for ExtractLimits {
 }
 
 /// O que a extração conferiu dos bytes contra o que o PDF declara.
+///
+/// Nenhum destes vereditos fala de segurança ou de origem: quem monta o PDF escreve o
+/// arquivo **e** os valores contra os quais ele é conferido.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Integrity {
-    /// O MD5 declarado confere (e o tamanho, se declarado).
-    Verified,
-    /// O PDF não declara MD5; o tamanho, se declarado, confere.
+    /// O MD5 dos bytes é o declarado.
+    ChecksumMatches,
+    /// O PDF não declara MD5, e o tamanho dos bytes é o declarado.
+    SizeMatches,
+    /// O PDF não declara nada com que conferir os bytes.
     NotDeclared,
     /// O tamanho declarado não é o dos bytes extraídos.
     SizeMismatch {
@@ -154,6 +187,20 @@ pub enum Integrity {
     },
     /// O MD5 declarado não é o dos bytes extraídos.
     ChecksumMismatch,
+    /// O conteúdo está danificado dentro do PDF: os bytes são só o que se recuperou dele.
+    Damaged,
+}
+
+impl Integrity {
+    /// Se há motivo para avisar quem vai usar o arquivo: ele está danificado, ou não é o que
+    /// o PDF declara.
+    #[must_use]
+    pub const fn is_suspect(self) -> bool {
+        match self {
+            Self::ChecksumMatches | Self::SizeMatches | Self::NotDeclared => false,
+            Self::SizeMismatch { .. } | Self::ChecksumMismatch | Self::Damaged => true,
+        }
+    }
 }
 
 /// Os bytes de um anexo e o veredito da conferência deles.
@@ -165,9 +212,21 @@ pub struct Extracted {
     pub integrity: Integrity,
 }
 
+/// Como o documento pede para os anexos serem apresentados.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Presentation {
+    /// Se o PDF é um portfólio: uma capa, e os arquivos como conteúdo de fato.
+    pub is_portfolio: bool,
+    /// Se o painel de anexos deve abrir junto com o documento.
+    pub opens_panel: bool,
+    /// O anexo que o portfólio mostra primeiro, quando ele diz qual.
+    pub initial: Option<AttachmentId>,
+}
+
 struct Entry {
     attachment: Attachment,
-    stream: Stream,
+    /// O conteúdo, partilhado entre os anexos que são o mesmo stream com nomes diferentes.
+    file: Arc<EncodedFile>,
     checksum: Option<[u8; 16]>,
 }
 
@@ -175,6 +234,8 @@ struct Entry {
 pub struct AttachmentIndex {
     entries: Vec<Entry>,
     unreadable: Vec<Unreadable>,
+    is_incomplete: bool,
+    presentation: Presentation,
 }
 
 impl fmt::Debug for AttachmentIndex {
@@ -182,7 +243,8 @@ impl fmt::Debug for AttachmentIndex {
         f.debug_struct("AttachmentIndex")
             .field("attachments", &self.entries.len())
             .field("unreadable", &self.unreadable.len())
-            .finish()
+            .field("is_incomplete", &self.is_incomplete)
+            .finish_non_exhaustive()
     }
 }
 
@@ -192,62 +254,78 @@ impl AttachmentIndex {
     /// PDF cifrado com senha de usuário vazia — o caso comum dos PDFs "protegidos contra
     /// cópia" — abre sem senha, como em qualquer leitor.
     ///
+    /// Se o que a tabela de referências do arquivo aponta não confere, ele é relido por
+    /// varredura, e vale a leitura que achar mais. O que nem assim se lê fica dito em
+    /// [`Self::is_incomplete`].
+    ///
     /// # Errors
     ///
     /// [`OpenError::PasswordRequired`] se o PDF pede senha e nenhuma foi dada,
-    /// [`OpenError::WrongPassword`] se a dada não serve e [`OpenError::Malformed`] se o
-    /// arquivo não for um PDF legível.
+    /// [`OpenError::WrongPassword`] se a dada não serve, [`OpenError::UnsupportedEncryption`]
+    /// se a proteção não é das que o leitor desfaz, e [`OpenError::Malformed`] ou
+    /// [`OpenError::MissingCatalog`] se o arquivo não for um PDF legível.
     pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Self, OpenError> {
-        let options = LoadOptions {
-            password: password.map(str::to_owned),
-            max_decompressed_size: Some(MAX_OBJECT_STREAM_BYTES),
-            ..LoadOptions::default()
-        };
-        let document = Document::load_mem_with_options(bytes, options).map_err(|error| match error {
-            lopdf::Error::InvalidPassword => OpenError::WrongPassword,
-            other => OpenError::Malformed(other),
-        })?;
-        // Sem a senha certa o `lopdf` ainda devolve o documento, com o conteúdo cifrado e
-        // sem estado de decifragem: os nomes e os streams seriam ruído.
-        if document.is_encrypted() && !document.was_encrypted() {
-            return Err(OpenError::PasswordRequired);
+        let document = load::load(bytes, password)?;
+        let is_readable = load::is_readable(&document);
+        let (first, is_suspect) = Self::from_document(&document, bytes);
+        if load::was_scanned(&document) || (is_readable && !is_suspect) {
+            return Ok(first);
         }
-        Ok(Self::from_document(&document))
+        // O grafo de objetos custa várias vezes o tamanho do arquivo: um de cada vez.
+        drop(document);
+        match load::load_scanning(bytes, password) {
+            Ok(document) => {
+                let (second, _) = Self::from_document(&document, bytes);
+                Ok(if is_readable && !second.found_more_than(&first) {
+                    first
+                } else {
+                    second
+                })
+            }
+            Err(_) if is_readable => Ok(first),
+            Err(error) => Err(error),
+        }
     }
 
-    fn from_document(document: &Document) -> Self {
-        let mut seen: HashSet<ObjectId> = HashSet::new();
-        let mut entries = Vec::new();
-        let mut unreadable = Vec::new();
-        for found in find_filespecs(document) {
-            if entries.len() >= MAX_ATTACHMENTS {
+    /// Se esta leitura do mesmo arquivo achou mais que `other`: mais anexos ou, com os
+    /// mesmos, menos lacunas.
+    fn found_more_than(&self, other: &Self) -> bool {
+        let score = |index: &Self| (index.entries.len(), !index.is_incomplete);
+        score(self) > score(other)
+    }
+
+    /// O índice do documento, e se ele tem referências que não levam aonde deviam.
+    fn from_document(document: &Document, source: &[u8]) -> (Self, bool) {
+        let survey = survey(document);
+        let reader = Reader::new(document, source.len().saturating_add(INDEX_SLACK_BYTES));
+        let mut builder = Builder {
+            portfolio: Portfolio::read(&reader),
+            reader,
+            // Num documento cifrado, os bytes do arquivo ainda estão cifrados.
+            source: (!document.was_encrypted()).then_some(source),
+            files: HashMap::new(),
+            seen: HashSet::new(),
+            seen_unreadable: HashSet::new(),
+            index: Self {
+                entries: Vec::new(),
+                unreadable: Vec::new(),
+                is_incomplete: survey.incomplete,
+                presentation: Presentation::default(),
+            },
+            is_suspect: survey.suspect,
+        };
+        for found in &survey.found {
+            let listed = builder.index.entries.len() + builder.index.unreadable.len();
+            // O primeiro item entra sempre: uma lista vazia diria que o PDF não tem anexos.
+            if listed >= MAX_ATTACHMENTS || (listed > 0 && builder.reader.is_exhausted()) {
+                builder.index.is_incomplete = true;
                 break;
             }
-            let draft = match filespec::embedded_stream_id(document, &found) {
-                // O mesmo stream já listado por outro caminho.
-                Ok(stream_id) if !seen.insert(stream_id) => continue,
-                Ok(stream_id) => filespec::read(document, &found, stream_id),
-                Err(reason) => Err(reason),
-            };
-            match draft {
-                Ok(draft) => {
-                    let id = AttachmentId(u32::try_from(entries.len()).unwrap_or(u32::MAX));
-                    entries.push(Entry::new(id, found.origin, draft));
-                }
-                Err(reason) => {
-                    let item = Unreadable {
-                        name: filespec::name_of(document, &found),
-                        origin: found.origin,
-                        reason,
-                    };
-                    // A mesma citação externa por dois caminhos é uma só.
-                    if !unreadable.contains(&item) {
-                        unreadable.push(item);
-                    }
-                }
-            }
+            builder.add(found);
         }
-        Self { entries, unreadable }
+        builder.index.presentation.is_portfolio = builder.portfolio.is_declared;
+        builder.index.presentation.opens_panel = builder.portfolio.opens_panel;
+        (builder.index, builder.is_suspect)
     }
 
     /// Os anexos legíveis, na ordem em que um leitor os mostra: os do documento, depois os
@@ -269,6 +347,19 @@ impl AttachmentIndex {
         &self.unreadable
     }
 
+    /// Se uma parte da lista de anexos do PDF não pôde ser lida: pode haver anexo que
+    /// [`Self::attachments`] não tem, e uma lista vazia não quer dizer que não há nenhum.
+    #[must_use]
+    pub const fn is_incomplete(&self) -> bool {
+        self.is_incomplete
+    }
+
+    /// Como o documento pede para os anexos serem apresentados.
+    #[must_use]
+    pub const fn presentation(&self) -> Presentation {
+        self.presentation
+    }
+
     /// Os bytes do anexo `id`, descomprimidos e conferidos contra o tamanho e o MD5 que o
     /// PDF declara.
     ///
@@ -278,30 +369,21 @@ impl AttachmentIndex {
     /// # Errors
     ///
     /// [`ExtractError::UnknownAttachment`] para id de outro índice, [`ExtractError::TooLarge`]
-    /// quando o tamanho declarado ou o descomprimido passa de `limits`, e
-    /// [`ExtractError::Decode`] para stream que não se decodifica.
+    /// quando o conteúdo passa de `limits` — o tamanho declarado não conta, porque não prova
+    /// nada —, e [`ExtractError::Decode`] para stream de que nada se decodifica.
     pub fn extract(&self, id: AttachmentId, limits: ExtractLimits) -> Result<Extracted, ExtractError> {
         let entry = self.entry(id).ok_or(ExtractError::UnknownAttachment(id))?;
-        let too_large = ExtractError::TooLarge {
-            limit: limits.max_bytes,
-        };
-        if entry
-            .attachment
-            .declared_size
-            .is_some_and(|size| size > limits.max_bytes)
-        {
-            return Err(too_large);
-        }
         let max_output = usize::try_from(limits.max_bytes).unwrap_or(usize::MAX);
-        let bytes = entry
-            .stream
-            .decompressed_content_with_limit(max_output)
-            .map_err(|error| match error {
-                lopdf::Error::Decompress(DecompressError::MemoryLimitExceeded { .. }) => too_large,
-                other => ExtractError::Decode(other),
-            })?;
-        let integrity = entry.verify(&bytes);
-        Ok(Extracted { bytes, integrity })
+        let decoded = entry.file.decode(max_output).map_err(|error| match error {
+            DecodeError::TooLarge => ExtractError::TooLarge {
+                limit: limits.max_bytes,
+            },
+            DecodeError::Invalid(source) => ExtractError::Decode(source),
+        })?;
+        Ok(Extracted {
+            integrity: entry.verify(&decoded),
+            bytes: decoded.bytes,
+        })
     }
 
     fn entry(&self, id: AttachmentId) -> Option<&Entry> {
@@ -309,40 +391,106 @@ impl AttachmentIndex {
     }
 }
 
-impl Entry {
-    fn new(id: AttachmentId, origin: Origin, draft: Draft) -> Self {
-        let name = draft
-            .name
-            .unwrap_or_else(|| format!("{} {}", crate::file_name::FALLBACK_STEM, id.0 + 1));
-        Self {
+/// A montagem do índice, citação por citação.
+struct Builder<'a> {
+    reader: Reader<'a>,
+    source: Option<&'a [u8]>,
+    portfolio: Portfolio,
+    files: HashMap<ObjectId, Arc<EncodedFile>>,
+    /// Os anexos já listados: o mesmo stream com o mesmo nome é o mesmo arquivo citado por
+    /// outro caminho; com outro nome, é outro arquivo com o mesmo conteúdo.
+    seen: HashSet<(ObjectId, Option<String>)>,
+    seen_unreadable: HashSet<Unreadable>,
+    index: AttachmentIndex,
+    is_suspect: bool,
+}
+
+impl<'a> Builder<'a> {
+    fn add(&mut self, found: &Found<'a>) {
+        let (stream_id, stream) = match filespec::embedded_stream(self.reader.document, found.filespec) {
+            Ok(embedded) => embedded,
+            Err(reason) => {
+                self.is_suspect |= reason == UnreadableReason::MissingStream;
+                self.add_unreadable(found, reason);
+                return;
+            }
+        };
+        let tree_key = self.tree_key(found);
+        let (folder, key) = match &tree_key {
+            Some(key) => self.portfolio.split_key(key),
+            None => (&[][..], ""),
+        };
+        // O número da pasta que abre a chave não é parte do nome.
+        let name = filespec::name_of(&self.reader, found.filespec)
+            .filter(|name| tree_key.as_ref() != Some(name))
+            .or_else(|| (!key.is_empty()).then(|| key.to_owned()));
+        let is_known_file = self.files.contains_key(&stream_id);
+        if (name.is_none() && is_known_file) || !self.seen.insert((stream_id, name.clone())) {
+            return;
+        }
+        self.reader.charge(portfolio::path_bytes(folder));
+        let folder = folder.to_vec();
+        let id = AttachmentId(u32::try_from(self.index.entries.len()).unwrap_or(u32::MAX));
+        let is_initial = tree_key.is_some() && tree_key == self.portfolio.initial_key;
+        if is_initial && self.index.presentation.initial.is_none() {
+            self.index.presentation.initial = Some(id);
+        }
+        let details = filespec::details(&self.reader, found, stream);
+        let file = self
+            .files
+            .entry(stream_id)
+            .or_insert_with(|| Arc::new(EncodedFile::new(&self.reader, stream, self.source)));
+        self.index.entries.push(Entry {
             attachment: Attachment {
                 id,
-                name,
-                description: draft.description,
-                mime_type: draft.mime_type,
-                declared_size: draft.declared_size,
-                created: draft.created,
-                modified: draft.modified,
-                has_checksum: draft.checksum.is_some(),
-                relationship: draft.relationship,
-                origin,
+                name: name.unwrap_or_else(|| format!("{FALLBACK_STEM} {}", id.0 + 1)),
+                description: details.description,
+                mime_type: details.mime_type,
+                declared_size: details.declared_size,
+                created: details.created,
+                modified: details.modified,
+                has_checksum: details.checksum.is_some(),
+                relationship: details.relationship,
+                origin: found.origin,
+                folder,
             },
-            stream: draft.stream,
-            checksum: draft.checksum,
+            file: Arc::clone(file),
+            checksum: details.checksum,
+        });
+    }
+
+    fn add_unreadable(&mut self, found: &Found<'a>, reason: UnreadableReason) {
+        let item = Unreadable {
+            name: filespec::name_of(&self.reader, found.filespec).or_else(|| self.tree_key(found)),
+            origin: found.origin,
+            reason,
+        };
+        // A mesma citação externa por dois caminhos é uma só.
+        if self.seen_unreadable.insert(item.clone()) {
+            self.index.unreadable.push(item);
         }
     }
 
-    fn verify(&self, bytes: &[u8]) -> Integrity {
-        let actual = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        if let Some(declared) = self.attachment.declared_size
-            && declared != actual
-        {
-            return Integrity::SizeMismatch { declared, actual };
-        }
-        match self.checksum {
-            None => Integrity::NotDeclared,
-            Some(expected) if Md5::digest(bytes).as_slice() == expected => Integrity::Verified,
-            Some(_) => Integrity::ChecksumMismatch,
+    fn tree_key(&self, found: &Found<'a>) -> Option<String> {
+        self.reader.text(found.tree_key?)
+    }
+}
+
+impl Entry {
+    /// O MD5 decide quando há um: ele cobre todos os bytes, e um tamanho declarado errado ao
+    /// lado de um MD5 certo é só um campo mal preenchido.
+    fn verify(&self, decoded: &Decoded) -> Integrity {
+        let actual = u64::try_from(decoded.bytes.len()).unwrap_or(u64::MAX);
+        let matches = self
+            .checksum
+            .map(|expected| Md5::digest(&decoded.bytes).as_slice() == expected);
+        match (matches, self.attachment.declared_size) {
+            (Some(true), _) => Integrity::ChecksumMatches,
+            _ if decoded.damaged => Integrity::Damaged,
+            (_, Some(declared)) if declared != actual => Integrity::SizeMismatch { declared, actual },
+            (Some(false), _) => Integrity::ChecksumMismatch,
+            (None, Some(_)) => Integrity::SizeMatches,
+            (None, None) => Integrity::NotDeclared,
         }
     }
 }

@@ -1,0 +1,242 @@
+// As miniaturas das páginas.
+//
+// Só as que estão à vista são desenhadas, uma de cada vez, para não disputar o worker com a
+// página em leitura; das que saíram de vista ficam as mais recentes. Num processo digitalizado
+// cada página pesa alguns MB, e guardar todas esgotaria a memória.
+
+import { el } from "./dom";
+import type { PDFDocumentProxy, PDFPageProxy } from "./pdfjs";
+
+const THUMB_WIDTH = 148;
+/** Quantas miniaturas desenhadas ficam na memória, contando as que estão à vista. */
+const MAX_DRAWN = 60;
+/** Quanto antes de aparecer a miniatura começa a ser desenhada. */
+const AHEAD = "400px 0px";
+
+export interface ThumbnailHost {
+  goToPage(page: number): void;
+  /** A miniatura foi desenhada, e os dados da página já podem ser soltos. */
+  thumbnailRendered(pageNumber: number, page: PDFPageProxy): void;
+}
+
+interface Thumbnail {
+  readonly item: HTMLButtonElement;
+  readonly frame: HTMLElement;
+  readonly label: HTMLElement;
+}
+
+export class ThumbnailList {
+  readonly root = el("div", {
+    class: "thumb-list",
+    attrs: { role: "listbox", "aria-label": "Páginas" },
+    on: { keydown: (event) => this.onKey(event) },
+  });
+  private readonly thumbs: Thumbnail[];
+  private readonly observer: IntersectionObserver;
+  /** As páginas à vista. */
+  private readonly wanted = new Set<number>();
+  /** As páginas desenhadas, da mais antiga para a mais recente. */
+  private readonly drawn = new Set<number>();
+  private drawing = false;
+  private rotation = 0;
+  private current = 1;
+  private shown = false;
+  private destroyed = false;
+
+  /** `scroller` é o elemento que rola a lista. */
+  constructor(
+    private readonly pdf: PDFDocumentProxy,
+    scroller: HTMLElement,
+    private readonly host: ThumbnailHost,
+  ) {
+    this.observer = new IntersectionObserver((entries) => this.onIntersection(entries), {
+      root: scroller,
+      rootMargin: AHEAD,
+    });
+    this.thumbs = Array.from({ length: pdf.numPages }, (_, index) => this.build(index + 1));
+    this.root.append(...this.thumbs.map(({ item }) => item));
+    for (const { item } of this.thumbs) this.observer.observe(item);
+    this.markCurrent(1);
+    void this.matchFirstPage();
+  }
+
+  private build(page: number): Thumbnail {
+    const frame = el("div", { class: "thumb-frame" });
+    const label = el("span", { class: "thumb-label", text: String(page) });
+    const item = el(
+      "button",
+      {
+        class: "thumb",
+        dataset: { page: String(page) },
+        attrs: {
+          type: "button",
+          role: "option",
+          tabindex: "-1",
+          "aria-label": `Página ${page}`,
+          "aria-selected": "false",
+        },
+        on: { click: () => this.host.goToPage(page) },
+      },
+      [frame, label],
+    );
+    return { item, frame, label };
+  }
+
+  /** Mostra os rótulos do documento no lugar das posições. */
+  setLabels(labels: readonly string[]): void {
+    this.thumbs.forEach(({ item, label }, index) => {
+      const own = labels[index];
+      if (!own) return;
+      label.textContent = own;
+      item.setAttribute("aria-label", `Página ${own}, ${index + 1} de ${this.thumbs.length}`);
+    });
+  }
+
+  /** Destaca a página atual e a traz para a área visível. */
+  markCurrent(page: number): void {
+    const before = this.thumbs[this.current - 1]?.item;
+    const now = this.thumbs[page - 1]?.item;
+    this.current = page;
+    if (before && before !== now) {
+      before.classList.remove("current");
+      before.setAttribute("aria-selected", "false");
+      before.tabIndex = -1;
+    }
+    if (!now) return;
+    now.classList.add("current");
+    now.setAttribute("aria-selected", "true");
+    now.tabIndex = 0;
+    if (this.shown) now.scrollIntoView({ block: "nearest" });
+  }
+
+  /** A lista apareceu ou sumiu; ao aparecer, alcança a página atual. */
+  setShown(shown: boolean): void {
+    this.shown = shown;
+    if (shown) this.thumbs[this.current - 1]?.item.scrollIntoView({ block: "nearest" });
+  }
+
+  /** As miniaturas acompanham a rotação do documento. */
+  setRotation(rotation: number): void {
+    if (rotation === this.rotation) return;
+    this.rotation = rotation;
+    for (const page of [...this.drawn]) this.release(page);
+    for (const { frame } of this.thumbs) frame.style.aspectRatio = "";
+    void this.matchFirstPage();
+    void this.draw();
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.observer.disconnect();
+    this.wanted.clear();
+    for (const page of [...this.drawn]) this.release(page);
+  }
+
+  /** As setas andam pelas miniaturas; Enter e espaço, que são do botão, vão à página. */
+  private onKey(event: KeyboardEvent): void {
+    const from = this.thumbs.findIndex(({ item }) => item === event.target);
+    const last = this.thumbs.length - 1;
+    const targets: Record<string, number> = {
+      ArrowDown: from + 1,
+      ArrowUp: from - 1,
+      Home: 0,
+      End: last,
+    };
+    const target = targets[event.key];
+    if (from < 0 || target === undefined || event.ctrlKey || event.altKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.thumbs[Math.min(Math.max(target, 0), last)]?.item.focus();
+  }
+
+  // ── Desenho ───────────────────────────────────────────────────────────────
+
+  private onIntersection(entries: IntersectionObserverEntry[]): void {
+    for (const { target, isIntersecting } of entries) {
+      const page = Number((target as HTMLElement).dataset.page);
+      if (isIntersecting) this.wanted.add(page);
+      else this.wanted.delete(page);
+    }
+    void this.draw();
+  }
+
+  /** Antes de desenhada, a miniatura tem a proporção da primeira página, e a lista não pula. */
+  private async matchFirstPage(): Promise<void> {
+    try {
+      const page = await this.pdf.getPage(1);
+      const { width, height } = this.viewportOf(page, 1);
+      this.root.style.setProperty("--thumb-ratio", `${width} / ${height}`);
+    } catch {
+      // Sem a primeira página fica a proporção do estilo.
+    }
+  }
+
+  private async draw(): Promise<void> {
+    if (this.drawing) return;
+    this.drawing = true;
+    try {
+      for (let page = this.next(); page !== null; page = this.next()) {
+        await this.drawOne(page);
+        this.releaseOldest();
+      }
+    } finally {
+      this.drawing = false;
+    }
+  }
+
+  private next(): number | null {
+    if (this.destroyed) return null;
+    for (const page of this.wanted) if (!this.drawn.has(page)) return page;
+    return null;
+  }
+
+  private async drawOne(pageNumber: number): Promise<void> {
+    const frame = this.thumbs[pageNumber - 1]?.frame;
+    this.drawn.add(pageNumber);
+    if (!frame) return;
+    const { rotation } = this;
+    try {
+      const page = await this.pdf.getPage(pageNumber);
+      const ratio = window.devicePixelRatio || 1;
+      const viewport = this.viewportOf(page, ratio);
+      const canvas = el("canvas");
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      await page.render({ canvas, viewport }).promise;
+      this.host.thumbnailRendered(pageNumber, page);
+      // Girou ou fechou enquanto desenhava: este desenho já não serve.
+      if (this.destroyed || rotation !== this.rotation) return;
+      frame.style.aspectRatio = `${canvas.width} / ${canvas.height}`;
+      frame.replaceChildren(canvas);
+      frame.classList.add("ready");
+    } catch {
+      // Página que não desenha fica com o quadro vazio; o visualizador mostra o erro dela.
+    }
+  }
+
+  /** A página na largura da miniatura, vezes `ratio`. */
+  private viewportOf(page: PDFPageProxy, ratio: number) {
+    const rotation = page.rotate + this.rotation;
+    const { width } = page.getViewport({ scale: 1, rotation });
+    return page.getViewport({ scale: (THUMB_WIDTH / width) * ratio, rotation });
+  }
+
+  private releaseOldest(): void {
+    for (const page of this.drawn) {
+      if (this.drawn.size <= MAX_DRAWN) return;
+      if (!this.wanted.has(page)) this.release(page);
+    }
+  }
+
+  private release(page: number): void {
+    this.drawn.delete(page);
+    const frame = this.thumbs[page - 1]?.frame;
+    const canvas = frame?.querySelector("canvas");
+    frame?.classList.remove("ready");
+    if (!canvas) return;
+    // Zerar a tela devolve a memória dela na hora, sem esperar a coleta de lixo.
+    canvas.width = 0;
+    canvas.height = 0;
+    canvas.remove();
+  }
+}

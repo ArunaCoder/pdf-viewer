@@ -1,0 +1,85 @@
+// O zoom que acompanha a área do documento: "largura", "página inteira" e "automático" são
+// refeitos quando a janela, a barra lateral ou a gaveta mudam o espaço, e quando a aba volta a
+// aparecer. O pdf.js só mede quando mandam, e numa aba oculta mede zero.
+
+import { type PDFViewer, viewerLib } from "./pdfjs";
+
+/** De quanto em quanto tempo o ajuste acompanha uma mudança em curso, em ms. */
+const REFIT_INTERVAL = 100;
+
+/** Se o zoom é um ajuste à área, e não uma porcentagem. */
+export function isFit(scaleValue: string): boolean {
+  return Number.isNaN(Number.parseFloat(scaleValue)) && scaleValue !== "page-actual";
+}
+
+export class ViewportFit {
+  private readonly observer: ResizeObserver;
+  private timer = 0;
+  private hidden = true;
+
+  /** `scaleValue` é o zoom escolhido na aba, aplicado ou à espera de ela aparecer. */
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly viewer: PDFViewer,
+    private readonly scaleValue: () => string,
+  ) {
+    this.observer = new ResizeObserver(([entry]) => {
+      this.resized((entry?.borderBoxSize[0]?.inlineSize ?? 0) > 0);
+    });
+    // Pela borda, e não pelo conteúdo: o zoom faz a barra de rolagem aparecer e sumir, e um
+    // ajuste disparado por ela mesma poderia não parar mais.
+    this.observer.observe(container, { box: "border-box" });
+  }
+
+  /** Aplica o zoom escolhido; com a aba oculta, espera ela aparecer. */
+  apply(): void {
+    if (this.container.clientWidth === 0 || this.viewer.pagesCount === 0) return;
+    const value = this.scaleValue();
+    this.viewer.currentScaleValue = value;
+    if (isFit(value)) this.center();
+  }
+
+  private resized(visible: boolean): void {
+    if (!visible) {
+      this.hidden = true;
+      return;
+    }
+    if (this.hidden) {
+      // No mesmo quadro em que a aba aparece, para ela não surgir com o zoom errado.
+      this.hidden = false;
+      this.refit();
+      return;
+    }
+    this.timer ||= window.setTimeout(() => {
+      this.timer = 0;
+      this.refit();
+    }, REFIT_INTERVAL);
+  }
+
+  private refit(): void {
+    if (this.container.clientWidth === 0 || this.viewer.pagesCount === 0) return;
+    const value = this.scaleValue();
+    if (isFit(value) || this.viewer.currentScaleValue !== value) this.apply();
+    // Com zoom fixo nada muda de tamanho, mas podem ter entrado páginas na área visível.
+    this.viewer.update();
+  }
+
+  /** Num documento de larguras variadas, a página ajustada fica no meio da área. */
+  private center(): void {
+    const { scrollMode, currentPageNumber } = this.viewer;
+    if (scrollMode === viewerLib.ScrollMode.HORIZONTAL) return;
+    const page: HTMLElement | undefined = this.viewer.getPageView(currentPageNumber - 1)?.div;
+    const box = page?.closest(".spread") ?? page;
+    if (!box) return;
+    const target = box.getBoundingClientRect();
+    if (target.width > this.container.clientWidth) return;
+    const area = this.container.getBoundingClientRect();
+    const middle = area.left + this.container.clientLeft + this.container.clientWidth / 2;
+    this.container.scrollLeft += target.left + target.width / 2 - middle;
+  }
+
+  destroy(): void {
+    this.observer.disconnect();
+    window.clearTimeout(this.timer);
+  }
+}

@@ -42,9 +42,10 @@
   place-items: center;
   width: 32px;
   height: 32px;
+  flex: none;
   border-radius: 10px;
   background: var(--gradient-brand);
-  color: #fff;
+  color: var(--text-on-accent);
   box-shadow: var(--glow);
 }
 
@@ -116,18 +117,23 @@
   border-radius: var(--radius-md);
   background: var(--surface-1);
   cursor: default;
-  outline: none;
   transition:
     border-color var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-med) var(--ease-out),
     transform var(--dur-med) var(--ease-out);
 }
 
-.attachment:hover,
-.attachment:focus-visible {
+.attachment:hover {
   border-color: rgb(167 139 250 / 0.4);
   box-shadow: var(--glow);
   transform: translateY(-1px);
+}
+
+/* O anexo que o clipe da página apontou. */
+.attachment.revealed {
+  border-color: var(--accent-ring);
+  background: var(--surface-3);
+  box-shadow: inset 3px 0 0 var(--accent-ring);
 }
 
 .attachment-icon {
@@ -144,29 +150,17 @@
 
 .kind-pdf .attachment-icon {
   background: linear-gradient(160deg, rgb(244 63 94 / 0.22), rgb(217 70 239 / 0.16));
-  color: #fda4af;
+  color: var(--kind-pdf);
 }
 
 .kind-image .attachment-icon {
   background: linear-gradient(160deg, rgb(56 189 248 / 0.2), rgb(139 92 246 / 0.18));
-  color: #7dd3fc;
+  color: var(--kind-image);
 }
 
 .kind-text .attachment-icon {
   background: linear-gradient(160deg, rgb(52 211 153 / 0.2), rgb(139 92 246 / 0.16));
-  color: #6ee7b7;
-}
-
-:root[data-theme="light"] .kind-pdf .attachment-icon {
-  color: #e11d48;
-}
-
-:root[data-theme="light"] .kind-image .attachment-icon {
-  color: #0284c7;
-}
-
-:root[data-theme="light"] .kind-text .attachment-icon {
-  color: #059669;
+  color: var(--kind-text);
 }
 
 .attachment-ext {
@@ -190,10 +184,32 @@
 }
 
 .attachment-name {
+  display: flex;
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  text-align: left;
+  /* O espaço na emenda das duas partes também se vê. */
+  white-space: pre;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.attachment-name:hover {
+  text-decoration: underline;
+}
+
+.name-head {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 700;
+}
+
+.name-tail {
+  flex: none;
 }
 
 .attachment-meta {
@@ -216,6 +232,40 @@
   display: flex;
   gap: 2px;
   margin-left: -6px;
+}
+
+/* O que falta na lista, ou por que um anexo não abre. */
+.attachment-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--text-1);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.attachment-note svg {
+  flex: none;
+  color: var(--warning);
+}
+
+.drawer-body > .attachment-note {
+  margin-bottom: var(--space-3);
+}
+
+/* O nome inteiro, sem corte: é ele que a pergunta pede para conferir. */
+.question-names {
+  overflow-wrap: anywhere;
+}
+
+dl.question-names {
+  grid-template-columns: auto 1fr;
+  margin-bottom: var(--space-4);
 }
 
 .unreadable {

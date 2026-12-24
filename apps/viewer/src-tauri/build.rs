@@ -12,9 +12,11 @@ use tauri_build::{AppManifest, Attributes};
 /// `ipc::tests::every_command_is_in_the_manifest_and_the_capability`.
 const COMMANDS: &[&str] = &[
     "pick_documents",
-    "take_pending_documents",
+    "start_session",
     "recent_documents",
+    "recent_state",
     "open_recent",
+    "remove_recent",
     "clear_recent",
     "document_bytes",
     "close_document",
@@ -29,6 +31,12 @@ const COMMANDS: &[&str] = &[
     "save_attachment",
     "save_all_attachments",
     "open_attachment_externally",
+    "save_document",
+    "save_edited_copy",
+    "set_unsaved",
+    "acknowledge_close",
+    "close_window",
+    "list_signatures",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

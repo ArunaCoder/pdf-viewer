@@ -38,7 +38,16 @@
   overflow: hidden;
 }
 
+/* O aviso do documento em cima, quando há, e a página no resto. */
 .viewer-wrap {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.viewer-area {
+  grid-row: 2;
   position: relative;
   min-width: 0;
 }
@@ -49,9 +58,21 @@
   inset: 0;
   overflow: auto;
   outline: none;
+  /* A pinça na tela de toque amplia o documento, e não a janela inteira. */
+  touch-action: pan-x pan-y;
+}
+
+.selection-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .pdfViewer {
+  /* Lado a lado, as margens cabem nos 40 px que o ajuste do pdf.js reserva na largura. */
+  --spreadHorizontalWrapped-margin-LR: var(--space-1);
   padding: var(--space-5) 0 var(--space-7);
 }
 
@@ -63,17 +84,105 @@
   box-shadow: var(--shadow-page);
 }
 
-.pdfViewer.removePageBorders .page {
-  margin: var(--space-4) auto;
+/* No lugar da página que não se conseguiu ler, o motivo (`page-failures.ts`). */
+.pdfViewer .page[data-failure]::after {
+  content: attr(data-failure);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  /* No alto da folha, que é o que se vê ao chegar a ela. */
+  place-content: start center;
+  padding: var(--space-7) var(--space-4);
+  color: var(--paper-muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  text-align: center;
+  overflow: hidden;
 }
 
-.viewer-container .textLayer {
+.pdfViewer .spread .page {
+  margin-inline: var(--space-1);
+}
+
+/* Em fila horizontal, a página e as margens cabem nos 40 px reservados na altura. */
+.pdfViewer.scrollHorizontal {
+  padding-block: var(--space-2);
+}
+
+.pdfViewer.scrollHorizontal .page {
+  margin-block: var(--space-1);
+}
+
+/* Uma página por vez: sozinha e no meio da área, sem folga que a obrigasse a rolar. */
+.workspace.page-by-page .pdfViewer {
+  display: grid;
+  align-content: center;
+  min-height: 100%;
+  padding-block: 0;
+}
+
+.workspace.page-by-page .pdfViewer .page {
+  margin-block: 2px;
+}
+
+.workspace.copying .viewer-container {
+  cursor: wait;
+}
+
+.viewer-container .textLayer .highlight {
   --highlight-bg-color: rgb(168 85 247 / 0.32);
   --highlight-selected-bg-color: rgb(217 70 239 / 0.62);
 }
 
+/* O balão do comentário: a cor de fundo vem da anotação, sempre clara; por isso o texto usa a
+ * cor do papel nos dois temas. */
+.viewer-container .annotationLayer .popup {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  outline-width: 1px;
+  background-color: var(--paper);
+  color: var(--paper-text);
+  box-shadow: var(--shadow-md);
+  font-family: var(--font-ui);
+}
+
+/* Com o documento reduzido, o texto do balão continua legível. */
+.viewer-container .annotationLayer .popup * {
+  font-size: max(var(--text-sm), calc(9px * var(--total-scale-factor)));
+}
+
+.viewer-container .annotationLayer .popupDate {
+  color: var(--paper-muted);
+}
+
+.viewer-container .annotationLayer .popupContent {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top-color: var(--paper-rule);
+}
+
 .viewer-container .textLayer ::selection {
   background: rgb(124 58 237 / 0.35);
+}
+
+/* Só aparece quando a espera existe: o documento comum abre antes disso. */
+.load-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  color: var(--text-2);
+  pointer-events: none;
+  animation: load-note var(--dur-med) var(--ease-out) 300ms both;
+}
+
+@keyframes load-note {
+  from {
+    opacity: 0;
+  }
 }
 
 .load-error {

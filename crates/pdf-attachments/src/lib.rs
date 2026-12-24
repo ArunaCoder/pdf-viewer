@@ -10,8 +10,15 @@
 //!   conteúdo (PDF 32000-1 §12.5.6.15).
 //!
 //! O mesmo arquivo pode ser citado por mais de um caminho — a fatura PDF/A-3 aparece na
-//! árvore **e** no `/AF`. A identidade de um anexo é o stream que guarda os bytes dele, e
-//! cada stream é listado uma vez só, na primeira origem em que aparece.
+//! árvore **e** no `/AF`. A identidade de um anexo é o stream que guarda os bytes dele mais
+//! o nome, e cada par é listado uma vez só, na primeira origem em que aparece.
+//!
+//! # O que não se leu é dito
+//!
+//! Um PDF real pode estar danificado, e calar a falha faria o app afirmar o que não sabe. A
+//! lista que ficou pela metade se declara ([`AttachmentIndex::is_incomplete`]), o arquivo que
+//! o PDF cita e não tem aparece à parte ([`AttachmentIndex::unreadable`]), e o conteúdo que
+//! saiu cortado leva o veredito [`Integrity::Damaged`].
 //!
 //! # O PDF é entrada hostil
 //!
@@ -20,15 +27,22 @@
 //!
 //! - **Bomba de descompressão.** Um stream de poucos KB pode inflar para dezenas de GB. A
 //!   carga limita cada stream de objetos ([`MAX_OBJECT_STREAM_BYTES`]) e a extração limita o
-//!   anexo ([`ExtractLimits`]), antes de alocar o resultado.
+//!   anexo ([`ExtractLimits`]), enquanto ele é descomprimido e a cada filtro.
 //! - **Ciclos.** A árvore de nomes é um grafo de referências, e nada impede um nó de apontar
 //!   para o próprio ancestral: a travessia guarda os nós visitados e tem profundidade máxima.
+//! - **Citações repetidas.** O mesmo texto pode ser citado por milhares de anexos, e na lista
+//!   cada um leva uma cópia. Cada texto é cortado ao ser lido, e tudo o que o índice copia
+//!   sai de um orçamento só, proporcional ao arquivo ([`INDEX_SLACK_BYTES`]); quando ele
+//!   acaba, a lista fica com o que já tem e se declara incompleta.
 //! - **Nome de arquivo.** O nome do anexo é texto livre do autor do PDF — `..\..\x.exe`,
 //!   `CON`, caracteres de controle. Ele é exibido limpo e, antes de virar caminho em disco,
 //!   passa por [`file_name::safe_file_name`].
-//! - **Tipo de arquivo.** Um anexo `.exe` ou `.js` não se abre com dois cliques:
-//!   [`kind::is_executable`] é a régua que o app aplica antes de entregar o arquivo ao
-//!   sistema.
+//! - **Tipo de arquivo.** Um anexo `.exe` ou `.js` não se abre com dois cliques, e um `.html`
+//!   ou um `.zip` só depois de o usuário confirmar: [`kind::open_verdict`] é a régua que o
+//!   app aplica antes de entregar o arquivo ao sistema, sobre o nome que vai ao disco.
+//!
+//! Além dos anexos, o crate lê as **assinaturas digitais** que o documento declara
+//! ([`signatures`]), pela mesma carga e com as mesmas réguas.
 //!
 //! O crate não conhece o Tauri nem o disco: recebe bytes e devolve bytes. O que fazer com
 //! eles — salvar, abrir, exibir — é do app.
@@ -36,15 +50,20 @@
 pub mod date;
 pub mod file_name;
 pub mod kind;
+pub mod signatures;
 
 mod collect;
+mod decode;
 mod error;
 mod filespec;
 mod index;
+mod load;
+mod portfolio;
+mod reader;
 mod text;
 
 pub use error::{ExtractError, OpenError};
 pub use index::{
-    Attachment, AttachmentId, AttachmentIndex, ExtractLimits, Extracted, Integrity, MAX_OBJECT_STREAM_BYTES, Origin,
-    Unreadable, UnreadableReason,
+    Attachment, AttachmentId, AttachmentIndex, ExtractLimits, Extracted, INDEX_SLACK_BYTES, Integrity,
+    MAX_OBJECT_STREAM_BYTES, Origin, Presentation, Unreadable, UnreadableReason,
 };

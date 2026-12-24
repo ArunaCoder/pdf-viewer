@@ -1,4 +1,5 @@
-import { cpSync, readFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vite";
@@ -8,20 +9,58 @@ const host = process.env.TAURI_DEV_HOST;
 
 /// Os recursos que o pdf.js busca em runtime, por URL, e que o bundler não enxerga: os
 /// CMaps das fontes CJK, as 14 fontes padrão, os decodificadores WebAssembly (JPEG 2000,
-/// JBIG2, perfis de cor) e o perfil ICC. Copiados para `public/pdfjs/` a cada build — a
-/// pasta é derivada e ignorada pelo git —, saem no `dist/` servidos pela própria origem do
-/// app, que é o que a CSP `default-src 'self'` permite.
-const PDFJS_ASSETS = ["cmaps", "standard_fonts", "wasm", "iccs"];
+/// JBIG2, perfis de cor), o perfil ICC e os ícones das anotações sem aparência própria.
+/// Copiados para `public/pdfjs/` a cada build — a pasta é derivada e ignorada pelo git —, saem
+/// no `dist/` servidos pela própria origem do app, que é o que a CSP `default-src 'self'`
+/// permite.
+const PDFJS_ASSETS: Array<{ from: string; to: string; only?: RegExp }> = [
+  ...["cmaps", "standard_fonts", "wasm", "iccs"].map((dir) => ({ from: dir, to: dir })),
+  // O resto da pasta são os botões do visualizador do pdf.js, que o app não usa.
+  { from: "web/images", to: "images", only: /^annotation-.*\.svg$/ },
+];
 
 function copyPdfjsAssets(): void {
-  for (const dir of PDFJS_ASSETS) {
-    const from = fileURLToPath(new URL(`node_modules/pdfjs-dist/${dir}`, import.meta.url));
-    const to = fileURLToPath(new URL(`public/pdfjs/${dir}`, import.meta.url));
-    cpSync(from, to, { recursive: true });
+  for (const { from, to, only } of PDFJS_ASSETS) {
+    const source = fileURLToPath(new URL(`node_modules/pdfjs-dist/${from}`, import.meta.url));
+    const target = fileURLToPath(new URL(`public/pdfjs/${to}`, import.meta.url));
+    cpSync(source, target, {
+      recursive: true,
+      filter: (path) => path === source || !only || only.test(basename(path)),
+    });
   }
 }
 
+/// Ao contar as páginas de um arquivo danificado, o pdf.js para na primeira que não consegue
+/// ler, e as seguintes somem do documento. Aqui a contagem segue adiante: a página ruim fica
+/// com o erro dela, e as outras, no lugar certo. Um filho da árvore é visitado uma vez só, com
+/// erro ou sem, e a contagem continua a acabar.
+const COUNTING_FIX: Array<{ from: string; to: string }> = [
+  { from: "const o=r[s];let l;", to: "const o=r[s];e.posInKids++;let l;" },
+  {
+    from: 'contains circular reference."));break}n.put(o);try{l=await i.fetchAsync(o)}catch(e){addPageError(e);break}}else l=o;',
+    to: 'contains circular reference."));continue}n.put(o);try{l=await i.fetchAsync(o)}catch(e){addPageError(e);continue}}else l=o;',
+  },
+  {
+    from: 'points to wrong type of object."));break}let f=l.getRaw("Type");if(f instanceof Ref)try{f=await i.fetchAsync(f)}catch(e){addPageError(e);break}',
+    to: 'points to wrong type of object."));continue}let f=l.getRaw("Type");if(f instanceof Ref)try{f=await i.fetchAsync(f)}catch(e){addPageError(e);continue}',
+  },
+  { from: "posInKids:0});e.posInKids++}return r}", to: "posInKids:0})}return r}" },
+];
+
+function writePdfjsWorker(): void {
+  const name = "pdf.worker.min.mjs";
+  const source = new URL(`node_modules/pdfjs-dist/build/${name}`, import.meta.url);
+  let code = readFileSync(source, "utf8");
+  for (const { from, to } of COUNTING_FIX) {
+    // Uma versão nova do pdf.js muda o texto: melhor parar aqui do que entregar sem a correção.
+    if (code.split(from).length !== 2) throw new Error(`pdf.js worker changed: ${from}`);
+    code = code.replace(from, () => to);
+  }
+  writeFileSync(new URL(`public/pdfjs/${name}`, import.meta.url), code);
+}
+
 copyPdfjsAssets();
+writePdfjsWorker();
 
 /// A CSP de produção, lida de onde o Tauri a lê: o `vite preview`, que serve o build aos
 /// testes de interface, roda sob a mesma régua do app instalado.

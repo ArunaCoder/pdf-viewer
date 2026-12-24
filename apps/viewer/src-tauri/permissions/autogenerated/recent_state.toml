@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recent-state"
+description = "Enables the recent_state command without any pre-configured scope."
+commands.allow = ["recent_state"]
+
+[[permission]]
+identifier = "deny-recent-state"
+description = "Denies the recent_state command without any pre-configured scope."
+commands.deny = ["recent_state"]

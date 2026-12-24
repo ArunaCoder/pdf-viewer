@@ -1,8 +1,16 @@
 // O painel de anexos do documento e a pré-visualização de cada anexo.
 //
-// Tudo o que se decide sobre um anexo — tipo, se é executável, se confere com o que o PDF
+// Tudo o que se decide sobre um anexo — tipo, se pode abrir, se confere com o que o PDF
 // declara — vem pronto do Rust. Aqui só se escolhe como mostrar.
 
+import { askAboutBlocked, confirmOpen } from "./attachment-dialogs";
+import {
+  batchNotice,
+  blockedOnes,
+  integrityNote,
+  missingNote,
+  savedNotice,
+} from "./attachment-notes";
 import { renderDocument } from "./document-preview";
 import { append, clear, el } from "./dom";
 import {
@@ -11,6 +19,7 @@ import {
   formatBytes,
   formatIsoDate,
   originLabel,
+  splitFileName,
   typeLabel,
 } from "./format";
 import { type IconName, icon } from "./icons";
@@ -21,6 +30,7 @@ import {
   attachmentBytes,
   attachmentDocumentPreview,
   type DocumentInfo,
+  errorMessage,
   type Integrity,
   type IpcFailure,
   openAttachmentAsDocument,
@@ -28,9 +38,10 @@ import {
   saveAllAttachments,
   saveAttachment,
   toFailure,
+  type Unreadable,
   verifyAttachment,
 } from "./ipc";
-import { button, modal, toast } from "./ui";
+import { button, modal, toast, withProgress } from "./ui";
 
 /** O teto do texto exibido na prévia; o resto do arquivo fica para salvar. */
 const MAX_PREVIEW_CHARS = 400_000;
@@ -49,6 +60,25 @@ export interface AttachmentHost {
   openDocument(info: DocumentInfo): void;
 }
 
+/** Um clipe desenhado na página: o nome que o pdf.js leu e a página em que ele está. */
+export interface Clip {
+  name: string;
+  page: number;
+}
+
+/**
+ * O anexo da lista que corresponde ao clipe. O nome pode ter sido limpo pelo Rust, e então
+ * vale o único anexo daquela página.
+ */
+export function attachmentOfClip(attachments: Attachment[], clip: Clip): Attachment | null {
+  const onPage = attachments.filter(
+    ({ origin }) => origin.kind === "page" && origin.number === clip.page,
+  );
+  const sameName = (attachment: Attachment): boolean => attachment.name === clip.name;
+  const only = onPage.length === 1 ? onPage[0] : undefined;
+  return onPage.find(sameName) ?? only ?? attachments.find(sameName) ?? null;
+}
+
 /** O que o painel mostra: carregando, a lista, ou a falha da leitura. */
 type PanelState =
   | { kind: "loading" }
@@ -61,6 +91,9 @@ export class AttachmentsPanel {
   private readonly count = el("span", { class: "drawer-count" });
   private readonly saveAll: HTMLButtonElement;
   private state: PanelState = { kind: "loading" };
+  /** O clipe da página que a pessoa acionou, até a próxima lista ou o próximo clipe. */
+  private clip: Clip | null = null;
+  private readonly opening = new Set<number>();
 
   constructor(
     private readonly host: AttachmentHost,
@@ -71,7 +104,7 @@ export class AttachmentsPanel {
       icon: "download",
       variant: "soft",
       size: "sm",
-      onClick: () => void this.saveEverything(),
+      onClick: () => this.saveEverything(),
     });
     this.root = el("aside", { class: "drawer", attrs: { "aria-label": "Anexos" } }, [
       el("header", { class: "drawer-header" }, [
@@ -102,11 +135,28 @@ export class AttachmentsPanel {
   setListing(listing: AttachmentListing): void {
     this.state = { kind: "ready", listing };
     this.render();
+    // O clipe pode ter sido clicado antes de a lista chegar.
+    if (this.clip) this.reveal(this.clip);
   }
 
   setFailure(failure: IpcFailure): void {
     this.state = { kind: "failed", failure };
     this.render();
+  }
+
+  /** Destaca o anexo do clipe da página e leva o foco a ele. */
+  reveal(clip: Clip): void {
+    this.clip = clip;
+    if (this.state.kind !== "ready") return;
+    this.clip = null;
+    const id = attachmentOfClip(this.state.listing.attachments, clip)?.id;
+    for (const node of this.body.querySelectorAll<HTMLElement>(".attachment")) {
+      const chosen = node.dataset.attachment === String(id);
+      node.classList.toggle("revealed", chosen);
+      if (!chosen) continue;
+      node.scrollIntoView({ block: "nearest" });
+      node.querySelector<HTMLElement>(".attachment-name")?.focus({ preventScroll: true });
+    }
   }
 
   private render(): void {
@@ -138,71 +188,76 @@ export class AttachmentsPanel {
 
   private renderListing(listing: AttachmentListing): void {
     const { attachments, unreadable } = listing;
+    const missing = missingNote(listing);
     this.count.textContent = attachments.length > 0 ? String(attachments.length) : "";
-    if (attachments.length === 0 && unreadable.length === 0) {
+    if (attachments.length === 0 && missing !== null) {
+      this.body.append(emptyState("alert", "Não foi possível ler os anexos", missing));
+    } else if (attachments.length === 0 && unreadable.length === 0) {
       this.body.append(
         emptyState("paperclip", "Nenhum anexo", "Este PDF não carrega arquivos anexados."),
       );
-      return;
+    } else if (missing !== null) {
+      this.body.append(warningNote(missing));
     }
-    const list = el("ul", { class: "attachment-list" });
-    for (const attachment of attachments) list.append(this.item(attachment));
-    this.body.append(list);
-    if (unreadable.length > 0) {
+    if (attachments.length > 0) {
       this.body.append(
-        el("section", { class: "unreadable" }, [
-          el("h3", {
-            text: countLabel(
-              unreadable.length,
-              "arquivo citado fora do PDF",
-              "arquivos citados fora do PDF",
-            ),
-          }),
-          el("p", {
-            class: "muted",
-            text: "O documento referencia estes arquivos, mas eles não estão embutidos nele.",
-          }),
-          el(
-            "ul",
-            {},
-            unreadable.map((item) =>
-              el("li", {}, [
-                icon(item.reason === "not_embedded" ? "external" : "alert", 14),
-                el("span", { text: item.name ?? "Arquivo sem nome" }),
-                el("span", { class: "muted", text: ` · ${originLabel(item.origin)}` }),
-              ]),
-            ),
-          ),
-        ]),
+        el(
+          "ul",
+          { class: "attachment-list" },
+          attachments.map((attachment) => this.item(attachment)),
+        ),
       );
     }
+    append(this.body, [
+      unreadableSection(
+        unreadable.filter((item) => item.reason === "missing_stream"),
+        ["anexo perdido", "anexos perdidos"],
+        "Estes arquivos estão na lista de anexos do PDF, mas o conteúdo deles não pôde ser encontrado.",
+      ),
+      unreadableSection(
+        unreadable.filter((item) => item.reason === "not_embedded"),
+        ["arquivo citado fora do PDF", "arquivos citados fora do PDF"],
+        "O documento referencia estes arquivos, mas eles não estão embutidos nele.",
+      ),
+    ]);
   }
 
   private item(attachment: Attachment): HTMLElement {
+    // O nome do arquivo vai junto do gesto: fora da linha dele — no leitor de tela, na lista
+    // de botões — "Salvar como…" não diria de qual anexo.
+    const action = (title: string, iconName: IconName, run: () => unknown): HTMLButtonElement =>
+      button({
+        icon: iconName,
+        title,
+        size: "sm",
+        attrs: { "aria-label": `${title}: ${attachment.name}` },
+        onClick: run,
+      });
     const primary =
       attachment.kind === "pdf"
-        ? button({
-            icon: "arrow-up-right",
-            title: "Abrir em nova aba",
-            size: "sm",
-            onClick: () => void this.openAsTab(attachment),
-          })
-        : button({
-            icon: "eye",
-            title: "Visualizar",
-            size: "sm",
-            onClick: () => this.preview(attachment),
-          });
+        ? action("Abrir em nova aba", "arrow-up-right", () => this.openAsTab(attachment))
+        : action("Visualizar", "eye", () => this.preview(attachment));
+    const name = el(
+      "button",
+      {
+        class: "attachment-name",
+        // As duas metades do nome seriam lidas como duas palavras.
+        attrs: { type: "button", "aria-label": attachment.name },
+        on: { click: () => void this.activate(attachment) },
+      },
+      nameParts(attachment.name),
+    );
     return el(
       "li",
       {
         class: `attachment kind-${attachment.kind}`,
-        attrs: { tabindex: "0" },
+        dataset: { attachment: String(attachment.id) },
         title: attachment.name,
         on: {
-          dblclick: () => void this.activate(attachment),
-          keydown: (event) => {
-            if (event.key === "Enter") void this.activate(attachment);
+          dblclick: (event) => {
+            // O duplo clique num botão da linha já fez o que o botão diz.
+            if ((event.target as Element).closest("button")) return;
+            void this.activate(attachment);
           },
         },
       },
@@ -212,7 +267,7 @@ export class AttachmentsPanel {
           el("span", { class: "attachment-ext", text: typeLabel(attachment) }),
         ]),
         el("div", { class: "attachment-text" }, [
-          el("span", { class: "attachment-name", text: attachment.name }),
+          name,
           el("span", { class: "attachment-meta", text: attachmentMeta(attachment) }),
           attachment.description
             ? el("span", { class: "attachment-desc", text: attachment.description })
@@ -220,71 +275,74 @@ export class AttachmentsPanel {
         ]),
         el("div", { class: "attachment-actions" }, [
           primary,
-          button({
-            icon: "download",
-            title: "Salvar como…",
-            size: "sm",
-            onClick: () => void this.save(attachment),
-          }),
-          button({
-            icon: "info",
-            title: "Detalhes",
-            size: "sm",
-            onClick: () => this.preview(attachment),
-          }),
+          action("Salvar como…", "download", () => this.save(attachment)),
+          action("Detalhes", "info", () => this.preview(attachment)),
         ]),
       ],
     );
   }
 
-  /** O gesto principal (duplo clique, Enter): PDF abre em aba, o resto abre a prévia. */
+  /** O gesto principal (o nome do anexo, o duplo clique): PDF abre em aba, o resto, a prévia. */
   private async activate(attachment: Attachment): Promise<void> {
     if (attachment.kind === "pdf") await this.openAsTab(attachment);
     else this.preview(attachment);
   }
 
   async openAsTab(attachment: Attachment): Promise<void> {
+    // O segundo clique de um duplo clique não abre a segunda aba.
+    if (this.opening.has(attachment.id)) return;
+    this.opening.add(attachment.id);
     try {
-      const info = await openAttachmentAsDocument(this.host.documentId, attachment.id);
+      const info = await withProgress(
+        `Abrindo ${attachment.name}…`,
+        openAttachmentAsDocument(this.host.documentId, attachment.id),
+      );
       this.host.openDocument(info);
+      warnIfSuspect(attachment, await verifyAttachment(this.host.documentId, attachment.id));
     } catch (error) {
       toast("error", toFailure(error).message);
+    } finally {
+      this.opening.delete(attachment.id);
     }
   }
 
   async save(attachment: Attachment): Promise<void> {
     try {
       const saved = await saveAttachment(this.host.documentId, attachment.id);
-      if (saved) toast("success", `Anexo salvo em ${saved.path}`);
+      if (!saved) return;
+      const { kind, text } = savedNotice(attachment, saved);
+      toast(kind, text);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
   }
 
   async openExternally(attachment: Attachment): Promise<void> {
+    const { open } = attachment;
+    const asks = open.verdict === "confirm";
+    if (asks && !(await confirmOpen(attachment, open.risk))) return;
     try {
-      await openAttachmentExternally(this.host.documentId, attachment.id);
+      const integrity = await openAttachmentExternally(this.host.documentId, attachment.id, asks);
+      warnIfSuspect(attachment, integrity);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
   }
 
   private async saveEverything(): Promise<void> {
+    if (this.state.kind !== "ready") return;
+    const { attachments } = this.state.listing;
+    const blocked = blockedOnes(attachments);
+    const choice =
+      blocked.length > 0
+        ? await askAboutBlocked(blocked, attachments.length - blocked.length)
+        : "include";
+    if (choice === null) return;
     try {
-      const batch = await saveAllAttachments(this.host.documentId);
+      const batch = await saveAllAttachments(this.host.documentId, choice === "include");
       if (!batch) return;
-      if (batch.failed.length === 0) {
-        toast(
-          "success",
-          `${countLabel(batch.saved, "anexo salvo", "anexos salvos")} em ${batch.folder}`,
-        );
-      } else {
-        const names = batch.failed.map((failure) => failure.name).join(", ");
-        toast(
-          "warning",
-          `${countLabel(batch.saved, "anexo salvo", "anexos salvos")}; não foi possível salvar: ${names}`,
-        );
-      }
+      const { kind, text } = batchNotice(batch);
+      toast(kind, text);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
@@ -293,6 +351,48 @@ export class AttachmentsPanel {
   preview(attachment: Attachment): void {
     new AttachmentPreview(this, this.host.documentId, attachment).open();
   }
+}
+
+/** Os arquivos citados que não rendem anexo, com o porquê; nada quando não há nenhum. */
+function unreadableSection(
+  items: Unreadable[],
+  [singular, plural]: [string, string],
+  explanation: string,
+): HTMLElement | null {
+  if (items.length === 0) return null;
+  return el("section", { class: "unreadable" }, [
+    el("h3", { text: countLabel(items.length, singular, plural) }),
+    el("p", { class: "muted", text: explanation }),
+    el(
+      "ul",
+      {},
+      items.map((item) =>
+        el("li", {}, [
+          icon(item.reason === "not_embedded" ? "external" : "alert", 14),
+          el("span", { text: item.name ?? "Arquivo sem nome" }),
+          el("span", { class: "muted", text: ` · ${originLabel(item.origin)}` }),
+        ]),
+      ),
+    ),
+  ]);
+}
+
+/** O nome com a extensão sempre à vista, por mais comprido que ele seja. */
+function nameParts(name: string): HTMLElement[] {
+  const [head, tail] = splitFileName(name);
+  return [
+    el("span", { class: "name-head", text: head }),
+    el("span", { class: "name-tail", text: tail }),
+  ];
+}
+
+function warnIfSuspect(attachment: Attachment, verdict: Integrity): void {
+  const { suspect, text } = integrityNote(verdict);
+  if (suspect) toast("warning", `${attachment.name}: ${text}`);
+}
+
+function warningNote(text: string): HTMLElement {
+  return el("p", { class: "attachment-note" }, [icon("alert", 16), el("span", { text })]);
 }
 
 function emptyState(iconName: IconName, title: string, text: string): HTMLElement {
@@ -328,24 +428,28 @@ class AttachmentPreview {
       el("span", { text: "Conferindo integridade…" }),
     ]);
     body.classList.add("preview");
-    body.append(stage, el("aside", { class: "preview-details" }, [this.details(), integrity]));
+    const isBlocked = attachment.open.verdict === "blocked";
+    const refusal = isBlocked ? warningNote(errorMessage("blocked_executable")) : null;
+    body.append(
+      stage,
+      el("aside", { class: "preview-details" }, [refusal, this.details(), integrity]),
+    );
 
     const external = button({
       label: "Abrir no app padrão",
       icon: "external",
-      onClick: () => void this.panel.openExternally(attachment),
+      onClick: () => this.panel.openExternally(attachment),
     });
-    if (attachment.executable) {
+    if (isBlocked) {
       external.disabled = true;
-      external.title =
-        "Executáveis não são abertos pelo visualizador. Salve e verifique o arquivo antes de usá-lo.";
+      external.title = errorMessage("blocked_executable");
     }
     footer.append(
       external,
       button({
         label: "Salvar como…",
         icon: "download",
-        onClick: () => void this.panel.save(attachment),
+        onClick: () => this.panel.save(attachment),
       }),
       attachment.kind === "pdf"
         ? button({
@@ -367,7 +471,10 @@ class AttachmentPreview {
   private details(): HTMLElement {
     const a = this.attachment;
     const rows: Array<[string, string | null]> = [
-      ["Tipo", a.mimeType ?? typeLabel(a)],
+      ["Tipo", typeLabel(a)],
+      ["Tipo que o PDF declara", a.mimeType],
+      ["Nome ao salvar", a.fileName === a.name ? null : a.fileName],
+      ["Pasta", a.folder.length > 0 ? a.folder.join(" › ") : null],
       ["Tamanho declarado", a.declaredSize === null ? null : formatBytes(a.declaredSize)],
       ["Anexado a", originLabel(a.origin)],
       ["Criado em", formatIsoDate(a.created)],
@@ -398,13 +505,17 @@ class AttachmentPreview {
     }
     if (a.kind === "other") {
       stage.append(
-        placeholder(
-          a.executable ? "shield-alert" : "archive",
-          a.executable ? "Arquivo executável" : "Sem pré-visualização",
-          a.executable
-            ? "Programas e scripts anexados a um PDF são um vetor comum de ataque. O visualizador não os abre; salve e verifique com o antivírus antes de usar."
-            : "Este tipo de arquivo não tem pré-visualização. Salve-o ou abra no aplicativo padrão.",
-        ),
+        a.open.verdict === "blocked"
+          ? placeholder(
+              "shield-alert",
+              "Pode executar código",
+              "Programas, scripts, atalhos e imagens de disco anexados a um PDF são um meio comum de ataque.",
+            )
+          : placeholder(
+              "archive",
+              "Sem pré-visualização",
+              "Este tipo de arquivo não tem pré-visualização. Salve-o ou abra no app padrão.",
+            ),
       );
       return;
     }
@@ -430,8 +541,9 @@ class AttachmentPreview {
   }
 
   private showImage(stage: HTMLElement, bytes: ArrayBuffer): void {
-    const type = this.attachment.mimeType?.startsWith("image/") ? this.attachment.mimeType : "";
-    this.objectUrl = URL.createObjectURL(new Blob([bytes], { type }));
+    this.objectUrl = URL.createObjectURL(
+      new Blob([bytes], { type: this.attachment.imageType ?? "" }),
+    );
     const image = el("img", {
       class: "preview-image",
       attrs: { alt: this.attachment.name, src: this.objectUrl },
@@ -501,39 +613,8 @@ function showText(stage: HTMLElement, bytes: ArrayBuffer): void {
 }
 
 function renderIntegrity(target: HTMLElement, verdict: Integrity): void {
+  const { suspect, text } = integrityNote(verdict);
+  target.className = suspect ? "integrity bad" : "integrity neutral";
   clear(target);
-  switch (verdict.status) {
-    case "verified":
-      target.className = "integrity good";
-      target.append(
-        icon("shield-check", 16),
-        el("span", { text: "Íntegro — o MD5 declarado no PDF confere." }),
-      );
-      return;
-    case "not_declared":
-      target.className = "integrity neutral";
-      target.append(
-        icon("shield", 16),
-        el("span", { text: "O PDF não declara checksum; a integridade não pode ser conferida." }),
-      );
-      return;
-    case "size_mismatch":
-      target.className = "integrity bad";
-      target.append(
-        icon("shield-alert", 16),
-        el("span", {
-          text: `Tamanho divergente: o PDF declara ${formatBytes(verdict.declared)}, o arquivo tem ${formatBytes(verdict.actual)}.`,
-        }),
-      );
-      return;
-    case "checksum_mismatch":
-      target.className = "integrity bad";
-      target.append(
-        icon("shield-alert", 16),
-        el("span", {
-          text: "O MD5 não confere com o declarado: o anexo pode ter sido corrompido ou alterado.",
-        }),
-      );
-      return;
-  }
+  target.append(icon(suspect ? "alert" : "info", 16), el("span", { text }));
 }
