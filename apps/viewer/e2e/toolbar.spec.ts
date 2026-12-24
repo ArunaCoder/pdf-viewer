@@ -199,6 +199,22 @@ test("falha que ninguém tratou vira aviso, e o aviso de erro espera ser fechado
   await expect(app.workspace.locator(".viewer-container"), "o foco não se perde").toBeFocused();
 });
 
+test("o que o pdf.js interrompe ao fechar um documento não vira aviso", async ({ app }) => {
+  await app.launch({ documents });
+  const reported = await app.page.evaluate(() => {
+    const reason = Object.assign(new Error("Worker was terminated."), { name: "AbortException" });
+    return window.dispatchEvent(
+      new PromiseRejectionEvent("unhandledrejection", {
+        promise: Promise.resolve(),
+        reason,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(reported, "nem o navegador o conta como erro").toBe(false);
+  await expect(app.page.getByRole("alert").locator(".toast")).toHaveCount(0);
+});
+
 /** Os botões e avisos da área do documento que `selector` cobre, mesmo em parte. */
 function coveredBy(app: ViewerApp, selector: string): Promise<string[]> {
   return app.page.evaluate((cover) => {
