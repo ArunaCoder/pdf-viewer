@@ -1,0 +1,154 @@
+// A tabela de comandos do app: o nome de cada um e as teclas que o acionam. O teclado, os
+// menus, as dicas dos botões e o README saem daqui, e por isso não divergem.
+
+/**
+ * Onde o comando vale: `app`, com ou sem documento; `document`, no documento ativo;
+ * `reading`, no documento ativo e só quando a tecla não pertence a quem está com o foco —
+ * um campo, uma lista, um botão.
+ */
+export type CommandScope = "app" | "document" | "reading";
+
+interface CommandSpec {
+  readonly label: string;
+  readonly scope: CommandScope;
+  /** As combinações, na forma de `comboOf`; a primeira é a que a interface mostra. */
+  readonly keys: readonly [string, ...string[]];
+}
+
+export const COMMANDS = {
+  open: { label: "Abrir PDF…", scope: "app", keys: ["ctrl+o"] },
+  saveCopy: { label: "Salvar cópia…", scope: "document", keys: ["ctrl+s", "ctrl+shift+s"] },
+  print: { label: "Imprimir…", scope: "document", keys: ["ctrl+p"] },
+  properties: { label: "Propriedades", scope: "document", keys: ["ctrl+d"] },
+
+  closeTab: { label: "Fechar aba", scope: "document", keys: ["ctrl+w", "ctrl+f4"] },
+  nextTab: { label: "Próxima aba", scope: "app", keys: ["ctrl+tab", "ctrl+pagedown"] },
+  previousTab: { label: "Aba anterior", scope: "app", keys: ["ctrl+shift+tab", "ctrl+pageup"] },
+
+  goToPage: { label: "Ir para a página", scope: "document", keys: ["ctrl+g"] },
+  back: { label: "Voltar", scope: "document", keys: ["alt+arrowleft", "browserback"] },
+  forward: { label: "Avançar", scope: "document", keys: ["alt+arrowright", "browserforward"] },
+  nextPage: { label: "Próxima página", scope: "reading", keys: ["n", "j"] },
+  previousPage: { label: "Página anterior", scope: "reading", keys: ["p", "k"] },
+  firstPage: { label: "Primeira página", scope: "reading", keys: ["home", "ctrl+home"] },
+  lastPage: { label: "Última página", scope: "reading", keys: ["end", "ctrl+end"] },
+  pageDown: { label: "Descer uma tela", scope: "reading", keys: ["pagedown", "space"] },
+  pageUp: { label: "Subir uma tela", scope: "reading", keys: ["pageup", "shift+space"] },
+  scrollDown: { label: "Rolar para baixo", scope: "reading", keys: ["arrowdown"] },
+  scrollUp: { label: "Rolar para cima", scope: "reading", keys: ["arrowup"] },
+  scrollRight: { label: "Rolar para a direita", scope: "reading", keys: ["arrowright"] },
+  scrollLeft: { label: "Rolar para a esquerda", scope: "reading", keys: ["arrowleft"] },
+
+  find: { label: "Buscar no documento", scope: "document", keys: ["ctrl+f"] },
+  findNext: { label: "Próxima ocorrência", scope: "document", keys: ["f3"] },
+  findPrevious: { label: "Ocorrência anterior", scope: "document", keys: ["shift+f3"] },
+
+  zoomIn: { label: "Aumentar zoom", scope: "document", keys: ["ctrl++", "ctrl+=", "ctrl+shift++"] },
+  zoomOut: { label: "Diminuir zoom", scope: "document", keys: ["ctrl+-"] },
+  fitPage: { label: "Página inteira", scope: "document", keys: ["ctrl+0"] },
+  actualSize: { label: "Tamanho real", scope: "document", keys: ["ctrl+1"] },
+  fitWidth: { label: "Ajustar à largura", scope: "document", keys: ["ctrl+2"] },
+  rotateRight: { label: "Girar à direita", scope: "document", keys: ["ctrl+r"] },
+  rotateLeft: { label: "Girar à esquerda", scope: "document", keys: ["ctrl+shift+r"] },
+
+  sidebar: { label: "Painel lateral", scope: "document", keys: ["f4"] },
+  attachments: { label: "Anexos do documento", scope: "document", keys: ["ctrl+shift+a"] },
+  nextArea: { label: "Próxima área da janela", scope: "app", keys: ["f6"] },
+  previousArea: { label: "Área anterior da janela", scope: "app", keys: ["shift+f6"] },
+  fullscreen: { label: "Tela cheia", scope: "app", keys: ["f11"] },
+} as const satisfies Record<string, CommandSpec>;
+
+export type CommandId = keyof typeof COMMANDS;
+
+/** Os comandos de um escopo: é o que obriga o app a implementar cada linha da tabela. */
+export type CommandsOf<S extends CommandScope> = {
+  [K in CommandId]: (typeof COMMANDS)[K]["scope"] extends S ? K : never;
+}[CommandId];
+
+/**
+ * As teclas do próprio navegador que o app cala: recarregar trocaria a sessão inteira por
+ * uma vazia.
+ */
+export const BLOCKED_KEYS: ReadonlySet<string> = new Set([
+  "f5",
+  "ctrl+f5",
+  "shift+f5",
+  "ctrl+shift+f5",
+  "browserrefresh",
+]);
+
+const BY_COMBO = new Map<string, CommandId>(
+  (Object.keys(COMMANDS) as CommandId[]).flatMap((id) =>
+    COMMANDS[id].keys.map((combo): [string, CommandId] => [combo, id]),
+  ),
+);
+
+/** O comando da combinação, se houver. */
+export function commandOf(combo: string): CommandId | undefined {
+  return BY_COMBO.get(combo);
+}
+
+export function isCommandOf<S extends CommandScope>(
+  id: CommandId,
+  scope: S,
+): id is Extract<CommandId, CommandsOf<S>> {
+  return COMMANDS[id].scope === scope;
+}
+
+const KEY_NAMES: Record<string, string> = {
+  ctrl: "Ctrl",
+  alt: "Alt",
+  shift: "Shift",
+  tab: "Tab",
+  space: "Espaço",
+  home: "Home",
+  end: "End",
+  pageup: "PageUp",
+  pagedown: "PageDown",
+  arrowleft: "←",
+  arrowright: "→",
+  arrowup: "↑",
+  arrowdown: "↓",
+  "-": "−",
+};
+
+/** As teclas de uma combinação, na ordem. O `+` separa, e também é uma tecla. */
+function keysOf(combo: string): string[] {
+  const parts = combo.split("+").filter((part) => part !== "");
+  return combo.endsWith("+") ? [...parts, "+"] : parts;
+}
+
+/** Como a combinação é escrita na interface: `Ctrl+Shift+A`, `Alt+←`, `Ctrl −`. */
+export function comboText(combo: string): string {
+  const keys = keysOf(combo);
+  const names = keys.map((key) => KEY_NAMES[key] ?? key.toUpperCase());
+  // `Ctrl++` não se lê; com sinal, a tecla vem depois de um espaço.
+  const sign = keys.at(-1) === "+" || keys.at(-1) === "-";
+  return sign ? `${names.slice(0, -1).join("+")} ${names.at(-1)}` : names.join("+");
+}
+
+/** O atalho que a interface mostra para o comando. */
+export function shortcutText(id: CommandId): string {
+  return comboText(COMMANDS[id].keys[0]);
+}
+
+/** O nome do comando para um botão, sem as reticências do menu. */
+export function commandName(id: CommandId): string {
+  return COMMANDS[id].label.replace(/…$/, "");
+}
+
+const ARIA_NAMES: Record<string, string> = {
+  ctrl: "Control",
+  alt: "Alt",
+  shift: "Shift",
+  arrowleft: "ArrowLeft",
+  arrowright: "ArrowRight",
+  "+": "Plus",
+};
+
+/** O atalho na forma do `aria-keyshortcuts`, que tem os nomes fixados pela especificação. */
+export function ariaShortcut(id: CommandId): string {
+  return keysOf(COMMANDS[id].keys[0])
+    .map((key) => ARIA_NAMES[key] ?? key.toUpperCase())
+    .join("+");
+}
