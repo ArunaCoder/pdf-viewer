@@ -8,6 +8,7 @@ import type {
   Attachment,
   AttachmentListing,
   DocumentInfo,
+  FileOnDisk,
   LeftTab,
   ReadingView,
   RecentEntry,
@@ -101,6 +102,8 @@ declare global {
     emitFromRust: (event: string, payload: unknown) => void;
     /** Só existe nos testes: o comando que falhava passa a responder. */
     recoverRust: (command: string) => void;
+    /** Só existe nos testes: o arquivo `file` passa a ter outra versão, ou some com `null`. */
+    changeFile: (file: number, version: string | null) => void;
   }
 }
 
@@ -143,11 +146,29 @@ function installFakeRust(setup: MockSetup): void {
   // O arquivo aberto de novo é outro documento, com outro id. O do cenário, de 1 a 100, é o
   // resto da divisão.
   let openings = 0;
+  const fileOf = (id: unknown): number => ((Number(id) - 1) % 100) + 1;
+  // A versão de cada arquivo no disco, e a que cada documento guarda; sem nenhuma, a primeira.
+  const onDisk = new Map<number, string>();
+  const opened = new Map<number, string>();
+  const away = new Set<number>();
+  window.changeFile = (file, version) => {
+    if (version === null) away.add(file);
+    else {
+      away.delete(file);
+      onDisk.set(file, version);
+    }
+  };
+  const diskState = (id: number): FileOnDisk => {
+    const version = onDisk.get(fileOf(id)) ?? "";
+    if (away.has(fileOf(id))) return { state: "away" };
+    return version === (opened.get(id) ?? "") ? { state: "same" } : { state: "changed", version };
+  };
   const openAgain = (info: DocumentInfo, view: ReadingView | null): DocumentInfo => {
     openings += 1;
-    return { ...info, id: info.id + openings * 100, view };
+    const id = info.id + openings * 100;
+    opened.set(id, onDisk.get(info.id) ?? "");
+    return { ...info, id, view };
   };
-  const fileOf = (id: unknown): number => ((Number(id) - 1) % 100) + 1;
   let closedTabs: Array<LeftTab & { info: DocumentInfo }> = [];
   const forget = (): void => {
     recent = [];
@@ -194,6 +215,13 @@ function installFakeRust(setup: MockSetup): void {
       return tab
         ? { state: "opened", document: openAgain(tab.info, tab.view), place: tab.place }
         : { state: "nothing" };
+    },
+    file_on_disk: ({ documentId }) => diskState(Number(documentId)),
+    reload_document: ({ documentId }) => {
+      const info = setup.files.find(({ id }) => id === fileOf(documentId));
+      const { state } = diskState(Number(documentId));
+      if (state === "away") throw { code: "file_not_found", message: "simulated failure" };
+      return info && state === "changed" ? openAgain(info, null) : null;
     },
     about: () => ({ version: "0.1.0", webview: "147.0.1", system: "Windows 11" }),
     recent_documents: () => recent.map(({ id, name, folder }) => ({ id, name, folder })),
@@ -334,6 +362,9 @@ export class ViewerApp {
   readonly errors: string[] = [];
   /** Os documentos do cenário, abertos ou por chegar. */
   private infos: DocumentInfo[] = [];
+  /** O que há em cada arquivo do cenário; o de nome `name` é o da mesma posição em `infos`. */
+  private files: Buffer[] = [];
+  private writes = 0;
 
   constructor(readonly page: Page) {
     page.on("pageerror", (error) => this.errors.push(error.message));
@@ -358,6 +389,7 @@ export class ViewerApp {
       parentId: fromAttachment ? 0 : null,
       view: view ?? null,
     }));
+    this.files = documents.map(({ bytes }) => bytes);
     const offered = this.infos.filter((_, index) => interrupted && documents[index]?.waiting);
     const opened = this.infos.filter(
       (info, index) => !documents[index]?.later && !offered.includes(info),
@@ -370,10 +402,8 @@ export class ViewerApp {
     );
     await this.page.route("**/__document/*", async (route) => {
       const id = Number(new URL(route.request().url()).pathname.split("/").pop());
-      const found = documents[id - 1];
-      await route.fulfill(
-        found ? { body: found.bytes, contentType: "application/pdf" } : { status: 404 },
-      );
+      const body = this.files[id - 1];
+      await route.fulfill(body ? { body, contentType: "application/pdf" } : { status: 404 });
     });
     await this.page.addInitScript(installFakeRust, {
       session: {
@@ -408,6 +438,18 @@ export class ViewerApp {
   async deliver(name: string, { background = false } = {}): Promise<void> {
     const opened = this.infos.filter((info) => info.name === name);
     await this.emit("documents-opened", { opened, failed: [], background });
+  }
+
+  /** Outro programa grava `bytes` no arquivo `name`; com `null`, a unidade dele some. */
+  async writeFile(name: string, bytes: Buffer | null): Promise<void> {
+    const file = this.infos.findIndex((info) => info.name === name);
+    if (bytes) this.files[file] = bytes;
+    this.writes += 1;
+    const version = bytes ? String(this.writes) : null;
+    await this.page.evaluate(([id, version]) => window.changeFile(id, version), [
+      file + 1,
+      version,
+    ] as const);
   }
 
   /** O Rust emite um evento ao webview — só depois de ele dizer que está ouvindo. */

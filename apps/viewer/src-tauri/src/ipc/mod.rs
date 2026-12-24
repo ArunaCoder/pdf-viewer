@@ -53,6 +53,8 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         documents::restore_tabs,
         documents::close_document,
         tabs::reopen_closed_tab,
+        tabs::file_on_disk,
+        tabs::reload_document,
         documents::save_document_copy,
         documents::show_in_folder,
         documents::open_external_link,

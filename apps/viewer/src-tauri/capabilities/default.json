@@ -24,6 +24,8 @@
     "allow-restore-tabs",
     "allow-close-document",
     "allow-reopen-closed-tab",
+    "allow-file-on-disk",
+    "allow-reload-document",
     "allow-save-document-copy",
     "allow-show-in-folder",
     "allow-open-external-link",

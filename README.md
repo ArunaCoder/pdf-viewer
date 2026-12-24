@@ -9,6 +9,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Busca** no texto com destaque de todas as ocorrências, contador, maiúsculas e palavras inteiras.
 - **Abas** que mudam de lugar com o mouse ou o teclado e, quando não cabem, rolam e se abrem de uma lista; a aba fechada volta ao lugar e à página com `Ctrl+Shift+T`, e os recentes ficam a um clique mesmo com um documento aberto. Arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova, e o que já está aberto volta para a frente. O recente de um pendrive ou servidor fora do ar continua na lista, com o motivo.
 - **Continua de onde parou**: cada documento volta à página, ao zoom e aos modos em que foi deixado, e o app reabre as abas e a janela como estavam. Se ele não fechou direito da última vez, pergunta antes de reabrir. Tudo fica só no computador, pode ser desligado e some com "Limpar recentes".
+- **Atualiza sozinho**: quando outro programa grava de novo o arquivo aberto, a aba passa para a versão nova na mesma página. Se há alteração por salvar, ela só avisa, e nada se perde. O app não prende o arquivo.
 - **Links de fora** mostram o destino e só abrem depois de uma pergunta, que avisa quando o texto do link mostra outro endereço. Um site pode ser liberado, e a liberação, desfeita nas Configurações.
 - **Formulários**: preencher e **salvar no próprio arquivo** ou numa cópia. O original só é trocado depois de o novo estar inteiro no disco, e nunca por cima do que outro programa gravou no meio-tempo; fechar a aba ou a janela com alterações pergunta antes.
 - **Assinaturas digitais**: aviso de documento assinado e lista com nome, data, motivo, local e o que cada assinatura abrange — se o documento foi alterado depois dela. A **validade não é conferida**, e o app diz isso.
@@ -30,7 +31,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 
 | Para | Teclas |
 |---|---|
-| Arquivo | `Ctrl+O` abrir · `Ctrl+S` salvar · `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `Ctrl+D` propriedades |
+| Arquivo | `Ctrl+O` abrir · `Ctrl+S` salvar · `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `F5` recarregar do disco · `Ctrl+D` propriedades |
 | Abas | `Ctrl+Tab` ou `Ctrl+PageDown` próxima · `Ctrl+Shift+Tab` ou `Ctrl+PageUp` anterior · `Alt+1` a `Alt+8` a daquele lugar · `Alt+9` última · `Ctrl+Shift+PageUp` e `Ctrl+Shift+PageDown` mudar de lugar · `Ctrl+W` ou `Ctrl+F4` fechar · `Ctrl+Shift+T` reabrir a fechada |
 | Páginas | `Ctrl+G` ir para a página · `N` ou `J` próxima · `P` ou `K` anterior · `Home` primeira · `End` última · `Alt+←` voltar · `Alt+→` avançar (também nos botões laterais do mouse) |
 | Leitura | `PageDown` ou `Espaço` desce uma tela · `PageUp` ou `Shift+Espaço` sobe · `↓` `↑` `→` `←` rolam |

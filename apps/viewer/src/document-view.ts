@@ -9,6 +9,7 @@ import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
 import { el } from "./dom";
+import { FileNotice } from "./file-notice";
 import { Foreground } from "./foreground";
 import { type FormArea, formArea } from "./form-isolation";
 import { formatBytes } from "./format";
@@ -91,6 +92,8 @@ export interface DocumentHost {
   close(view: DocumentView): void;
   /** Traz a aba para a frente. */
   activate(view: DocumentView): void;
+  /** Mostra o arquivo como ele está agora no disco. */
+  reload(view: DocumentView): void;
 }
 
 export class DocumentView {
@@ -112,6 +115,8 @@ export class DocumentView {
   private readonly panel: AttachmentsPanel;
   private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
+  /** O aviso de que o arquivo mudou no disco. */
+  readonly fileNotice = new FileNotice(() => this.host.reload(this));
   private readonly signatureNotice = new SignatureNotice(() => void this.showSignatures());
   private signatures: Promise<SignatureReading> = Promise.resolve([]);
   private loadingTask: PDFDocumentLoadingTask | null = null;
@@ -119,7 +124,16 @@ export class DocumentView {
   private sidebar: Sidebar | null = null;
   private pageLabels: string[] | null = null;
   private password: string | null = null;
+  private tellPasswordAsked = (): void => undefined;
+  /** Chega quando o documento pede a senha. */
+  private readonly passwordAsked = new Promise<void>((resolve) => {
+    this.tellPasswordAsked = resolve;
+  });
   private loading: Promise<void> | null = null;
+  /** O que a tela diz de o documento não ter aberto. */
+  private failure: string | null = null;
+  /** Tenta abrir de novo o documento que falhou. */
+  retry = (): void => undefined;
   /** Se a pessoa quer o painel lateral, que numa janela estreita começa fechado mesmo assim. */
   private sidebarWanted: boolean;
   /** Se o Rust ainda espera saber que o documento apareceu. */
@@ -132,6 +146,8 @@ export class DocumentView {
   private readonly onePanel = window.matchMedia("(max-width: 1100px)");
   /** Tira da tela o aviso de que há anexos. */
   private dismissNotice: (() => void) | null = null;
+  /** Já se avisou que há anexos. */
+  private attachmentsTold = false;
 
   constructor(
     readonly info: DocumentInfo,
@@ -206,7 +222,10 @@ export class DocumentView {
     this.area = formArea([this.container, this.loadingNote]);
     this.root = el("section", { class: "workspace", dataset: { doc: String(info.id) } }, [
       this.sidebarSlot,
-      el("div", { class: "viewer-wrap" }, [this.signatureNotice.root, this.area.root]),
+      el("div", { class: "viewer-wrap" }, [
+        el("div", { class: "notices" }, [this.fileNotice.root, this.signatureNotice.root]),
+        this.area.root,
+      ]),
       this.panel.root,
     ]);
 
@@ -248,16 +267,39 @@ export class DocumentView {
     return this.loading;
   }
 
+  /** Espera o documento abrir, com a aba escondida. Devolve o que a tela diz de não ter dado;
+   * `null` se deu, ou se falta a senha, que se pede com a aba à vista. */
+  async opened(): Promise<string | null> {
+    await Promise.race([this.load(), this.passwordAsked]);
+    // A primeira página que não se lê também é não ter aberto.
+    const { firstPagePromise, pagesPromise } = this.viewer;
+    if (this.state.loaded) {
+      await Promise.race([firstPagePromise, pagesPromise]).catch(() => undefined);
+    }
+    return this.failure;
+  }
+
+  /** O documento não abriu, e a tela diz por quê. */
+  get failed(): boolean {
+    return this.failure !== null;
+  }
+
   private async fetchAndShow(): Promise<void> {
     this.unannounced = true;
     try {
       const bytes = await documentBytes(this.info.id);
       if (this.destroyed) return;
       this.info.size ??= bytes.byteLength;
-      const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes), ...ASSET_OPTIONS });
+      const task = pdfjsLib.getDocument({
+        data: new Uint8Array(bytes),
+        // A senha que a pessoa já deu abre o documento de novo sem perguntar.
+        ...(this.password === null ? {} : { password: this.password }),
+        ...ASSET_OPTIONS,
+      });
       this.loadingTask = task;
       task.onPassword = (update: (password: string) => void, reason: number) => {
         this.announce();
+        this.tellPasswordAsked();
         const retry = reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD;
         void this.askPassword(retry).then((password) => {
           if (this.destroyed) return;
@@ -366,8 +408,9 @@ export class DocumentView {
       this.panel.setListing(listing);
       this.state.attachmentCount = listing.attachments.length;
       this.state.attachmentsFailed = listing.incomplete && listing.attachments.length === 0;
-      if (listing.attachments.length > 0 && settings().attachments.notice) {
-        const count = listing.attachments.length;
+      const count = listing.attachments.length;
+      if (count > 0 && !this.attachmentsTold && settings().attachments.notice) {
+        this.attachmentsTold = true;
         this.dismissNotice = toast(
           "info",
           `${this.info.name} tem ${count === 1 ? "1 anexo" : `${count} anexos`}.`,
@@ -425,8 +468,11 @@ export class DocumentView {
       : isIpcFailure(error)
         ? toFailure(error).message
         : "Não foi possível abrir este documento.";
+    this.failure = message;
     const pages = [...this.container.childNodes];
-    const retry = (): void => {
+    this.retry = (): void => {
+      this.retry = () => undefined;
+      this.failure = null;
       this.container.replaceChildren(...pages);
       this.container.after(this.loadingNote);
       this.focus();
@@ -440,7 +486,11 @@ export class DocumentView {
         el("div", { class: "load-error-actions" }, [
           // O arquivo que o Rust não leu pode voltar com a unidade; o PDF danificado, não.
           isIpcFailure(error)
-            ? button({ label: "Tentar de novo", variant: "primary", onClick: retry })
+            ? button({
+                label: "Tentar de novo",
+                variant: "primary",
+                onClick: () => this.retry(),
+              })
             : null,
           button({ label: "Fechar aba", variant: "soft", onClick: () => this.host.close(this) }),
         ]),
@@ -731,9 +781,28 @@ export class DocumentView {
     this.container.focus({ preventScroll: true });
   }
 
-  /** Guarda o ponto de leitura que ainda não tinha ido para o Rust, e o devolve. */
-  rememberReading(): Promise<ReadingView | null> {
+  /** Como a leitura está neste instante; `null` se o documento não apareceu. */
+  currentReading(): ReadingView | null {
+    return this.memory.now();
+  }
+
+  /** Guarda o ponto de leitura que ainda não tinha ido para o Rust. */
+  rememberReading(): Promise<void> {
     return this.memory.flush();
+  }
+
+  /** Toma o lugar de `old`, que é o mesmo arquivo antes de mudar no disco: o que a pessoa já
+   * disse àquela aba vale nesta. */
+  inherit(old: DocumentView): void {
+    this.password = old.password;
+    this.attachmentsTold = true;
+    this.state.nightMode = old.state.nightMode;
+    this.setDrawer(old.state.drawerOpen);
+  }
+
+  /** Retoma a leitura onde ela ficou na aba de que esta toma o lugar. */
+  continueFrom(reading: ReadingView | null): void {
+    if (reading) this.memory.aim(reading);
   }
 
   /** Libera o pdf.js (worker, páginas, fontes) e os bytes do lado Rust. */

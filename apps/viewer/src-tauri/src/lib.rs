@@ -19,6 +19,7 @@
 //! (`pdf-attachments`); aqui ficam o disco, os diálogos e o sistema.
 
 mod about;
+mod changed_files;
 mod closed_tabs;
 mod closing;
 mod documents;

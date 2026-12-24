@@ -1,11 +1,11 @@
-//! O comando que reabre a aba fechada.
+//! Os comandos da aba que volta: a que foi fechada, e a do arquivo que mudou no disco.
 
 use tauri::{AppHandle, Runtime};
 
 use super::attachments::open_as_document;
-use super::dto::{DocumentInfo, OpenFailure, ReopenedTab};
+use super::dto::{DocumentInfo, FileOnDisk, OpenFailure, ReopenedTab};
 use super::{blocking, state_of};
-use crate::documents::Source;
+use crate::documents::{DocumentId, Source};
 use crate::error::IpcError;
 use crate::state::{AppState, Page};
 
@@ -14,6 +14,25 @@ use crate::state::{AppState, Page};
 #[tauri::command]
 pub async fn reopen_closed_tab<R: Runtime>(app: AppHandle<R>) -> Result<ReopenedTab, IpcError> {
     blocking(move || reopen(&state_of(&app), &app)).await
+}
+
+/// Se outro programa mudou o arquivo do documento (vide [`AppState::file_on_disk`]).
+#[tauri::command]
+pub async fn file_on_disk<R: Runtime>(
+    document_id: DocumentId,
+    known: Option<String>,
+    app: AppHandle<R>,
+) -> Result<FileOnDisk, IpcError> {
+    blocking(move || state_of(&app).file_on_disk(document_id, known.as_deref())).await
+}
+
+/// Abre o arquivo do documento como ele está agora; `None` se ele não mudou.
+#[tauri::command]
+pub async fn reload_document<R: Runtime>(
+    document_id: DocumentId,
+    app: AppHandle<R>,
+) -> Result<Option<DocumentInfo>, IpcError> {
+    blocking(move || state_of(&app).reload(document_id)).await
 }
 
 fn reopen(state: &AppState, page: &impl Page) -> Result<ReopenedTab, IpcError> {

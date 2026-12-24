@@ -25,6 +25,8 @@ const COMMANDS: &[&str] = &[
     "restore_tabs",
     "close_document",
     "reopen_closed_tab",
+    "file_on_disk",
+    "reload_document",
     "save_document_copy",
     "show_in_folder",
     "open_external_link",

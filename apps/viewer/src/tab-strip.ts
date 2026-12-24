@@ -65,7 +65,7 @@ export class TabStrip {
     // O arrasto fala das abas que estavam ali quando ele começou.
     if (arrived || views.length !== this.tabs.size) this.drag.cancel();
     const focused = this.focusedTab();
-    const focusedAt = [...this.root.children].findIndex((element) => element === focused);
+    const focusedAt = focused ? [...this.root.children].indexOf(focused) : -1;
     for (const [view, tab] of this.tabs) {
       if (views.includes(view)) continue;
       tab.root.remove();

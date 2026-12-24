@@ -11,12 +11,14 @@ import { installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
 import { DocumentView } from "./document-view";
 import { el } from "./dom";
+import { FileReload } from "./file-reload";
 import { oncePerFrame } from "./frame";
 import { Home } from "./home";
 import { icon } from "./icons";
 import {
   closeDocument,
   type DocumentInfo,
+  type LeftTab,
   type OpenFailure,
   type OpenOutcome,
   onCloseRequested,
@@ -69,6 +71,7 @@ export class App {
     closeAll: (closing, keep) => void this.closeAll(closing, keep),
     move: (view, index) => this.move(view, index),
     reopen: () => this.reopenTab(),
+    reload: (view) => void this.reloads.reload(view),
     showInFolder: (view) => void this.showInFolder(view),
   };
   private readonly tabs = new TabStrip({
@@ -83,6 +86,19 @@ export class App {
     reopenTab: () => this.reopenTab(),
     erased: () => this.dismissOffer?.(),
     settled: () => this.closing,
+  });
+  private readonly reloads = new FileReload({
+    active: () => this.active,
+    includes: (view) => this.views.includes(view),
+    prepare: (info) => {
+      this.countDelivery(info);
+      return this.views.find((view) => view.info.id === info.id) ?? this.create(info);
+    },
+    swap: (old, next) => this.swap(old, next),
+    discard: (view) => {
+      void this.release(view, null);
+      void view.destroy();
+    },
   });
   private readonly recentButton = button({
     icon: "clock",
@@ -121,7 +137,7 @@ export class App {
   /** Tira da tela a oferta das abas da última vez. */
   private dismissOffer: (() => void) | null = null;
   /** Até o Rust saber de todas as abas que já fecharam. */
-  private closing: Promise<unknown> = Promise.resolve();
+  private closing = Promise.resolve();
   /** Até a última aba pedida de volta estar no lugar. */
   private reopening = Promise.resolve();
   private readonly toolbar: Toolbar;
@@ -193,6 +209,7 @@ export class App {
     });
     await this.listenForDrops();
     await this.listenToRust();
+    this.reloads.start();
     await this.refresh();
   }
 
@@ -274,11 +291,30 @@ export class App {
   private add(info: DocumentInfo, activate: boolean, place?: number): void {
     this.countDelivery(info);
     const open = this.views.find((view) => view.info.id === info.id);
+    const older = open ? undefined : this.olderVersionOf(info);
+    if (older) {
+      if (activate) this.activate(older);
+      void this.reloads.put(older, info);
+      return;
+    }
     const tabs = this.views.map((view) => view.info);
     const view = open ?? this.insert(info, place ?? insertionIndex(info, tabs));
     if (activate || !this.active) this.activate(view);
     else void this.refresh();
     if (!open && activate && place === undefined) void this.tellResumed(view);
+  }
+
+  /** A aba do mesmo arquivo de antes de ele mudar, se nela não há nada por salvar: o arquivo
+   * aberto de novo toma o lugar dela, em vez de ficar ao lado. */
+  private olderVersionOf({ path }: DocumentInfo): DocumentView | undefined {
+    if (path === null) return undefined;
+    return this.views.find(
+      ({ info, state, saver }) =>
+        info.path?.toLowerCase() === path.toLowerCase() &&
+        state.loaded &&
+        !saver.canSave &&
+        !saver.saving,
+    );
   }
 
   /** O documento que não abre na primeira página diz por quê, e como ir a ela. */
@@ -301,26 +337,62 @@ export class App {
   }
 
   private insert(info: DocumentInfo, index: number): DocumentView {
-    const view = new DocumentView(info, {
-      openDocument: (opened) => this.add(opened, true),
-      changed: (changed) => this.changed(changed),
-      close: (closing) => void this.close(closing),
-      activate: (chosen) => this.activate(chosen),
-    });
+    const view = this.create(info);
     this.views.splice(index, 0, view);
-    this.stage.append(view.root);
     // A aba que voltou da última vez espera ser escolhida para ir ao disco.
     if (info.size !== null) void view.load();
     return view;
   }
 
-  private activate(view: DocumentView | null): void {
+  /** A aba do documento `info`, escondida e ainda fora da faixa. */
+  private create(info: DocumentInfo): DocumentView {
+    const view = new DocumentView(info, {
+      openDocument: (opened) => this.add(opened, true),
+      changed: (changed) => this.changed(changed),
+      close: (closing) => void this.close(closing),
+      activate: (chosen) => this.activate(chosen),
+      reload: (changed) => void this.reloads.reload(changed),
+    });
+    this.stage.append(view.root);
+    return view;
+  }
+
+  /** Põe a aba à frente. Sem `focus`, o teclado continua onde está. */
+  private activate(view: DocumentView | null, focus = true): void {
     this.active = view;
     for (const v of this.views) v.setShown(v === view);
     this.toolbar.bind(view);
     void view?.load();
-    view?.focus();
+    if (focus) view?.focus();
     void this.refresh();
+    void this.reloads.check();
+  }
+
+  /** Põe `next` no lugar da aba `old`: é o mesmo arquivo, como ele está agora. */
+  private swap(old: DocumentView, next: DocumentView): void {
+    const index = this.views.indexOf(old);
+    const arrived = !this.views.includes(next);
+    this.views.splice(index, 1, ...(arrived ? [next] : []));
+    const focused = document.activeElement;
+    const inside = old.root.contains(focused) || focused === document.body;
+    void this.release(old, null);
+    if (this.active === old) this.activate(next, inside);
+    else void this.refresh();
+    void old.destroy();
+  }
+
+  /** O Rust fica sabendo já que a aba se foi, antes de ela terminar de se desfazer: o mesmo
+   * arquivo pedido de novo tem de abrir, e não voltar para o documento que está saindo. Se ele
+   * já respondeu com este, a conta das entregas, que é a deste instante, não fecha, e o
+   * documento fica para a aba que vem. A falha de liberar os bytes só pesa na memória. */
+  private release(view: DocumentView, tab: LeftTab | null): Promise<void> {
+    const { id } = view.info;
+    const seen = this.deliveries.get(id) ?? 0;
+    // Uma depois da outra: é a ordem em que elas se reabrem.
+    this.closing = Promise.all([view.rememberReading(), this.closing])
+      .then(() => closeDocument(id, seen, tab))
+      .catch(() => undefined);
+    return this.closing;
   }
 
   /** Fecha a aba; `false` se a pessoa preferiu mantê-la, com o que há nela por salvar. */
@@ -332,17 +404,7 @@ export class App {
     const index = this.views.indexOf(view);
     if (index < 0) return true;
     this.views.splice(index, 1);
-    // O Rust fica sabendo já, antes de a aba terminar de se desfazer: o mesmo arquivo pedido
-    // de novo tem de abrir, e não voltar para o documento que está saindo. Se ele já respondeu
-    // com este, a conta das entregas, que é a deste instante, não fecha, e o documento fica
-    // para a aba que vem. A falha de liberar os bytes só pesa na memória.
-    const { id } = view.info;
-    const seen = this.deliveries.get(id) ?? 0;
-    const released = view
-      .rememberReading()
-      .then((left) => closeDocument(id, seen, { place: index, view: left }))
-      .catch(() => undefined);
-    this.closing = Promise.all([this.closing, released]);
+    const released = this.release(view, { place: index, view: view.currentReading() });
     if (this.active === view) {
       const next = indexAfterClose(index, this.views.length + 1);
       this.activate(next === null ? null : (this.views[next] ?? null));
@@ -516,6 +578,7 @@ export class App {
       save: () => void this.actions.save(),
       saveCopy: () => this.actions.saveCopy(),
       print: () => this.actions.print(),
+      reload: (view) => void this.reloads.reload(view),
       properties: (view) => void view.properties(),
       closeTab: (view) => void this.close(view),
       moveTabLeft: (view) => this.move(view, this.views.indexOf(view) - 1),

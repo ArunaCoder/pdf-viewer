@@ -81,6 +81,13 @@ export interface LeftTab {
   view: ReadingView | null;
 }
 
+/** Como está no disco o arquivo de um documento aberto. `version` só serve para comparar uma
+ * mudança com outra. */
+export type FileOnDisk =
+  | { state: "same" }
+  | { state: "changed"; version: string }
+  | { state: "away" };
+
 /** O que deu o pedido de reabrir a última aba fechada. */
 export type ReopenedTab =
   | { state: "opened"; document: DocumentInfo; place: number }
@@ -473,6 +480,14 @@ export const closeDocument = (
 ): Promise<void> => call("close_document", { documentId, seen, tab });
 
 export const reopenClosedTab = (): Promise<ReopenedTab> => call("reopen_closed_tab");
+
+/** Se outro programa mudou o arquivo do documento; `known` é a mudança que já se conhece. */
+export const fileOnDisk = (documentId: number, known: string | null): Promise<FileOnDisk> =>
+  call("file_on_disk", { documentId, known });
+
+/** O arquivo do documento como ele está agora, em outro documento; `null` se não mudou. */
+export const reloadDocument = (documentId: number): Promise<DocumentInfo | null> =>
+  call("reload_document", { documentId });
 
 export const saveDocumentCopy = (documentId: number): Promise<SavedFile | null> =>
   call("save_document_copy", { documentId });

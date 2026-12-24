@@ -20,6 +20,7 @@ export const COMMANDS = {
   save: { label: "Salvar", scope: "document", keys: ["ctrl+s"] },
   saveCopy: { label: "Salvar cópia…", scope: "document", keys: ["ctrl+shift+s"] },
   print: { label: "Imprimir…", scope: "document", keys: ["ctrl+p", "ctrl+shift+p"] },
+  reload: { label: "Recarregar do disco", scope: "document", keys: ["f5"] },
   properties: { label: "Propriedades", scope: "document", keys: ["ctrl+d"] },
 
   closeTab: { label: "Fechar aba", scope: "document", keys: ["ctrl+w", "ctrl+f4"] },
@@ -88,11 +89,10 @@ export type CommandsOf<S extends CommandScope> = {
 }[CommandId];
 
 /**
- * As teclas do próprio navegador que o app cala: recarregar trocaria a sessão inteira por
- * uma vazia.
+ * As teclas do próprio navegador que o app cala: recarregar a página trocaria a sessão inteira
+ * por uma vazia. O F5 sozinho é do app, e recarrega o documento.
  */
 export const BLOCKED_KEYS: ReadonlySet<string> = new Set([
-  "f5",
   "ctrl+f5",
   "shift+f5",
   "ctrl+shift+f5",

@@ -110,6 +110,18 @@ pub struct Reopened {
     pub active: Option<DocumentId>,
 }
 
+/// Como está no disco o arquivo de um documento aberto.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum FileOnDisk {
+    /// Ele guarda o que o documento mostra.
+    Same,
+    /// Outro programa o gravou. `version` só serve para comparar uma mudança com outra.
+    Changed { version: String },
+    /// Ele sumiu, ou a unidade não responde.
+    Away,
+}
+
 /// O desfecho de reabrir a última aba fechada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -841,10 +853,10 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        AboutDto, AttachmentDto, AttachmentListing, CloseOutcome, DocumentInfo, DocumentPreviewDto, FootnoteKindDto,
-        IntegrityDto, KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto,
-        PageScopeDto, RecentDto, RecentStateDto, Reopened, ReopenedTab, RiskDto, SavedAttachment, SavedBatch,
-        SavedFile, Session, UnreadableDto, UnreadableReasonDto,
+        AboutDto, AttachmentDto, AttachmentListing, CloseOutcome, DocumentInfo, DocumentPreviewDto, FileOnDisk,
+        FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome,
+        OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto, Reopened, ReopenedTab, RiskDto,
+        SavedAttachment, SavedBatch, SavedFile, Session, UnreadableDto, UnreadableReasonDto,
     };
     use crate::documents::Entry;
     use crate::error::{IpcError, IpcErrorCode};
@@ -1078,6 +1090,20 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Reopened::default())?,
             json(r#"{"documents":[],"active":null}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_file_on_disk_wire_form() -> TestResult {
+        assert_eq!(serde_json::to_value(FileOnDisk::Same)?, json(r#"{"state":"same"}"#)?);
+        assert_eq!(serde_json::to_value(FileOnDisk::Away)?, json(r#"{"state":"away"}"#)?);
+        let changed = FileOnDisk::Changed {
+            version: "12-34".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(changed)?,
+            json(r#"{"state":"changed","version":"12-34"}"#)?
         );
         Ok(())
     }

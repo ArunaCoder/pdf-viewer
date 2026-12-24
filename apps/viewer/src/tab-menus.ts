@@ -15,6 +15,8 @@ export interface TabActions {
   move(view: DocumentView, index: number): void;
   /** Traz de volta a última aba fechada. */
   reopen(): void;
+  /** Mostra o arquivo como ele está agora no disco. */
+  reload(view: DocumentView): void;
   showInFolder(view: DocumentView): void;
 }
 
@@ -65,6 +67,13 @@ export function tabEntries(
       run: () => actions.move(view, index + 1),
     },
     { separator: true },
+    {
+      label: "Recarregar do disco",
+      icon: "rotate-cw",
+      disabled: path === null,
+      ...shortcut("reload"),
+      run: () => actions.reload(view),
+    },
     {
       label: "Mostrar na pasta",
       icon: "folder-open",
