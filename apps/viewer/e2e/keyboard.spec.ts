@@ -107,7 +107,7 @@ test("com o foco do teclado num botão, espaço é do botão e PageDown, do docu
 test("a escolha num menu devolve o teclado a quem lê", async ({ app }) => {
   await app.launch({ documents });
   const { page } = app;
-  const zoom = page.getByRole("button", { name: /^Zoom/ });
+  const zoom = page.getByRole("button", { name: "Níveis de zoom" });
   await zoom.click();
   await page.getByRole("menuitemradio", { name: "150%" }).click();
   await expect(app.workspace.locator(".viewer-container")).toBeFocused();
@@ -122,7 +122,7 @@ test("em uma página por vez, as teclas de leitura viram a página", async ({ ap
   await app.launch({ documents });
   const { page } = app;
   await page.keyboard.press("Control+0");
-  await page.getByRole("button", { name: "Mais opções" }).click();
+  await page.getByRole("button", { name: "Modo de página" }).click();
   await page.getByRole("menuitemradio", { name: "Uma página por vez" }).click();
   const current = page.locator(".page-input");
   await expect(current).toHaveValue("1");
@@ -317,14 +317,14 @@ test.describe("menus", () => {
     await expect(menuFocus(page)).toHaveText("Salvar cópia…");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
-    await expect(menuFocus(page), "sobe do primeiro para o último").toHaveText("Tela cheia");
+    await expect(menuFocus(page), "sobe do primeiro para o último").toHaveText("Propriedades");
     await page.keyboard.press("Home");
     await page.keyboard.press("End");
-    await expect(menuFocus(page)).toHaveText("Tela cheia");
-    await page.keyboard.press("p");
     await expect(menuFocus(page)).toHaveText("Propriedades");
-    await page.keyboard.press("p");
-    await expect(menuFocus(page)).toHaveText("Pares à esquerda");
+    await page.keyboard.press("e");
+    await expect(menuFocus(page)).toHaveText("Extrair páginas…");
+    await page.keyboard.press("e");
+    await expect(menuFocus(page)).toHaveText("Exportar texto…");
     await expect(page.locator(".page-input")).toHaveValue("1");
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
@@ -336,14 +336,16 @@ test.describe("menus", () => {
     await app.launch({ documents });
     const { page } = app;
     await page.keyboard.press("Control+2");
-    await page.getByRole("button", { name: /^Zoom/ }).press("Enter");
+    await page.getByRole("button", { name: "Níveis de zoom" }).press("Enter");
     await expect(menuFocus(page)).toHaveText("Ajustar à largura");
     await page.keyboard.press("Tab");
     await expect(page.getByRole("menu"), "o Tab sai do menu e o fecha").toHaveCount(0);
 
-    await page.getByRole("button", { name: "Mais opções" }).click();
+    await page.getByRole("button", { name: "Modo de página" }).click();
     const group = page.getByRole("group", { name: "Rolagem" });
     await expect(group.getByRole("menuitemradio", { name: "Vertical" })).toBeChecked();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Aparência" }).click();
     await expect(page.getByRole("menuitemcheckbox", { name: "Leitura noturna" })).not.toBeChecked();
   });
 

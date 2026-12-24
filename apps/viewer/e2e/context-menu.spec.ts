@@ -122,6 +122,7 @@ test("sobre a página: selecionar tudo copia o documento, e só ele", async ({ a
   await expect(items(app)).toHaveText([
     "Copiar",
     "Selecionar tudo",
+    "Copiar região",
     "Ajustar à largura",
     "Página inteira",
     "Girar à direita",
@@ -131,7 +132,7 @@ test("sobre a página: selecionar tudo copia o documento, e só ele", async ({ a
     "Imprimir…",
     "Propriedades",
   ]);
-  await expect(menu(app).getByRole("menuitem", { name: "Copiar" })).toBeDisabled();
+  await expect(menu(app).getByRole("menuitem", { name: "Copiar Ctrl+C" })).toBeDisabled();
   await choose(app, "Selecionar tudo");
   await rightClick(app.workspace.getByText("Longo, página 1", { exact: true }));
   await choose(app, "Copiar");
@@ -298,7 +299,7 @@ for (const key of ["Shift+F10", "ContextMenu"]) {
     const focused = app.page.locator(".menu-item:focus .menu-label");
     await expect(focused, "o primeiro que se pode escolher").toHaveText("Selecionar tudo");
     await app.page.keyboard.press("ArrowDown");
-    await expect(focused).toHaveText("Ajustar à largura");
+    await expect(focused).toHaveText("Copiar região");
     await app.page.keyboard.press("Escape");
     await expect(menu(app)).toHaveCount(0);
     await expect(container).toBeFocused();

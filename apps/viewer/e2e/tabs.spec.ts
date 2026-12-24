@@ -10,6 +10,7 @@ import {
   pageWidth,
   readingPoint,
   settle,
+  zoomField,
 } from "./view";
 
 const two = [
@@ -25,7 +26,7 @@ test("a aba aberta em segundo plano aparece desenhada e com zoom ao ser escolhid
   await app.waitForPage();
   await expect(app.workspace.getByText("Primeiro, página 1")).toBeVisible();
   expect(await pageWidth(app)).toBeGreaterThan(400);
-  await expect(app.page.locator(".zoom-text")).toHaveText("125%");
+  await expect(zoomField(app)).toHaveValue("125%");
 });
 
 test("a aba oculta acompanha a janela que mudou de tamanho, sem perder a posição", async ({

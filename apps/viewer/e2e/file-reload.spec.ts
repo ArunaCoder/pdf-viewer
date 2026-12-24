@@ -5,7 +5,16 @@ import { drag, editors, pickTool } from "./annotating";
 import { expect, test, type ViewerApp } from "./app";
 import { requestForm } from "./forms";
 import { textPdf } from "./pdf";
-import { chooseZoom, goToPage, pageAt, pageField, readingPoint, settle } from "./view";
+import {
+  area,
+  chooseZoom,
+  goToPage,
+  pageAt,
+  pageField,
+  readingPoint,
+  settle,
+  zoomField,
+} from "./view";
 
 const first = textPdf("Primeira", 6);
 const second = textPdf("Segunda", 6);
@@ -48,7 +57,7 @@ test("a versão nova aparece sozinha, no mesmo ponto, com o mesmo zoom e no mesm
   await expect(infoToast(app)).toContainText("b.pdf mudou no disco e foi atualizado aqui");
   await expect(app.page.locator(".tab .tab-name")).toHaveText(["a.pdf", "b.pdf", "c.pdf"]);
   await expect(app.page.locator(".tab.active .tab-name")).toHaveText("b.pdf");
-  await expect(app.page.getByRole("button", { name: "Zoom: 150%" })).toBeVisible();
+  await expect(zoomField(app)).toHaveValue("150%");
   await settle(app);
   const after = await readingPoint(app);
   expect(after.page).toBe(before.page);
@@ -182,6 +191,45 @@ test("quem está anotando é avisado, e o desenho a meio não se perde", async (
   await dialog.getByRole("button", { name: "Cancelar" }).click();
   await expect(editors(app, "ink")).toHaveCount(1);
   expect(await app.calls("reload_document")).toHaveLength(0);
+});
+
+test("a mão ligada continua ligada na versão nova", async ({ app }) => {
+  await app.launch({ documents: [{ name: "a.pdf", bytes: first }] });
+  await app.page.keyboard.press("h");
+  await change(app, "a.pdf", second);
+  await expect(text(app, "Segunda, página 1")).toBeVisible();
+  await expect(area(app)).toHaveClass(/hand/);
+  await expect(app.page.getByRole("button", { name: "Mão", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+test("a tela cheia passa à versão nova, sem abrir os painéis", async ({ app }) => {
+  await app.launch({ documents: [{ name: "a.pdf", bytes: first }] });
+  await app.page.keyboard.press("F11");
+  await expect(app.workspace).not.toHaveClass(/sidebar-open/);
+  await change(app, "a.pdf", second);
+  await expect(text(app, "Segunda, página 1")).toBeVisible();
+  await expect(app.workspace).not.toHaveClass(/sidebar-open/);
+  await app.page.keyboard.press("F11");
+  await expect(app.workspace, "de volta à janela, o painel também volta").toHaveClass(
+    /sidebar-open/,
+  );
+});
+
+test("quem apresenta não vê a tela mudar: o aviso espera na aba", async ({ app }) => {
+  await app.launch({ documents: [{ name: "a.pdf", bytes: first }] });
+  await app.page.keyboard.press("Control+l");
+  await expect(app.page.locator(".shell")).toHaveClass(/presenting/);
+  await change(app, "a.pdf", second);
+  const waiting = app.workspace.locator("[aria-label='Arquivo alterado']");
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting, "por cima da página apresentada não há aviso").toBeHidden();
+  await expect(text(app, "Primeira, página 1")).toBeVisible();
+  await app.page.keyboard.press("Escape");
+  await notice(app).getByRole("button", { name: "Recarregar" }).click();
+  await expect(text(app, "Segunda, página 1")).toBeVisible();
 });
 
 test("os marcadores da pessoa ficam na versão nova, guardados ou não", async ({ app }) => {

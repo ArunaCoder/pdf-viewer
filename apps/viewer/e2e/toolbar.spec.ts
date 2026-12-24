@@ -1,6 +1,6 @@
 import { attachment, expect, listing, test, type ViewerApp } from "./app";
 import { buildPdf, textPdf } from "./pdf";
-import { settle } from "./view";
+import { area, chooseAppearance, expectFittedWidth, pageWidth, settle } from "./view";
 
 const attached = listing({
   attachments: Array.from({ length: 12 }, (_, index) =>
@@ -38,31 +38,116 @@ test("em toda largura, da mínima à cheia, a barra cabe e os anexos ficam à m�
   }
 });
 
+/** O que a pessoa consegue acionar: o nome de cada botão à vista e o de cada linha dos menus. */
+async function reachable(app: ViewerApp): Promise<string[]> {
+  const { page } = app;
+  const buttons = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".toolbar button")]
+      .filter((node) => node.checkVisibility())
+      .map((node) => node.getAttribute("aria-label") ?? ""),
+  );
+  const names = [...buttons];
+  for (const menu of ["Níveis de zoom", "Mais opções"]) {
+    await page.getByRole("button", { name: menu }).click();
+    names.push(...(await page.getByRole("menu").locator(".menu-label").allTextContents()));
+    await page.keyboard.press("Escape");
+  }
+  return names.map((name) => name.replace(/…$/, "").replace(/:.*$/, ""));
+}
+
+test("nenhum comando da barra deixa de existir quando a janela estreita", async ({ app }) => {
+  await app.launch({ documents });
+  const { page } = app;
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const all = new Set(await reachable(app));
+  expect([...all]).toEqual(
+    expect.arrayContaining(["Mão", "Selecionar texto", "Imprimir", "Ajustar à largura"]),
+  );
+  for (const width of [1366, 1024, 860, 720]) {
+    await page.setViewportSize({ width, height: 600 });
+    await expect.poll(() => outside(app)).toEqual([]);
+    const now = new Set(await reachable(app));
+    // O campo que não coube vira um botão, e os três que moram nele voltam com o campo.
+    const inSearch = ["Próxima ocorrência", "Ocorrência anterior", "Lista de ocorrências"];
+    const lost = [...all].filter((name) => !now.has(name) && !inSearch.includes(name));
+    expect(
+      lost.filter((name) => name !== "Opções de busca"),
+      `sumiram em ${width} px`,
+    ).toEqual([]);
+  }
+});
+
 test("o que não cabe na barra passa para o menu, e volta com a janela", async ({ app }) => {
   await app.launch({ documents });
   const { page } = app;
-  const rotate = page.getByRole("button", { name: "Girar à direita" });
-  await expect(rotate).toBeVisible();
-  await page.setViewportSize({ width: 720, height: 600 });
-  await expect(rotate).toBeHidden();
+  const hand = page.getByRole("button", { name: "Mão" });
   const print = page.getByRole("button", { name: "Imprimir", exact: true });
+  await expect(hand).toBeVisible();
+  await expect(print).toBeVisible();
+  await page.setViewportSize({ width: 720, height: 600 });
+  await expect(hand).toBeHidden();
   await expect(print).toBeHidden();
   await page.getByRole("button", { name: "Mais opções" }).click();
   await expect(page.getByRole("menuitem", { name: "Imprimir…" }), "uma linha só").toHaveCount(1);
-  await page.getByRole("menuitem", { name: "Girar à direita" }).click();
-  await expect
-    .poll(() =>
-      app.workspace
-        .locator(".page")
-        .first()
-        .evaluate((node) => node.clientWidth > node.clientHeight),
-    )
-    .toBe(true);
+  await page.getByRole("menuitemradio", { name: "Mão" }).click();
+  await expect(area(app)).toHaveClass(/hand/);
+  await expect(hand, "ligada, ela fica à vista").toBeVisible();
   await page.setViewportSize({ width: 1360, height: 900 });
-  await expect(rotate).toBeVisible();
+  await expect(hand).toHaveAttribute("aria-pressed", "true");
   await expect(print).toBeVisible();
   await page.getByRole("button", { name: "Mais opções" }).click();
-  await expect(page.getByRole("menuitem", { name: "Girar à direita" })).toHaveCount(0);
+  await expect(page.getByRole("menuitemradio", { name: "Mão" })).toHaveCount(0);
+});
+
+test("o zoom digitado vale, e o que não é zoom diz por quê", async ({ app }) => {
+  await app.launch({ documents });
+  const { page } = app;
+  const field = page.getByRole("textbox", { name: "Zoom" });
+  await field.fill("150%");
+  await field.press("Enter");
+  await expect.poll(() => pageWidth(app), "595 pontos a 96 por polegada, vezes 1,5").toBe(1190);
+  await expect(area(app), "o foco volta ao documento").toBeFocused();
+  await expect(field).toHaveValue("150%");
+  await field.fill("muito");
+  await field.press("Enter");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator(".zoom-field").getByRole("status")).not.toHaveText("");
+  await field.press("Escape");
+  await expect(field, "desistir mostra o zoom em uso").toHaveValue("150%");
+});
+
+test("um botão só leva à largura e à página inteira, e o ajuste acompanha a janela", async ({
+  app,
+}) => {
+  await app.launch({ documents });
+  const { page } = app;
+  await page.keyboard.press("Control+1");
+  await page.getByRole("button", { name: "Ajustar à largura" }).click();
+  await expectFittedWidth(app);
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await expectFittedWidth(app);
+  await page.getByRole("button", { name: "Página inteira" }).click();
+  const fits = (): Promise<boolean> =>
+    area(app).evaluate(
+      (node) => (node.querySelector(".page")?.clientHeight ?? 0) <= node.clientHeight,
+    );
+  await expect.poll(fits).toBe(true);
+  await expect(page.getByRole("button", { name: "Ajustar à largura" })).toBeVisible();
+});
+
+test("o menu Aparência muda o tema e a leitura noturna da aba", async ({ app }) => {
+  await app.launch({ documents });
+  await chooseAppearance(app, "Claro");
+  await expect(app.page.locator("html")).toHaveAttribute("data-theme", "light");
+  await chooseAppearance(app, "Leitura noturna");
+  await expect(app.workspace).toHaveClass(/night/);
+  await app.page.keyboard.press("Control+W");
+  await expect(app.page.locator(".welcome")).toBeVisible();
+  await app.page.getByRole("button", { name: "Aparência" }).click();
+  await expect(
+    app.page.getByRole("menuitemcheckbox", { name: "Leitura noturna" }),
+    "sem documento, não há página que escurecer",
+  ).toBeDisabled();
 });
 
 test("na janela mínima, o menu cabe na altura e rola até o último item", async ({ app }) => {
@@ -73,7 +158,7 @@ test("na janela mínima, o menu cabe na altura e rola até o último item", asyn
   const box = await page.getByRole("menu").boundingBox();
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(480);
   await page.keyboard.press("End");
-  await expect(page.getByRole("menuitem", { name: "Tela cheia" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("menuitem", { name: "Propriedades" })).toBeInViewport({ ratio: 1 });
 });
 
 test("sem lugar na barra, a busca abre abaixo dela e fecha com Esc", async ({ app }) => {
@@ -117,7 +202,7 @@ test("cada controle diz o próprio nome, valor e estado", async ({ app }) => {
   await app.launch({ documents });
   const { page } = app;
   await page.keyboard.press("Control+1");
-  await expect(page.locator(".zoom-value")).toHaveAccessibleName("Zoom: 100%");
+  await expect(page.getByRole("textbox", { name: "Zoom" })).toHaveValue("100%");
   await expect(page.getByLabel("Página atual")).toHaveAccessibleDescription("de 1200");
   const attachments = page.getByRole("button", { name: "Anexos do documento: 12" });
   await expect(attachments).toHaveAttribute("aria-expanded", "false");
