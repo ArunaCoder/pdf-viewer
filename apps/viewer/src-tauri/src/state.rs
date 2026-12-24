@@ -335,6 +335,16 @@ mod tests {
         }
     }
 
+    impl AppState {
+        /// Espera as leituras em curso terminarem, sem se passar por uma página: a que estiver
+        /// ouvindo quando o documento abre é avisada, e a próxima não o põe mais à frente.
+        pub fn wait_for_readers(&self) {
+            while !self.inbox().opening.is_empty() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
     struct Bench {
         dir: tempfile::TempDir,
         state: AppState,
@@ -374,13 +384,6 @@ mod tests {
             }
         }
 
-        /// Espera, sem página ouvindo, as leituras em curso terminarem.
-        fn wait_for_readers(&self) {
-            while !self.state.inbox().opening.is_empty() {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        }
-
         fn session_names(&self) -> Result<Vec<String>, Box<dyn Error>> {
             let session = self.state.start_session()?;
             Ok(session.documents.into_iter().map(|info| info.name).collect())
@@ -414,7 +417,7 @@ mod tests {
             let path = bench.pdf(name)?;
             bench.state.open_in_background(&bench.page, vec![path]);
         }
-        bench.wait_for_readers();
+        bench.state.wait_for_readers();
         assert_eq!(bench.session_names()?, names);
         assert!(bench.notices.try_recv().is_err(), "sem página, nenhum aviso sai");
         Ok(())
@@ -432,7 +435,7 @@ mod tests {
         // Um arquivo que abre, e um que falha, enquanto a página troca.
         let paths = vec![bench.pdf("c.pdf")?, bench.dir.path().join("sumiu.pdf")];
         bench.state.open_in_background(&bench.page, paths);
-        bench.wait_for_readers();
+        bench.state.wait_for_readers();
 
         let session = bench.state.start_session()?;
         let names: Vec<&str> = session.documents.iter().map(|info| info.name.as_str()).collect();
@@ -503,7 +506,7 @@ mod tests {
         assert_eq!(again, first);
 
         bench.state.open_in_background(&bench.page, vec![path]);
-        bench.wait_for_readers();
+        bench.state.wait_for_readers();
         assert_eq!(bench.session_names()?, ["a.pdf"]);
         Ok(())
     }
