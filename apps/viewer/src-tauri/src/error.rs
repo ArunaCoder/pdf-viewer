@@ -128,7 +128,8 @@ impl IpcError {
             IpcErrorCode::FileNotFound if !volume_answers(path) => IpcErrorCode::LocationUnavailable,
             code => code,
         };
-        Self::new(code, format!("reading {}: {error}", path.display()))
+        // O caminho não vai para o log, que uma pessoa pode mandar a quem lhe presta suporte.
+        Self::new(code, format!("reading a file: {error}"))
     }
 }
 

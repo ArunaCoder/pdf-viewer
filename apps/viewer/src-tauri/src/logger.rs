@@ -1,7 +1,8 @@
 //! O log do app: arquivo com rotação no diretório de log, mais o console no
 //! desenvolvimento, e o panic registrado antes de o processo morrer.
 //!
-//! O arquivo nunca sai da máquina: carrega caminho local e nome de arquivo do usuário.
+//! Nenhuma linha leva nome nem caminho de documento ou de anexo — eles aparecem pelo id da
+//! sessão: o arquivo é o que se manda a quem dá suporte, e não pode contar o que a pessoa lê.
 
 use std::panic::PanicHookInfo;
 

@@ -134,7 +134,7 @@ impl OpenedCopies {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
             Err(error) => {
-                log::warn!("could not list {}: {error}", self.dir.display());
+                log::warn!("could not list the copies of opened attachments: {error}");
                 return Vec::new();
             }
         };
@@ -149,7 +149,7 @@ impl OpenedCopies {
     pub fn clean(&self, receipts: &[PathBuf]) {
         for receipt in receipts {
             if let Err(error) = discard(receipt) {
-                log::warn!("could not clean the copy of {}: {error}", receipt.display());
+                log::warn!("could not clean the copy of an opened attachment: {error}");
             }
         }
         // Só sai vazia; a que guarda trabalho da pessoa fica.
@@ -173,7 +173,7 @@ fn discard(receipt_path: &Path) -> io::Result<()> {
             fs::remove_file(&copy)?;
             remove_internet_mark(&copy);
         }
-        Ok(_) => log::info!("keeping {}: it was edited", copy.display()),
+        Ok(_) => log::info!("keeping the copy of an opened attachment: it was edited"),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }

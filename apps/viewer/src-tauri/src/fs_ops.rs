@@ -179,7 +179,7 @@ fn write_mark(path: &Path, mark: &[u8]) -> bool {
     match fs::write(mark_stream(path), mark) {
         Ok(()) => true,
         Err(error) => {
-            log::warn!("could not mark {} as downloaded: {error}", path.display());
+            log::warn!("could not mark a file as downloaded: {error}");
             false
         }
     }
