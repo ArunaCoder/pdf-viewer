@@ -19,7 +19,7 @@ use memchr::memmem;
 use crate::budget::{Budget, Exhausted};
 use crate::cipher::{Cipher, StreamCipher};
 use crate::decode::{Decoded, decode_structure};
-use crate::syntax::{Indirect, Parser, Unparsable};
+use crate::syntax::{Indirect, Parser, Unparsable, is_whitespace};
 use crate::xref::{Place, Table};
 
 /// O trabalho de seguir uma referência, além do que ela manda ler.
@@ -67,7 +67,7 @@ impl From<Unparsable> for Lost {
 /// O conteúdo de um stream dentro do arquivo: onde está e como se decifra.
 pub struct Content {
     pub range: Range<usize>,
-    /// Se o fim é um palpite, porque o PDF não diz o tamanho do conteúdo.
+    /// Se o fim é um palpite, porque o PDF não diz o tamanho do conteúdo ou diz um maior.
     pub has_guessed_end: bool,
     pub cipher: Option<StreamCipher>,
 }
@@ -259,17 +259,23 @@ impl<'a> Pdf<'a> {
             .size(dict, b"Length")
             .and_then(|length| start.checked_add(length))
             .filter(|&end| end <= self.bytes.len());
-        let confirmed = declared.filter(|&end| {
-            self.parse(self.bytes, end, |parser| {
-                Ok(parser.keyword(b"endstream") || parser.keyword(b"endobj"))
-            }) == Ok(true)
-        });
+        let confirmed = declared.filter(|&end| self.is_end_of_stream(end));
         let found = confirmed.or_else(|| self.end_of_stream(start));
         Content {
             range: start..found.or(declared).unwrap_or(self.bytes.len()),
-            has_guessed_end: confirmed.is_none() && (declared.is_none() || found.is_none()),
+            // O conteúdo que acaba antes do que o PDF diz pode ter um `endstream` dele mesmo.
+            has_guessed_end: confirmed.is_none() && (declared.is_none() || found.is_none() || found < declared),
             cipher: self.cipher.as_ref().and_then(|cipher| cipher.of_stream(self, id, dict)),
         }
+    }
+
+    /// Se o conteúdo de um stream pode acabar em `end`, pelo que vem depois.
+    pub fn is_end_of_stream(&self, end: usize) -> bool {
+        let rest = self.bytes.get(end..).unwrap_or_default();
+        // Um comentário aqui seria o resto do conteúdo, e não espaço.
+        let space = rest.iter().take_while(|&&byte| is_whitespace(byte)).count();
+        let rest = rest.get(space..).unwrap_or_default();
+        self.budget.spend(space).is_ok() && (rest.starts_with(b"endstream") || rest.starts_with(b"endobj"))
     }
 
     /// O fim do conteúdo pelo primeiro `endstream`, sem a quebra de linha que o antecede.

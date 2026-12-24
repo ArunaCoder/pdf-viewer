@@ -10,7 +10,7 @@ use std::io::Write as _;
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use pdf_attachments::AttachmentIndex;
+use pdf_attachments::{AttachmentIndex, ExtractLimits, Integrity};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -264,6 +264,57 @@ fn a_stream_without_its_end_does_not_hide_the_objects_after_it() -> TestResult {
     let bytes = replaced(&pdf.closed()?, "\nxref\n", "\n????\n")?;
     let bytes = replaced(&bytes, "abc\nendstre\nendobj", "abc\n")?;
     assert_eq!(listing(&bytes)?.0, ["a.txt"]);
+    Ok(())
+}
+
+/// Os objetos de um PDF anexado não são os do documento, mesmo quando só a varredura o lê e o
+/// tamanho do anexo está noutro objeto.
+#[test]
+fn the_scan_does_not_enter_an_attached_pdf() -> TestResult {
+    let mut attached = Written::new();
+    attached.object(3, "<</Type/Page/Parent 2 0 R>>");
+    attached.object(5, "<</Length 3>>stream\nabc\nendstream");
+    attached.object(2, "<</Type/Pages/Kids[3 0 R]/Count 1>>");
+    attached.object(1, "<</Type/Catalog/Pages 2 0 R>>");
+    let attached = attached.closed()?;
+
+    let mut pdf = Written::document(ASSOCIATED, "");
+    pdf.object(10, filespec(10, "nota.pdf"));
+    pdf.object(12, attached.len().to_string());
+    pdf.object(
+        11,
+        [b"<</Length 12 0 R>>stream\n", attached.as_slice(), b"\nendstream"].concat(),
+    );
+    let start = pdf.bytes.len();
+    let bytes = pdf.closed()?;
+    let bytes = replaced(&bytes, &format!("startxref\n{start}\n"), "startxref\n5\n")?;
+
+    let index = AttachmentIndex::open(&bytes, None)?;
+    let attachment = index.attachments().next().ok_or("nenhum anexo")?;
+    assert_eq!(attachment.name, "nota.pdf");
+    let extracted = index.extract(&bytes, attachment.id, ExtractLimits::default())?;
+    assert_eq!(extracted.bytes, attached);
+    Ok(())
+}
+
+/// Sem filtro, o fim do conteúdo é o tamanho que o PDF diz. Se ele não confere, e há um
+/// `endstream` antes, não há como saber qual dos dois vale.
+#[test]
+fn content_that_ends_before_its_declared_size_may_be_cut() -> TestResult {
+    let mut attached = Written::document("", "/Contents 4 0 R");
+    attached.object(4, "<</Length 3>>stream\nabc\nendstream");
+    let attached = attached.closed()?;
+    let head = format!("<</Length {}>>stream\n", attached.len() - 6);
+
+    let mut pdf = Written::document(ASSOCIATED, "");
+    pdf.object(10, filespec(10, "nota.pdf"));
+    pdf.object(11, [head.as_bytes(), attached.as_slice(), b"\nendstream"].concat());
+    let bytes = pdf.closed()?;
+    let index = AttachmentIndex::open(&bytes, None)?;
+    let attachment = index.attachments().next().ok_or("nenhum anexo")?;
+    let extracted = index.extract(&bytes, attachment.id, ExtractLimits::default())?;
+    assert_ne!(extracted.bytes, attached);
+    assert_eq!(extracted.integrity, Integrity::Damaged);
     Ok(())
 }
 

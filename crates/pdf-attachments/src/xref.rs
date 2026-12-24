@@ -322,6 +322,8 @@ pub struct Scan {
     pub containers: Vec<(u32, usize)>,
     /// O último objeto que se diz o catálogo.
     pub catalog: Option<ObjectId>,
+    /// Os tamanhos que os streams citam por referência, procurados quando um deles o faz.
+    lengths: Option<HashMap<u32, (usize, usize)>>,
 }
 
 /// Procura os objetos pelo cabeçalho deles (`7 0 obj`), sem olhar a tabela. O mesmo número
@@ -372,7 +374,49 @@ fn has_end(rest: &[u8]) -> bool {
     })
 }
 
+/// Os objetos que são só um número, como o `/Length` que se cita por referência. O mesmo objeto
+/// pode ter mais de um, e o de um PDF guardado dentro deste também está aqui: ficam o primeiro e o
+/// último, e quem os usa confere.
+fn integers(pdf: &Pdf<'_>) -> Result<HashMap<u32, (usize, usize)>, Lost> {
+    let mut integers: HashMap<u32, (usize, usize)> = HashMap::new();
+    pdf.budget.spend(pdf.bytes.len())?;
+    for keyword in memmem::find_iter(pdf.bytes, b"obj") {
+        let Some(start) = header_start(pdf.bytes, keyword) else {
+            continue;
+        };
+        let found = pdf.parse(pdf.bytes, start, |parser| Ok((parser.header()?, parser.number()?)));
+        let Ok(((number, _), Ok(value))) = found.map(|(id, value)| (id, usize::try_from(value))) else {
+            continue;
+        };
+        if integers.len() >= capacity(pdf) {
+            break;
+        }
+        integers.entry(number).or_insert((value, value)).1 = value;
+    }
+    Ok(integers)
+}
+
 impl Scan {
+    /// Onde acaba o stream que cita o tamanho por referência, se um dos objetos citados leva a
+    /// um fim. A tabela ainda não existe, e parar no primeiro `endstream` entraria no PDF que o
+    /// stream guarda.
+    fn end_by_reference(&mut self, pdf: &Pdf<'_>, dict: &Dictionary, content: usize) -> Result<Option<usize>, Lost> {
+        let Ok((number, _)) = dict.get(b"Length").and_then(Object::as_reference) else {
+            return Ok(None);
+        };
+        let lengths = match &mut self.lengths {
+            Some(lengths) => lengths,
+            unknown => unknown.insert(integers(pdf)?),
+        };
+        let Some(&(first, last)) = lengths.get(&number) else {
+            return Ok(None);
+        };
+        Ok([last, first]
+            .into_iter()
+            .filter_map(|length| content.checked_add(length))
+            .find(|&end| pdf.is_end_of_stream(end)))
+    }
+
     /// Anota o objeto cujo cabeçalho está em `start`. Sendo um stream, devolve onde ele
     /// acaba: o conteúdo pode ser outro PDF, e os objetos de lá não são deste.
     fn object(&mut self, pdf: &Pdf<'_>, start: usize) -> Result<Option<usize>, Lost> {
@@ -394,6 +438,9 @@ impl Scan {
         if dict.has_type(b"XRef") {
             let older = std::mem::take(&mut self.table.trailer);
             self.table.trailer = Trailer::read(dict, older);
+        }
+        if let Some(end) = self.end_by_reference(pdf, dict, content)? {
+            return Ok(Some(end));
         }
         // O stream que não acaba levaria consigo todos os objetos que vêm depois dele, e o que
         // só acaba no fim de outro, os que estão entre os dois.
