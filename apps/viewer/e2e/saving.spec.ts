@@ -254,6 +254,10 @@ test("salvar sobre um documento assinado pede confirmação uma vez, e o aviso s
     .toBe(2);
   // O que se conferiu era do arquivo de antes.
   await expect(notice).toContainText("A validade ainda não foi conferida.");
+  await notice.getByRole("button", { name: "Conferir assinaturas" }).click();
+  await expect(notice).toContainText("Assinatura conferida");
+  expect(await app.calls("verify_signatures"), "confere-se o arquivo novo").toHaveLength(2);
+  await app.page.keyboard.press("Escape");
 
   await field(app, "nome").fill("Ana Lima");
   await app.page.keyboard.press("Control+s");
