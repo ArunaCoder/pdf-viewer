@@ -211,7 +211,6 @@ export class App {
     if (session.interrupted > 0) this.offerTabs(session.interrupted);
     if (session.updates) {
       this.updates = new Updates({
-        losesTabs: () => this.views.some((view) => view.info.path === null),
         install: () => this.closer.run(installUpdate),
       });
       void this.updates.checkQuietly();

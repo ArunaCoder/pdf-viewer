@@ -543,6 +543,16 @@ export interface UpdateInfo {
 export const checkUpdate = (automatic: boolean): Promise<UpdateInfo | null> =>
   call("check_update", { automatic });
 
+/** O que é das abas abertas quando o app fecha para se atualizar. */
+export interface TabsAfterUpdate {
+  /** Quantas voltam. */
+  returning: number;
+  /** Os nomes dos documentos que não voltam. */
+  lost: string[];
+}
+
+export const tabsAfterUpdate = (): Promise<TabsAfterUpdate> => call("tabs_after_update");
+
 /** Baixa e confere a versão encontrada. */
 export const downloadUpdate = (): Promise<void> => call("download_update");
 

@@ -50,6 +50,7 @@
     "allow-recent-log",
     "allow-show-log-folder",
     "allow-check-update",
+    "allow-tabs-after-update",
     "allow-download-update",
     "allow-install-update"
   ]

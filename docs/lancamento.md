@@ -45,7 +45,7 @@ Com a chave pública na configuração e sem o segredo, ou o contrário, o lanç
 
 Desistiu? Apague o rascunho e a etiqueta. Depois de publicada, uma versão com defeito não se troca: lança-se a seguinte.
 
-Na primeira vez que houver duas versões com a chave, vale conferir a atualização de ponta a ponta: instale a mais antiga, abra uns documentos, publique a nova e aceite o aviso. O programa deve fechar, voltar na versão nova e trazer as abas.
+Na primeira vez que houver duas versões com a chave, vale conferir a atualização de ponta a ponta: instale a mais antiga, abra uns documentos, publique a nova e aceite o aviso. O programa deve fechar, voltar na versão nova e trazer as abas, se "Lembrar os documentos abertos" estiver ligado nas Configurações.
 
 ## 4. O certificado do Windows (quando quiser comprar)
 
