@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::documents::{DocumentId, Source};
+use crate::documents::{DocumentId, Entry, Source};
 use crate::error::IpcError;
 use crate::ipc::dto::{DocumentInfo, Reopened};
 use crate::reading::ReadingView;
@@ -81,13 +81,8 @@ impl AppState {
     pub fn reopen_offered(&self) -> Result<Reopened, IpcError> {
         let offered = self.session()?.take_offered();
         let tabs = self.postpone(offered.unwrap_or_default())?;
-        let documents = self
-            .document_infos()?
-            .into_iter()
-            .filter(|info| tabs.order.contains(&info.id))
-            .collect();
         Ok(Reopened {
-            documents,
+            documents: self.document_infos(self.documents.deliver(&tabs.order)?)?,
             active: tabs.active,
         })
     }
@@ -112,10 +107,9 @@ impl AppState {
         Ok(Tabs { order, active })
     }
 
-    /// Os documentos da página, os abertos e os que esperam, na ordem em que foram pedidos.
-    pub(crate) fn document_infos(&self) -> Result<Vec<DocumentInfo>, IpcError> {
-        self.documents
-            .all()?
+    /// Os documentos `entries` como a página os recebe.
+    pub(crate) fn document_infos(&self, entries: Vec<(DocumentId, Entry)>) -> Result<Vec<DocumentInfo>, IpcError> {
+        entries
             .into_iter()
             .map(|entry| self.with_view(DocumentInfo::from(entry)))
             .collect()
@@ -193,7 +187,7 @@ impl AppState {
     ///
     /// A falha de apagar os arquivos.
     pub fn forget_documents(&self) -> Result<(), IpcError> {
-        let open: HashSet<DocumentId> = self.documents.all()?.into_iter().map(|(id, _)| id).collect();
+        let open: HashSet<DocumentId> = self.documents.ids()?.into_iter().collect();
         self.forgotten()?.extend(open);
         let recent = self.recent()?.clear();
         let session = self.session()?.erase();

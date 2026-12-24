@@ -144,14 +144,39 @@ function placeToasts(): ToastStack {
     const alert = toastList("alert");
     const root = el("div", { class: "toast-stack", attrs: { popover: "manual" } }, [alert, status]);
     toastStack = { root, status, alert };
+    clearance.observe(root);
+    window.addEventListener("resize", dockToasts);
   }
   const { root } = toastStack;
   const host = topDialog() ?? document.body;
   if (root.parentElement !== host) {
+    root.classList.remove("docked");
+    root.popover = "manual";
     host.append(root);
     root.showPopover();
   }
   return toastStack;
+}
+
+/** Os avisos e o diálogo mudam de tamanho, e o que não se tocava passa a se tocar. */
+const clearance = new ResizeObserver(() => dockToasts());
+
+/**
+ * Na janela pequena, o canto dos avisos cai sobre o diálogo, e eles esconderiam os botões
+ * dele: ali a pilha vira uma faixa do próprio diálogo, acima do rodapé, até ele fechar.
+ */
+function dockToasts(): void {
+  const dialog = topDialog();
+  const footer = dialog?.querySelector(":scope > .modal-footer");
+  if (!dialog || !footer || !toastStack) return;
+  const { root } = toastStack;
+  if (root.parentElement !== dialog || root.classList.contains("docked")) return;
+  const notes = root.getBoundingClientRect();
+  const box = dialog.getBoundingClientRect();
+  if (notes.height === 0 || notes.left >= box.right || notes.top >= box.bottom) return;
+  root.popover = null;
+  root.classList.add("docked");
+  footer.before(root);
 }
 
 /**
@@ -599,6 +624,7 @@ export function modal(options: {
   if (options.dismissible !== false) closeOnBackdrop(dialog, close);
   const closed = new Promise<void>((resolve) => {
     dialog.addEventListener("close", () => {
+      clearance.unobserve(dialog);
       dialog.remove();
       placeToasts();
       // Quem abriu o diálogo pode não estar mais na tela para receber o foco de volta.
@@ -613,6 +639,7 @@ export function modal(options: {
   // se ainda estiver apertada, não aciona nada.
   dialog.focus();
   placeToasts();
+  clearance.observe(dialog);
   return { dialog, body, footer, close, closed };
 }
 

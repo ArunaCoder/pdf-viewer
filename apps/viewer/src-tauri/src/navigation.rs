@@ -6,6 +6,11 @@
 //! página de fora, com o título e o ícone do app. Os links externos são abertos pelo Rust,
 //! no navegador do sistema (`open_external_link`), e a navegação da janela é recusada.
 //!
+//! A página do app também é um endereço que um link pode ter, e ir para ela é recarregar:
+//! o que a página anterior tinha por salvar vai embora com ela. Com algo por salvar, nem essa
+//! navegação passa. Sem nada, ela é aceita, porque daqui não se distingue o link da recarga de
+//! uma página que falhou, que é o que devolve as abas (`state::AppState::start_session`).
+//!
 //! **Um plugin, e não um handler por janela**: o `on_navigation` de plugin vale para todo
 //! webview, inclusive o de janela que nascer depois. O `window.open` fica recusado por
 //! omissão — sem `on_new_window` no builder, a `wry` não abre nada.
@@ -13,9 +18,12 @@
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager as _, Runtime, Url};
 
+use crate::state::AppState;
+
 const PLUGIN_NAME: &str = "navigation-guard";
 
-/// O plugin que recusa toda navegação para fora da página do app.
+/// O plugin que recusa toda navegação para fora da página do app, e também a recarga que
+/// perderia o que está por salvar.
 ///
 /// A origem do `devUrl` só vale no build de `tauri dev` (`cfg(dev)`): no instalado, um
 /// servidor qualquer na porta de desenvolvimento não é o app.
@@ -25,37 +33,43 @@ pub fn guard<R: Runtime>() -> TauriPlugin<R> {
         .on_navigation(|webview, url| {
             let config = webview.app_handle().config();
             let dev_url = if cfg!(dev) { config.build.dev_url.as_ref() } else { None };
-            let allowed = is_app_url(url, dev_url);
+            let has_unsaved = webview
+                .try_state::<AppState>()
+                .is_some_and(|state| state.closing.has_unsaved());
+            let allowed = may_navigate(url, dev_url, has_unsaved);
             if !allowed {
                 // Só a origem: a URL inteira pode carregar dado do documento na query.
-                log::warn!(
-                    "blocked a navigation away from the app, to {}",
-                    url.origin().ascii_serialization()
-                );
+                log::warn!("blocked a window navigation, to {}", url.origin().ascii_serialization());
             }
             allowed
         })
         .build()
 }
 
-/// Se `url` é a página do app: a empacotada, servida por `tauri://localhost` (no Windows,
-/// `http(s)://tauri.localhost`), ou qualquer uma da origem inteira de `dev_url` — esquema,
-/// host e porta, comparados pelo parser, nunca por prefixo de texto.
+/// Se a janela pode ir para `url`. O servidor de desenvolvimento recarrega a página sozinho,
+/// a cada arquivo editado, e o que se perde ali é de quem está desenvolvendo.
+fn may_navigate(url: &Url, dev_url: Option<&Url>, has_unsaved: bool) -> bool {
+    is_dev_url(url, dev_url) || (is_bundled_page(url) && !has_unsaved)
+}
+
+/// Se `url` é da origem inteira de `dev_url`: esquema, host e porta, comparados pelo parser,
+/// nunca por prefixo de texto.
+fn is_dev_url(url: &Url, dev_url: Option<&Url>) -> bool {
+    dev_url.is_some_and(|dev| dev.origin() == url.origin())
+}
+
+/// Se `url` é a página empacotada, servida por `tauri://localhost` (no Windows,
+/// `http(s)://tauri.localhost`).
 ///
-/// A empacotada é uma só. Os outros endereços da mesma origem são os arquivos dela —
-/// script, estilo, fonte —, e ir para um deles deixaria a janela sem o app. Voltar para a
-/// própria página é a recarga, que devolve as abas (`state::AppState::start_session`).
-fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
-    let bundled_host = match url.scheme() {
+/// Ela é uma só. Os outros endereços da mesma origem são os arquivos dela — script, estilo,
+/// fonte —, e ir para um deles deixaria a janela sem o app.
+fn is_bundled_page(url: &Url) -> bool {
+    let host = match url.scheme() {
         "http" | "https" => Some("tauri.localhost"),
         "tauri" => Some("localhost"),
         _ => None,
     };
-    let bundled = bundled_host.is_some()
-        && url.host_str() == bundled_host
-        && url.port().is_none()
-        && matches!(url.path(), "" | "/" | "/index.html");
-    bundled || dev_url.is_some_and(|dev| dev.origin() == url.origin())
+    host.is_some() && url.host_str() == host && url.port().is_none() && matches!(url.path(), "" | "/" | "/index.html")
 }
 
 #[cfg(test)]
@@ -64,13 +78,13 @@ mod tests {
 
     use tauri::Url;
 
-    use super::is_app_url;
+    use super::may_navigate;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
     fn allowed(url: &str, dev_url: Option<&str>) -> Result<bool, Box<dyn Error>> {
         let dev_url = dev_url.map(Url::parse).transpose()?;
-        Ok(is_app_url(&Url::parse(url)?, dev_url.as_ref()))
+        Ok(may_navigate(&Url::parse(url)?, dev_url.as_ref(), false))
     }
 
     #[test]
@@ -106,6 +120,17 @@ mod tests {
             !allowed("https://localhost:1430/", dev)?,
             "outro esquema é outra origem"
         );
+        Ok(())
+    }
+    #[test]
+    fn a_reload_never_takes_unsaved_work_with_it() -> TestResult {
+        let page = Url::parse("http://tauri.localhost/")?;
+        assert!(may_navigate(&page, None, false), "a página que falhou recarrega");
+        assert!(!may_navigate(&page, None, true));
+
+        let dev = Url::parse("http://localhost:1430/")?;
+        assert!(may_navigate(&dev, Some(&dev), true), "o servidor de desenvolvimento");
+        assert!(!may_navigate(&dev, None, true));
         Ok(())
     }
 }

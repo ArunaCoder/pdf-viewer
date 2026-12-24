@@ -29,6 +29,16 @@ function form(name: string, extra: Partial<FakeDocument> = {}, password?: string
   return { name, bytes, ...extra };
 }
 
+/** Um documento de uma página com um campo de texto e um link para `url`. */
+function linkedForm(name: string, url: string): FakeDocument {
+  const at = (y: number) => ({ x: 60, y, width: 300, height: 24 });
+  const page = {
+    fields: [{ kind: "text" as const, name: "nome", rect: at(600) }],
+    links: [{ rect: at(500), url }],
+  };
+  return { name, bytes: buildPdf({ pages: [page] }) };
+}
+
 const field = (app: ViewerApp, name: string) => app.workspace.locator(`[name="${name}"]`);
 const question = (page: Page, name: string) => page.getByRole("dialog", { name });
 const unsaved = (page: Page) => question(page, "Salvar as alterações?");
@@ -320,6 +330,38 @@ test("salvar ao fechar grava e fecha; se a gravação não acontece, a aba fica"
   await expect(field(app, "nome")).toHaveValue("Bruno");
 });
 
+test("o que se digita enquanto o fechamento salva vai para o arquivo antes de a aba fechar", async ({
+  app,
+}) => {
+  await app.launch({ documents: [form("requerimento.pdf")], delays: { save_document: 1500 } });
+  await field(app, "nome").fill("Ana");
+  await app.page.keyboard.press("Control+w");
+  await unsaved(app.page).getByRole("button", { name: "Salvar", exact: true }).click();
+  await expect.poll(async () => (await app.calls("save_document")).length).toBe(1);
+  await field(app, "nome").fill("Ana da Silva");
+  await expect(app.tab("requerimento.pdf")).toHaveCount(0);
+  expect((await formValues(await sentBytes(app, "save_document"))).nome).toBe("Ana da Silva");
+  await expect(app.page.locator("dialog"), "sem perguntar outra vez").toHaveCount(0);
+});
+
+test("salvar de novo durante uma gravação leva o que se digitou nesse meio-tempo", async ({
+  app,
+}) => {
+  await app.launch({ documents: [form("requerimento.pdf")], delays: { save_document: 1500 } });
+  await field(app, "nome").fill("Ana");
+  await app.page.keyboard.press("Control+s");
+  await expect.poll(async () => (await app.calls("save_document")).length).toBe(1);
+  await field(app, "nome").fill("Ana da Silva");
+  await app.page.keyboard.press("Control+s");
+  await expect.poll(async () => (await app.calls("save_document")).length).toBe(2);
+  await expect(app.page.getByText(/salvas|foi salvo/), "a segunda ainda está indo").toHaveCount(0);
+  await expect(app.page.getByText("Alterações salvas em requerimento.pdf.")).toBeVisible();
+  await expect(
+    app.tab("requerimento.pdf").getByRole("img", { name: "Alterações não salvas" }),
+  ).toHaveCount(0);
+  expect((await formValues(await sentBytes(app, "save_document"))).nome).toBe("Ana da Silva");
+});
+
 test("uma pergunta que leva a outra: o Esc desiste da última, e o foco volta ao campo", async ({
   app,
 }) => {
@@ -442,4 +484,37 @@ test("fechar a janela pergunta por documento alterado, e cancelar deixa tudo abe
   await expect.poll(async () => (await app.calls("close_window")).length).toBe(1);
   const [saved] = await app.calls("save_document");
   expect(saved?.headers).toEqual({ "document-id": "3" });
+});
+
+test("fechar a janela durante uma gravação diz o que falta gravar", async ({ app }) => {
+  await app.launch({
+    documents: [form("um.pdf")],
+    responses: {
+      close_window: { state: "writing", names: ["anexos na pasta Notas", "copia.pdf"] },
+    },
+  });
+  await app.page.evaluate(() => window.emitFromRust("close-requested", null));
+  const pending = question(app.page, "Ainda há arquivos sendo gravados");
+  await expect(pending.getByText("anexos na pasta Notas, copia.pdf")).toBeVisible();
+  await expect(pending.getByRole("button", { name: "Esperar e fechar" })).toBeFocused();
+  await pending.getByRole("button", { name: "Fechar agora" }).click();
+  await expect
+    .poll(async () => (await app.calls("close_window")).map(({ args }) => args))
+    .toEqual([{ interrupt: false }, { interrupt: true }]);
+});
+
+test("um link para o endereço do próprio app não recarrega a janela", async ({ app, baseURL }) => {
+  const url = `${baseURL}/`;
+  await app.launch({ documents: [linkedForm("convite.pdf", url)] });
+  await field(app, "nome").fill("Ana");
+  let loads = 0;
+  app.page.on("load", () => {
+    loads += 1;
+  });
+  await app.workspace.locator(".linkAnnotation a").click();
+  await expect
+    .poll(async () => (await app.calls("open_external_link")).map((call) => call.args))
+    .toEqual([{ url, label: "" }]);
+  await expect(field(app, "nome")).toHaveValue("Ana");
+  expect(loads, "a janela não foi trocada").toBe(0);
 });

@@ -5,6 +5,7 @@
 // clique não faz nada.
 
 import type { DocumentView } from "./document-view";
+import { isInternalLink } from "./page-link";
 import { commandEntry, type MenuEntry, type MenuPoint, showMenu, toast } from "./ui";
 
 /** O que o menu pede à casca. */
@@ -90,7 +91,7 @@ function linkEntries(link: HTMLAnchorElement): MenuEntry[] {
     icon: "arrow-up-right",
     run: () => link.click(),
   });
-  if (link.origin === window.location.origin) return [follow("Ir para o destino")];
+  if (isInternalLink(link)) return [follow("Ir para o destino")];
   const address = link.protocol === "mailto:" ? link.pathname : link.href;
   return [
     follow("Abrir link"),

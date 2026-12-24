@@ -214,7 +214,7 @@ impl AppState {
         // Os documentos e as abas são lidos com a caixa na mão: o que abrir depois já sai como
         // aviso, e nenhum documento escapa entre as duas formas.
         let mut inbox = self.inbox();
-        let documents = self.document_infos()?;
+        let documents = self.document_infos(self.documents.deliver_all()?)?;
         let (tabs, interrupted) = {
             let mut session = self.session()?;
             session.page_arrived();

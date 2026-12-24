@@ -115,8 +115,16 @@ pub enum Entry {
     Waiting(PathBuf),
 }
 
+/// Um documento, e o quanto a página sabe dele.
+struct Registered {
+    entry: Entry,
+    /// Quantas vezes ele foi entregue à página. O arquivo pedido de novo entrega o documento que
+    /// já existe, e a entrega pode estar a caminho quando a página pede para fechá-lo.
+    deliveries: u32,
+}
+
 /// Os documentos, na ordem dos ids, que é a ordem em que foram pedidos.
-type Registry = BTreeMap<DocumentId, Entry>;
+type Registry = BTreeMap<DocumentId, Registered>;
 
 /// O registro dos documentos abertos.
 #[derive(Default)]
@@ -140,12 +148,8 @@ impl Documents {
     ///
     /// Arquivo que não se lê, maior que [`MAX_DOCUMENT_BYTES`] ou que não é PDF.
     pub fn open_file(&self, id: DocumentId, path: &Path) -> Result<Arc<OpenDocument>, IpcError> {
-        let waiting = find_waiting(&*self.lock()?, path);
-        if let Some(waiting) = waiting {
-            return self.get(waiting);
-        }
         let (file, version) = open_version(path)?;
-        let already_open = find_file(&*self.lock()?, path, &version);
+        let already_open = deliver_open(&mut *self.lock()?, |open| is_file(open, path, &version));
         if let Some(open) = already_open {
             return Ok(open);
         }
@@ -159,7 +163,8 @@ impl Documents {
     /// Trava envenenada.
     pub fn postpone(&self, path: PathBuf) -> Result<DocumentId, IpcError> {
         let id = self.reserve();
-        self.lock()?.insert(id, Entry::Waiting(path));
+        let entry = Entry::Waiting(path);
+        self.lock()?.insert(id, Registered { entry, deliveries: 0 });
         Ok(id)
     }
 
@@ -169,7 +174,7 @@ impl Documents {
         let (file, version) = open_version(path)?;
         let document = Arc::new(checked(read_document(id, path, file, version)?)?);
         let mut entries = self.lock()?;
-        let entry = entries.get_mut(&id).ok_or_else(|| not_open(id))?;
+        let entry = &mut entries.get_mut(&id).ok_or_else(|| not_open(id))?.entry;
         // Outro pedido pode ter chegado primeiro: os dois são do mesmo documento.
         if let Entry::Open(first) = entry {
             return Ok(Arc::clone(first));
@@ -207,27 +212,68 @@ impl Documents {
     /// guardar sob a mesma trava é o que impede dois pedidos simultâneos do mesmo arquivo
     /// de abrirem duas vezes.
     fn register(&self, document: OpenDocument) -> Result<Arc<OpenDocument>, IpcError> {
-        let document = Arc::new(checked(document)?);
+        let mut document = checked(document)?;
         let mut entries = self.lock()?;
-        let existing = match (&document.source, &document.version) {
-            (Source::File(path), Some(version)) => find_file(&entries, path, version),
-            (source, _) => open(&entries).find(|other| other.source == *source).cloned(),
-        };
+        let existing = deliver_open(&mut entries, |open| match (&document.source, &document.version) {
+            (Source::File(path), Some(version)) => is_file(open, path, version),
+            (source, _) => open.source == *source,
+        });
         if let Some(existing) = existing {
             return Ok(existing);
         }
-        entries.insert(document.id, Entry::Open(Arc::clone(&document)));
+        // O arquivo que esperava abre na aba que já é dele.
+        let (id, deliveries) = find_waiting(&entries, &document.source).unwrap_or((document.id, 0));
+        document.id = id;
+        let document = Arc::new(document);
+        let registered = Registered {
+            entry: Entry::Open(Arc::clone(&document)),
+            deliveries: deliveries + 1,
+        };
+        entries.insert(id, registered);
         drop(entries);
         Ok(document)
     }
 
-    /// Os documentos da página, os abertos e os que esperam, na ordem em que foram pedidos.
+    /// Os documentos da página, os abertos e os que esperam, na ordem em que foram pedidos,
+    /// para a página que acabou de subir: das entregas feitas à anterior, nenhuma vale.
     ///
     /// # Errors
     ///
     /// Trava envenenada.
-    pub fn all(&self) -> Result<Vec<(DocumentId, Entry)>, IpcError> {
-        Ok(self.lock()?.iter().map(|(id, entry)| (*id, entry.clone())).collect())
+    pub fn deliver_all(&self) -> Result<Vec<(DocumentId, Entry)>, IpcError> {
+        let deliver = |(id, registered): (&DocumentId, &mut Registered)| {
+            registered.deliveries = 1;
+            (*id, registered.entry.clone())
+        };
+        Ok(self.lock()?.iter_mut().map(deliver).collect())
+    }
+
+    /// Os documentos `ids`, para a página que ainda não os conhece.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn deliver(&self, ids: &[DocumentId]) -> Result<Vec<(DocumentId, Entry)>, IpcError> {
+        let mut entries = self.lock()?;
+        let delivered = ids
+            .iter()
+            .filter_map(|id| {
+                let registered = entries.get_mut(id)?;
+                registered.deliveries += 1;
+                Some((*id, registered.entry.clone()))
+            })
+            .collect();
+        drop(entries);
+        Ok(delivered)
+    }
+
+    /// Os ids dos documentos da página.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn ids(&self) -> Result<Vec<DocumentId>, IpcError> {
+        Ok(self.lock()?.keys().copied().collect())
     }
 
     /// De onde veio o documento `id`; `None` se ele não está aqui.
@@ -236,7 +282,7 @@ impl Documents {
     ///
     /// Trava envenenada.
     pub fn source(&self, id: DocumentId) -> Result<Option<Source>, IpcError> {
-        Ok(self.lock()?.get(&id).map(|entry| match entry {
+        Ok(self.lock()?.get(&id).map(|registered| match &registered.entry {
             Entry::Open(document) => document.source.clone(),
             Entry::Waiting(path) => Source::File(path.clone()),
         }))
@@ -249,7 +295,7 @@ impl Documents {
     /// [`IpcErrorCode::UnknownDocument`] se ele não está aqui, ou a falha de abrir o que
     /// esperava.
     pub fn get(&self, id: DocumentId) -> Result<Arc<OpenDocument>, IpcError> {
-        let entry = self.lock()?.get(&id).cloned();
+        let entry = self.lock()?.get(&id).map(|registered| registered.entry.clone());
         match entry {
             Some(Entry::Open(document)) => Ok(document),
             Some(Entry::Waiting(path)) => self.open_waiting(id, &path),
@@ -276,7 +322,7 @@ impl Documents {
         let bytes = bytes.into();
         // Sob uma trava só: o documento fechado no meio-tempo não pode voltar a existir.
         let mut entries = self.lock()?;
-        let Some(Entry::Open(document)) = entries.get_mut(&id) else {
+        let Some(Entry::Open(document)) = entries.get_mut(&id).map(|registered| &mut registered.entry) else {
             return Err(not_open(id));
         };
         *document = Arc::new(OpenDocument {
@@ -293,13 +339,18 @@ impl Documents {
     }
 
     /// Fecha o documento `id`; os bytes são liberados quando o último comando em curso
-    /// sobre ele termina. Devolve se ele estava aberto.
+    /// sobre ele termina. Devolve se ele foi fechado.
+    ///
+    /// `seen` é quantas entregas dele a página já recebeu. Com uma a caminho, ele fica: quem
+    /// pediu o arquivo de novo no instante em que a aba fechava vai recebê-lo por este id.
     ///
     /// # Errors
     ///
     /// Trava envenenada.
-    pub fn close(&self, id: DocumentId) -> Result<bool, IpcError> {
-        Ok(self.lock()?.remove(&id).is_some())
+    pub fn close(&self, id: DocumentId, seen: u32) -> Result<bool, IpcError> {
+        let mut entries = self.lock()?;
+        let is_on_its_way = entries.get(&id).is_some_and(|registered| registered.deliveries > seen);
+        Ok(!is_on_its_way && entries.remove(&id).is_some())
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Registry>, IpcError> {
@@ -313,29 +364,34 @@ fn not_open(id: DocumentId) -> IpcError {
     IpcError::new(IpcErrorCode::UnknownDocument, format!("document {id} is not open"))
 }
 
-fn open(entries: &Registry) -> impl Iterator<Item = &Arc<OpenDocument>> {
-    entries.values().filter_map(|entry| match entry {
-        Entry::Open(document) => Some(document),
-        Entry::Waiting(_) => None,
-    })
-}
-
-/// O documento que espera pelo arquivo `path`.
-fn find_waiting(entries: &Registry, path: &Path) -> Option<DocumentId> {
-    entries.iter().find_map(|(id, entry)| match entry {
-        Entry::Waiting(waiting) if same_path(waiting, path) => Some(*id),
+/// Entrega outra vez o documento aberto que `is_wanted` reconhece.
+fn deliver_open(entries: &mut Registry, is_wanted: impl Fn(&OpenDocument) -> bool) -> Option<Arc<OpenDocument>> {
+    entries.values_mut().find_map(|registered| match &registered.entry {
+        Entry::Open(document) if is_wanted(document) => {
+            registered.deliveries += 1;
+            Some(Arc::clone(document))
+        }
         _ => None,
     })
 }
 
-/// O documento já aberto do arquivo `path` na versão `version`.
-fn find_file(entries: &Registry, path: &Path, version: &FileVersion) -> Option<Arc<OpenDocument>> {
-    open(entries)
-        .find(|document| match (&document.source, &document.version) {
-            (Source::File(open_path), Some(open_version)) => open_version.is_same(open_path, version, path),
-            _ => false,
-        })
-        .cloned()
+/// O documento que espera pelo arquivo `source`, e quantas vezes ele já foi entregue.
+fn find_waiting(entries: &Registry, source: &Source) -> Option<(DocumentId, u32)> {
+    let Source::File(path) = source else {
+        return None;
+    };
+    entries.iter().find_map(|(id, registered)| match &registered.entry {
+        Entry::Waiting(waiting) if same_path(waiting, path) => Some((*id, registered.deliveries)),
+        _ => None,
+    })
+}
+
+/// Se `document` é o do arquivo `path` na versão `version`.
+fn is_file(document: &OpenDocument, path: &Path, version: &FileVersion) -> bool {
+    match (&document.source, &document.version) {
+        (Source::File(open_path), Some(open_version)) => open_version.is_same(open_path, version, path),
+        _ => false,
+    }
 }
 
 /// Abre o arquivo e vê em que versão ele está.
@@ -427,7 +483,7 @@ mod tests {
         assert_eq!(document.source, Source::File(path));
         assert_eq!(documents.get(document.id)?.size(), 14);
 
-        assert!(documents.close(document.id)?);
+        assert!(documents.close(document.id, 1)?);
         assert_matches!(documents.get(document.id), Err(error) if error.code == IpcErrorCode::UnknownDocument);
         Ok(())
     }
@@ -467,11 +523,36 @@ mod tests {
         fs::write(&path, b"%PDF-1.7 dois, maior")?;
         let newer = documents.open_file(documents.reserve(), &path)?;
         assert_ne!(newer.id, first.id);
-        assert_eq!(documents.all()?.len(), 2);
+        assert_eq!(documents.deliver_all()?.len(), 2);
 
-        documents.close(newer.id)?;
+        documents.close(newer.id, 1)?;
         let reopened = documents.open_file(documents.reserve(), &path)?;
         assert_ne!(reopened.id, newer.id, "o documento fechado não volta");
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_asked_for_while_its_tab_closes_stays_open() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("contrato.pdf");
+        fs::write(&path, b"%PDF-1.7")?;
+        let documents = Documents::default();
+        let first = documents.open_file(documents.reserve(), &path)?.id;
+        // A página fecha a aba sem ter recebido ainda a resposta ao segundo pedido.
+        assert_eq!(documents.open_file(documents.reserve(), &path)?.id, first);
+        assert!(!documents.close(first, 1)?);
+        assert_eq!(
+            documents.get(first)?.name,
+            "contrato.pdf",
+            "a aba que vai nascer o acha"
+        );
+        assert!(documents.close(first, 2)?, "fechada de novo, ele sai");
+
+        // A página que recarrega recebe tudo de uma vez, e conta daí.
+        let second = documents.open_file(documents.reserve(), &path)?.id;
+        documents.open_file(documents.reserve(), &path)?;
+        documents.deliver_all()?;
+        assert!(documents.close(second, 1)?);
         Ok(())
     }
 
@@ -486,7 +567,7 @@ mod tests {
                 scope.spawn(|| documents.open_file(documents.reserve(), &path));
             }
         });
-        assert_eq!(documents.all()?.len(), 1);
+        assert_eq!(documents.deliver_all()?.len(), 1);
         Ok(())
     }
 
@@ -516,8 +597,7 @@ mod tests {
             fs::write(&path, b"%PDF-1.7")?;
             documents.open_file(id, &path)?;
         }
-        let ids: Vec<u64> = documents.all()?.into_iter().map(|(id, _)| id).collect();
-        assert_eq!(ids, [slow, fast]);
+        assert_eq!(documents.ids()?, [slow, fast]);
         Ok(())
     }
 
@@ -535,7 +615,7 @@ mod tests {
         assert_eq!(documents.get(id)?.name, "contrato.pdf");
         let again = documents.open_file(documents.reserve(), &path)?;
         assert_eq!(again.id, id, "o arquivo já tem a aba dele");
-        assert!(documents.close(id)?);
+        assert!(documents.close(id, 1)?);
         assert_matches!(documents.get(id), Err(error) if error.code == IpcErrorCode::UnknownDocument);
         Ok(())
     }
@@ -547,8 +627,11 @@ mod tests {
         fs::write(&path, b"%PDF-1.7")?;
         let documents = Documents::default();
         let id = documents.postpone(path.clone())?;
+        assert_eq!(documents.deliver(&[id])?.len(), 1);
         assert_eq!(documents.open_file(documents.reserve(), &path)?.id, id);
-        assert_eq!(documents.all()?.len(), 1);
+        assert_eq!(documents.ids()?, [id]);
+        assert!(!documents.close(id, 1)?, "a página ainda não recebeu a segunda entrega");
+        assert!(documents.close(id, 2)?);
         Ok(())
     }
 
@@ -566,7 +649,7 @@ mod tests {
                 "o começo continua o do arquivo como foi aberto"
             );
         }
-        documents.close(opened.id)?;
+        documents.close(opened.id, 1)?;
         assert_matches!(
             documents.replace_content(opened.id, b"%PDF-1.4".to_vec(), None),
             Err(error) if error.code == IpcErrorCode::UnknownDocument
@@ -578,7 +661,7 @@ mod tests {
     fn ids_are_never_reused_within_a_session() -> TestResult {
         let documents = Documents::default();
         let first = documents.open_attachment("a.pdf".to_owned(), 0, AttachmentId::new(0), b"%PDF-1.4".to_vec())?;
-        documents.close(first.id)?;
+        documents.close(first.id, 1)?;
         let second = documents.open_attachment("b.pdf".to_owned(), 0, AttachmentId::new(0), b"%PDF-1.4".to_vec())?;
         assert_ne!(
             first.id, second.id,

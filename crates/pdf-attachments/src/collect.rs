@@ -8,13 +8,11 @@
 //! que não leva a lugar nenhum esconde uma parte da lista, e calar isso faria o app afirmar
 //! que o PDF não tem anexos.
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 
-use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
+use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::index::Origin;
-use crate::text::display_text;
 
 /// A profundidade máxima da árvore de nomes. A especificação não fixa uma, e um leitor
 /// recursivo sem teto é o alvo de quem constrói o PDF para estourar a pilha; árvores reais
@@ -27,13 +25,25 @@ const MAX_NAME_TREE_DEPTH: usize = 32;
 const MAX_CITATIONS: usize = 50_000;
 
 /// Uma especificação de arquivo encontrada, com o que o caminho que a encontrou diz dela.
+///
+/// Os textos ficam como referência ao documento: há até [`MAX_CITATIONS`] achados, e uma
+/// cópia por citação custaria muito mais que o arquivo.
 pub struct Found<'a> {
-    pub filespec: Cow<'a, Dictionary>,
+    pub filespec: Filespec<'a>,
     pub origin: Origin,
     /// A chave da árvore de nomes, que é o nome do anexo quando a especificação não tem um.
-    pub tree_key: Option<String>,
+    pub tree_key: Option<&'a Object>,
     /// O `/Contents` da anotação, que é a descrição quando a especificação não tem uma.
-    pub annotation_text: Option<String>,
+    pub annotation_text: Option<&'a Object>,
+}
+
+/// As duas formas da especificação de arquivo (PDF 32000-1 §7.11.2).
+#[derive(Clone, Copy)]
+pub enum Filespec<'a> {
+    /// O dicionário, que pode trazer o arquivo dentro.
+    Dictionary(&'a Dictionary),
+    /// A forma simples: só o texto do caminho, que é sempre de arquivo externo.
+    Path(&'a Object),
 }
 
 /// O que a busca encontrou e o que ela não conseguiu ler.
@@ -125,7 +135,7 @@ impl<'a> Walker<'a> {
                 self.push(Found {
                     filespec,
                     origin: Origin::Document,
-                    tree_key: display_text(self.document, key),
+                    tree_key: Some(key),
                     annotation_text: None,
                 });
             }
@@ -168,10 +178,7 @@ impl<'a> Walker<'a> {
                 filespec,
                 origin,
                 tree_key: None,
-                annotation_text: annotation
-                    .get(b"Contents")
-                    .ok()
-                    .and_then(|text| display_text(self.document, text)),
+                annotation_text: annotation.get(b"Contents").ok(),
             });
         }
         self.push_associated_files(annotation, origin);
@@ -202,12 +209,10 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Uma especificação de arquivo: o dicionário ou, na forma simples (PDF 32000-1
-    /// §7.11.2), só o texto do caminho — que é sempre de arquivo externo.
-    fn filespec(&mut self, object: Option<&'a Object>) -> Option<Cow<'a, Dictionary>> {
+    fn filespec(&mut self, object: Option<&'a Object>) -> Option<Filespec<'a>> {
         match self.resolve(object)?.1 {
-            Object::Dictionary(dict) => Some(Cow::Borrowed(dict)),
-            path @ Object::String(..) => Some(Cow::Owned(dictionary! { "F" => path.clone() })),
+            Object::Dictionary(dict) => Some(Filespec::Dictionary(dict)),
+            path @ Object::String(..) => Some(Filespec::Path(path)),
             _ => {
                 self.report_gap();
                 None

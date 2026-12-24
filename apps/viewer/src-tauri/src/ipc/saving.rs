@@ -9,9 +9,10 @@ use tauri::ipc::{CommandArg, CommandItem, InvokeBody, InvokeError};
 use tauri::{AppHandle, Runtime};
 
 use super::documents::pick_copy_path;
-use super::dto::SavedFile;
+use super::dto::{CloseOutcome, SavedFile};
 use super::{blocking, state_of};
-use crate::documents::DocumentId;
+use crate::closing::Writes;
+use crate::documents::{DocumentId, display_name};
 use crate::error::IpcError;
 use crate::saving;
 
@@ -60,10 +61,14 @@ fn binary_body(body: &InvokeBody) -> Option<Vec<u8>> {
 #[tauri::command]
 pub async fn save_document<R: Runtime>(edited: EditedDocument, app: AppHandle<R>) -> Result<SavedFile, IpcError> {
     blocking(move || {
-        let path = saving::save_original(&state_of(&app).documents, edited.id, edited.bytes)?;
+        let state = state_of(&app);
+        let writing = state.closing.writing(state.documents.get(edited.id)?.name.clone());
+        let path = saving::save_original(&state.documents, edited.id, edited.bytes)?;
+        writing.done();
         log::info!("saved document {}", edited.id);
         Ok(SavedFile {
             path: path.display().to_string(),
+            original: true,
         })
     })
     .await
@@ -76,16 +81,19 @@ pub async fn save_edited_copy<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Option<SavedFile>, IpcError> {
     blocking(move || {
-        let documents = state_of(&app).documents;
-        let document = documents.get(edited.id)?;
+        let state = state_of(&app);
+        let document = state.documents.get(edited.id)?;
         // Antes do seletor: recusar depois de a pessoa escolher o lugar a faria escolher à toa.
         saving::check_edit(&document, &edited.bytes)?;
         let Some(path) = pick_copy_path(&app, &document) else {
             return Ok(None);
         };
-        saving::save_copy(&documents, edited.id, &path, edited.bytes)?;
+        let writing = state.closing.writing(display_name(&path));
+        let original = saving::save_copy(&state.documents, edited.id, &path, edited.bytes)?;
+        writing.done();
         Ok(Some(SavedFile {
             path: path.display().to_string(),
+            original,
         }))
     })
     .await
@@ -119,16 +127,28 @@ pub async fn acknowledge_close<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcE
     .await
 }
 
-/// Fecha a janela, com tudo já salvo ou descartado por escolha da pessoa.
+/// Fecha a janela, com tudo já salvo ou descartado por escolha da pessoa — se nada estiver
+/// sendo gravado, ou se ela quis interromper o que está.
+///
+/// Havendo gravação, espera um instante por ela e devolve como ficou, sem fechar: enquanto se
+/// esperava, a pessoa pode ter alterado mais alguma coisa, e isso é o webview que sabe.
 #[tauri::command]
-pub async fn close_window<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcError> {
+pub async fn close_window<R: Runtime>(interrupt: bool, app: AppHandle<R>) -> Result<CloseOutcome, IpcError> {
     blocking(move || {
-        let Some(window) = crate::window::main(&app) else {
-            return Ok(());
-        };
-        window
-            .destroy()
-            .map_err(|error| IpcError::internal(format!("closing the window: {error}")))
+        if !interrupt {
+            match state_of(&app).closing.settle_writes() {
+                Writes::None => {}
+                Writes::Finished => return Ok(CloseOutcome::Retry),
+                Writes::Failed => return Ok(CloseOutcome::Failed),
+                Writes::Running(names) => return Ok(CloseOutcome::Writing { names }),
+            }
+        }
+        if let Some(window) = crate::window::main(&app) {
+            window
+                .destroy()
+                .map_err(|error| IpcError::internal(format!("closing the window: {error}")))?;
+        }
+        Ok(CloseOutcome::Closed)
     })
     .await
 }

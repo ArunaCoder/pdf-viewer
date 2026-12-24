@@ -96,6 +96,8 @@ export class App {
     () => this.active,
     (view) => this.activate(view),
   );
+  /** Quantas vezes o Rust já entregou cada documento, o que ele confere ao fechar um. */
+  private readonly deliveries = new Map<number, number>();
   private windowTitle = "";
   /** Tira da tela a oferta das abas da última vez. */
   private dismissOffer: (() => void) | null = null;
@@ -194,6 +196,7 @@ export class App {
     receiveSettings(session.settings);
     this.opening.update(session.opening);
     session.failed.forEach(reportFailure);
+    for (const info of session.documents) this.countDelivery(info);
     for (const info of restoredOrder(session.documents, session.tabs)) {
       this.insert(info, this.views.length);
     }
@@ -221,6 +224,7 @@ export class App {
     try {
       const { documents, active } = await restoreTabs(true);
       for (const info of documents) {
+        this.countDelivery(info);
         if (!this.views.some((view) => view.info.id === info.id)) {
           this.insert(info, this.views.length);
         }
@@ -244,6 +248,7 @@ export class App {
 
   /** A aba do documento: a que já existe, se ele já está aberto, ou uma nova. */
   private add(info: DocumentInfo, activate: boolean): void {
+    this.countDelivery(info);
     const open = this.views.find((view) => view.info.id === info.id);
     const tabs = this.views.map((view) => view.info);
     const view = open ?? this.insert(info, insertionIndex(info, tabs));
@@ -267,11 +272,16 @@ export class App {
     });
   }
 
+  private countDelivery({ id }: DocumentInfo): void {
+    this.deliveries.set(id, (this.deliveries.get(id) ?? 0) + 1);
+  }
+
   private insert(info: DocumentInfo, index: number): DocumentView {
     const view = new DocumentView(info, {
       openDocument: (opened) => this.add(opened, true),
       changed: (changed) => this.changed(changed),
       close: (closing) => void this.close(closing),
+      activate: (chosen) => this.activate(chosen),
     });
     this.views.splice(index, 0, view);
     this.stage.append(view.root);
@@ -282,7 +292,7 @@ export class App {
 
   private activate(view: DocumentView | null): void {
     this.active = view;
-    for (const v of this.views) v.root.classList.toggle("active", v === view);
+    for (const v of this.views) v.setShown(v === view);
     this.toolbar.bind(view);
     void view?.load();
     view?.focus();
@@ -305,11 +315,14 @@ export class App {
       void this.refresh();
     }
     // O Rust fica sabendo já, antes de a aba terminar de se desfazer: o mesmo arquivo pedido
-    // de novo tem de abrir, e não voltar para o documento que está saindo. A falha de
-    // liberar os bytes só pesa na memória.
+    // de novo tem de abrir, e não voltar para o documento que está saindo. Se ele já respondeu
+    // com este, a conta das entregas, que é a deste instante, não fecha, e o documento fica
+    // para a aba que vem. A falha de liberar os bytes só pesa na memória.
+    const { id } = view.info;
+    const seen = this.deliveries.get(id) ?? 0;
     const released = view
       .rememberReading()
-      .then(() => closeDocument(view.info.id))
+      .then(() => closeDocument(id, seen))
       .catch(() => undefined);
     await view.destroy();
     await released;
@@ -604,7 +617,7 @@ export class App {
       fitWidth: (view) => view.setScale("page-width"),
       rotateRight: (view) => view.rotate(90),
       rotateLeft: (view) => view.rotate(-90),
-      sidebar: (view) => view.setSidebar(!view.state.sidebarOpen),
+      sidebar: (view) => view.setSidebar(!view.state.sidebarShown),
       attachments: (view) => view.setDrawer(!view.state.drawerOpen),
     };
 

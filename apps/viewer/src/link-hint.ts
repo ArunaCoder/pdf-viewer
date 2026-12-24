@@ -2,6 +2,7 @@
 // texto dele é o autor do documento quem escreve, e pode não ter nada a ver com o destino.
 
 import { clear, el } from "./dom";
+import { isInternalLink } from "./page-link";
 
 /** Liga a dica à janela inteira. */
 export function installLinkHint(): void {
@@ -35,7 +36,7 @@ function addressOf(element: Element | null): string | null {
   const link = element?.closest<HTMLElement>("[data-destination], a[href]");
   if (!link) return null;
   if (!(link instanceof HTMLAnchorElement)) return link.dataset.destination ?? null;
-  return link.origin === window.location.origin ? null : link.href;
+  return isInternalLink(link) ? null : link.href;
 }
 
 /** O endereço, com o site — que é o que diz de quem ele é — em destaque. */

@@ -1,9 +1,12 @@
 // O diálogo de impressão: que páginas, em que folha, e a espera enquanto elas são desenhadas.
 
 import { el } from "./dom";
+import { labelOf, pageName } from "./page-labels";
 import {
+  describePositions,
   isPaperName,
   LOW_RESOLUTION,
+  type Numbering,
   PAPERS,
   type PageParity,
   type PageScope,
@@ -64,12 +67,14 @@ function select(
   return node;
 }
 
-/** O formulário do diálogo; `page` é a página à vista, e `total`, as do documento. */
+/** O formulário do diálogo; os números de página são os da barra. */
 export function optionsForm(
-  { page: currentPage, total }: { page: number; total: number },
+  numbering: Numbering,
   lowOnly: boolean,
   onSubmit: (options: PrintOptions) => void,
 ): { root: HTMLFormElement; focus: () => void } {
+  const { current: currentPage, total, labels } = numbering;
+  const number = (page: number): string => labelOf(labels, page) ?? String(page);
   const all = radio("print-pages", "all", true);
   const current = radio("print-pages", "current", false);
   const range = radio("print-pages", "range", false);
@@ -114,15 +119,14 @@ export function optionsForm(
     const scope: PageScope = range.checked ? "range" : current.checked ? "current" : "all";
     const pages = selectPages(
       { scope, range: rangeInput.value, parity: parity.value as PageParity },
-      currentPage,
-      total,
+      numbering,
     );
     if (pages === null) {
       return {
         message:
           total === 1
-            ? "Este documento só tem a página 1."
-            : `Digite páginas de 1 a ${total}, separadas por vírgula. O hífen marca uma faixa.`,
+            ? `Este documento só tem a página ${number(1)}.`
+            : `Digite páginas de ${number(1)} a ${number(total)}, separadas por vírgula. O hífen marca uma faixa.`,
       };
     }
     if (pages.length === 0) {
@@ -132,12 +136,18 @@ export function optionsForm(
     }
     return { pages };
   };
+  const summaryOf = (pages: number[]): string => {
+    const count = pages.length;
+    if (count === 0) return "";
+    const amount = count === 1 ? "Sai 1 página" : `Saem ${count} páginas`;
+    // Com números do documento, uma parte dele diz também que páginas do arquivo são essas.
+    if (!labels || current.checked || count === total) return `${amount}.`;
+    return `${amount}: ${describePositions(pages)} do arquivo.`;
+  };
   const refresh = (): void => {
     parity.disabled = current.checked;
     const chosen = choice();
-    const count = "pages" in chosen ? chosen.pages.length : 0;
-    summary.textContent =
-      count === 0 ? "" : count === 1 ? "Sai 1 página." : `Saem ${count} páginas.`;
+    summary.textContent = summaryOf("pages" in chosen ? chosen.pages : []);
     problem.textContent = "";
     rangeInput.removeAttribute("aria-invalid");
   };
@@ -181,7 +191,12 @@ export function optionsForm(
       el("fieldset", { class: "print-group" }, [
         el("legend", { text: "Páginas" }),
         option(all, total === 1 ? "Todas (1 página)" : `Todas (${total} páginas)`),
-        option(current, `Página atual (${currentPage})`),
+        option(
+          current,
+          number(currentPage) === String(currentPage)
+            ? `Página atual (${currentPage})`
+            : `Página atual: ${pageName(labels, currentPage, total)}`,
+        ),
         el("div", { class: "print-row" }, [option(range, "Intervalo"), rangeInput]),
         el("label", { class: "print-row" }, [el("span", { text: "Quais delas" }), parity]),
         problem,

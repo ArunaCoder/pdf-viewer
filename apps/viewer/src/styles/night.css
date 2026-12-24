@@ -5,6 +5,12 @@
   filter: invert(0.92) hue-rotate(180deg);
 }
 
+/* Sem o desenho, quem escurece é a própria folha. */
+.workspace.night .pdfViewer .page[data-failure]:not(:has(canvas)) {
+  box-shadow: none;
+  filter: invert(0.92) hue-rotate(180deg);
+}
+
 .workspace.night .pdfViewer .page canvas {
   filter: invert(0.92) hue-rotate(180deg) brightness(0.95) contrast(0.92);
 }

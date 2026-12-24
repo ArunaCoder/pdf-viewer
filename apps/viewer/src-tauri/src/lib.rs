@@ -82,7 +82,8 @@ pub fn run() {
             if matches!(event, RunEvent::Exit) {
                 let state = app.state::<AppState>();
                 state.finish();
-                state.opened_copies.clean(&state.opened_copies.receipts());
+                state.opened_copies.clean(&state.opened_copies.settled_receipts());
+                fs_ops::discard_unfinished();
             }
         }),
         Err(error) => stop(&error),

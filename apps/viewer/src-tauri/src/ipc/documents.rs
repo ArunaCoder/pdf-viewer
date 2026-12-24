@@ -9,7 +9,7 @@ use tauri_plugin_opener::OpenerExt as _;
 
 use super::dto::{DocumentInfo, RecentDto, RecentStateDto, Reopened, SavedFile, Session};
 use super::{blocking, file_dialog, state_of};
-use crate::documents::{DocumentId, OpenDocument, Source};
+use crate::documents::{DocumentId, OpenDocument, Source, display_name};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::links;
 use crate::reading::ReadingView;
@@ -173,14 +173,15 @@ pub async fn restore_tabs<R: Runtime>(accepted: bool, app: AppHandle<R>) -> Resu
     .await
 }
 
-/// Fecha o documento e libera os bytes dele.
+/// Fecha o documento e libera os bytes dele. `seen` é quantas vezes a página já o recebeu
+/// (vide [`crate::documents::Documents::close`]).
 #[tauri::command]
-pub async fn close_document<R: Runtime>(document_id: DocumentId, app: AppHandle<R>) -> Result<(), IpcError> {
+pub async fn close_document<R: Runtime>(document_id: DocumentId, seen: u32, app: AppHandle<R>) -> Result<(), IpcError> {
     blocking(move || {
         let state = state_of(&app);
         state.closing.set_unsaved(document_id, false);
         state.document_closed(document_id)?;
-        if state.documents.close(document_id)? {
+        if state.documents.close(document_id, seen)? {
             log::info!("closed document {document_id}");
         }
         Ok(())
@@ -196,14 +197,17 @@ pub async fn save_document_copy<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Option<SavedFile>, IpcError> {
     blocking(move || {
-        let documents = state_of(&app).documents;
-        let document = documents.get(document_id)?;
+        let state = state_of(&app);
+        let document = state.documents.get(document_id)?;
         let Some(path) = pick_copy_path(&app, &document) else {
             return Ok(None);
         };
-        copy_unchanged(&documents, &document, &path)?;
+        let writing = state.closing.writing(display_name(&path));
+        let original = copy_unchanged(&state.documents, document_id, &path)?;
+        writing.done();
         Ok(Some(SavedFile {
             path: path.display().to_string(),
+            original,
         }))
     })
     .await

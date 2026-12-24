@@ -4,10 +4,12 @@
 // atribuição e acharia a global vazia.
 
 import * as pdfjsLib from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
-(globalThis as typeof globalThis & { pdfjsLib: typeof pdfjsLib }).pdfjsLib = pdfjsLib;
-pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+import { AnnotationLayer } from "./annotation-layer";
+
+Object.assign(globalThis, { pdfjsLib: { ...pdfjsLib, AnnotationLayer } });
+// A cópia do `vite.config.ts`, que não para na primeira página ilegível.
+pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
 
 export const viewerLib = await import("pdfjs-dist/web/pdf_viewer.mjs");
 

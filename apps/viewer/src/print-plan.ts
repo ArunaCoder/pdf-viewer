@@ -2,6 +2,8 @@
 // nela e com que resolução é desenhada. É só conta, sem pdf.js nem DOM; quem desenha e
 // chama a impressora é o `print.ts`.
 
+import { nearest, pagesFromText } from "./page-labels";
+
 export interface Size {
   /** Em pontos do PDF, 72 por polegada, como todas as medidas daqui. */
   width: number;
@@ -9,6 +11,14 @@ export interface Size {
 }
 
 // ── Que páginas ─────────────────────────────────────────────────────────────
+
+/** As páginas do documento e os números que ele lhes dá. */
+export interface Numbering {
+  total: number;
+  /** A página à vista. */
+  current: number;
+  labels: string[] | null;
+}
 
 export type PageScope = "all" | "current" | "range";
 export type PageParity = "both" | "odd" | "even";
@@ -21,44 +31,87 @@ export interface PageChoice {
 }
 
 /**
- * As páginas de um intervalo digitado, como `1-3, 7`, em ordem e sem repetição. Uma ponta
+ * As páginas de um intervalo digitado, como `1-3, 7`, em ordem e sem repetição. Os números são
+ * os do documento, os mesmos da barra, e a posição vale para o que não é número dele. Uma ponta
  * vazia vale o começo ou o fim do documento (`5-`). `null` quando não dá para entender ou
  * quando alguma página não existe.
  */
-export function parsePageRange(text: string, total: number): number[] | null {
+export function parsePageRange(text: string, numbering: Numbering): number[] | null {
   const pages = new Set<number>();
   for (const part of text.split(/[,;]/)) {
     const piece = part.trim();
     if (piece.length === 0) continue;
-    const bounds = parseBounds(piece, total);
+    const bounds = parseBounds(piece, numbering);
     if (bounds === null) return null;
     const [first, last] = bounds;
-    if (first < 1 || last > total || first > last) return null;
     for (let page = first; page <= last; page += 1) pages.add(page);
   }
   return pages.size === 0 ? null : [...pages].sort((a, b) => a - b);
 }
 
-function parseBounds(piece: string, total: number): [first: number, last: number] | null {
-  if (/^\d+$/.test(piece)) return [Number(piece), Number(piece)];
-  const [, from = "", to = ""] = /^(\d*)\s*[-–—]\s*(\d*)$/.exec(piece) ?? [];
-  if (from === "" && to === "") return null;
-  return [from === "" ? 1 : Number(from), to === "" ? total : Number(to)];
+type Bounds = [first: number, last: number];
+
+function parseBounds(piece: string, numbering: Numbering): Bounds | null {
+  const { total, current, labels } = numbering;
+  const pagesOf = (text: string): number[] => nearest(pagesFromText(text, labels, total), current);
+  const [single] = pagesOf(piece);
+  if (single !== undefined) return [single, single];
+  // O rótulo pode ter hífen ("A-1"): a faixa é a do corte que dá duas páginas.
+  for (const { index } of piece.matchAll(/[-–—]/g)) {
+    const from = piece.slice(0, index).trim();
+    const to = piece.slice(index + 1).trim();
+    if (from === "" && to === "") continue;
+    const bounds = pickBounds(from === "" ? [1] : pagesOf(from), to === "" ? [total] : pagesOf(to));
+    if (bounds) return bounds;
+  }
+  return null;
+}
+
+/** Numa numeração que recomeça, a faixa vai do primeiro número ao segundo que vem depois dele. */
+function pickBounds(starts: number[], ends: number[]): Bounds | null {
+  for (const first of starts) {
+    const after = ends.filter((page) => page >= first);
+    if (after.length > 0) return [first, Math.min(...after)];
+  }
+  return null;
 }
 
 /**
  * As páginas que a escolha manda imprimir; vazio quando o intervalo só tem páginas da outra
- * paridade, e `null` quando ele não vale.
+ * paridade, e `null` quando ele não vale. A paridade é a da posição: é ela que decide o que cai
+ * na frente e no verso de uma folha.
  */
-export function selectPages(choice: PageChoice, current: number, total: number): number[] | null {
-  if (choice.scope === "current") return [current];
+export function selectPages(choice: PageChoice, numbering: Numbering): number[] | null {
+  if (choice.scope === "current") return [numbering.current];
   const pages =
     choice.scope === "range"
-      ? parsePageRange(choice.range, total)
-      : Array.from({ length: total }, (_, index) => index + 1);
+      ? parsePageRange(choice.range, numbering)
+      : Array.from({ length: numbering.total }, (_, index) => index + 1);
   if (pages === null || choice.parity === "both") return pages;
   const rest = choice.parity === "odd" ? 1 : 0;
   return pages.filter((page) => page % 2 === rest);
+}
+
+/** Acima disto, enumerar as faixas não ajuda quem lê. */
+const MAX_LISTED = 5;
+
+/**
+ * Que lugar as páginas ocupam no arquivo, em palavras: `a 5ª`, `da 5ª à 7ª e a 9ª`. É o que
+ * esclarece um intervalo digitado com os números do documento.
+ */
+export function describePositions(pages: number[]): string {
+  const [first] = pages;
+  const last = pages.at(-1);
+  if (first === undefined || last === undefined) return "";
+  const runs: Bounds[] = [];
+  for (const page of pages) {
+    const run = runs.at(-1);
+    if (run && page === run[1] + 1) run[1] = page;
+    else runs.push([page, page]);
+  }
+  if (runs.length > MAX_LISTED) return `entre a ${first}ª e a ${last}ª`;
+  const parts = runs.map(([from, to]) => (from === to ? `a ${from}ª` : `da ${from}ª à ${to}ª`));
+  return [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(" e ");
 }
 
 // ── A folha ─────────────────────────────────────────────────────────────────
