@@ -15,6 +15,8 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Muitos anexos de uma vez: filtrar, ordenar, marcar vários e salvar só os marcados. O que pode executar código já aparece marcado na lista.
 - O portfólio PDF abre direto nos arquivos, com as pastas, e o documento abre como ele pede na primeira vez.
 - Propriedades dizem a segurança do documento, as restrições do autor e os padrões que ele diz seguir.
+- A busca mostra a lista das ocorrências na barra lateral, com o trecho em volta e a página de cada uma, e pode diferenciar acentos e destacar só a ocorrência atual.
+- O sumário marca a seção em leitura, abre e fecha todos os níveis de uma vez e se percorre pelo teclado. A barra lateral muda de largura e a lembra.
 - Links mostram para onde levam antes de abrir.
 - Configurações, lista de atalhos e tela Sobre, com o diagnóstico para copiar quando algo dá errado.
 - Voltar e avançar depois de um salto no documento, e os números de página do próprio documento.
