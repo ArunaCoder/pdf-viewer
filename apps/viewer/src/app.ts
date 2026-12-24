@@ -6,8 +6,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { showAbout } from "./about-dialog";
-import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf, shortcutText } from "./commands";
-import { copyText, installContextMenu } from "./context-menu";
+import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf } from "./commands";
+import { installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
@@ -46,7 +46,8 @@ import { changeSettings, receiveSettings } from "./settings";
 import { showSettings } from "./settings-dialog";
 import { comboOf } from "./shortcuts";
 import { showShortcuts } from "./shortcuts-dialog";
-import { cycleIndex, indexAfterClose, insertionIndex, restoredOrder } from "./tab-order";
+import { type TabActions, tabEntries, tabListEntries } from "./tab-menus";
+import { cycleIndex, indexAfterClose, insertionIndex, moveItem, restoredOrder } from "./tab-order";
 import { TabStrip } from "./tab-strip";
 import { currentTheme, watchTheme } from "./theme";
 import { Toolbar, type ToolbarActions } from "./toolbar";
@@ -66,9 +67,17 @@ const APP_NAME = "Violeta PDF";
 export class App {
   private readonly views: DocumentView[] = [];
   private active: DocumentView | null = null;
-  private readonly tabs = new TabStrip({
+  private readonly tabActions: TabActions = {
     activate: (view) => this.activate(view),
     close: (view) => void this.close(view),
+    closeAll: (closing, keep) => void this.closeAll(closing, keep),
+    move: (view, index) => this.move(view, index),
+    showInFolder: (view) => void this.showInFolder(view),
+  };
+  private readonly tabs = new TabStrip({
+    ...this.tabActions,
+    list: (anchor) =>
+      showMenu(anchor, tabListEntries({ views: this.views, active: this.active }, this.tabActions)),
   });
   private readonly stage = el("main", { class: "stage" });
   private readonly welcome = el("div", { class: "welcome" });
@@ -126,6 +135,7 @@ export class App {
             el("span", { class: "brand-name", text: "Violeta" }),
           ]),
           this.tabs.root,
+          this.tabs.listButton,
           button({
             icon: "plus",
             command: "open",
@@ -344,43 +354,18 @@ export class App {
   }
 
   private tabEntries(id: number): MenuEntry[] {
-    const index = this.views.findIndex((view) => view.info.id === id);
-    const view = this.views[index];
+    const view = this.views.find((open) => open.info.id === id);
     if (!view) return [];
-    const { path } = view.info;
-    const others = this.views.filter((other) => other !== view);
-    const right = this.views.slice(index + 1);
-    return [
-      {
-        label: "Fechar",
-        icon: "x",
-        ...(view === this.active ? { shortcut: shortcutText("closeTab") } : {}),
-        run: () => void this.close(view),
-      },
-      {
-        label: "Fechar as outras",
-        disabled: others.length === 0,
-        run: () => void this.closeAll(others, view),
-      },
-      {
-        label: "Fechar as da direita",
-        disabled: right.length === 0,
-        run: () => void this.closeAll(right, view),
-      },
-      { separator: true },
-      {
-        label: "Mostrar na pasta",
-        icon: "folder-open",
-        disabled: path === null,
-        run: () => void this.showInFolder(view),
-      },
-      {
-        label: "Copiar caminho",
-        icon: "copy",
-        disabled: path === null,
-        run: () => void copyText(path ?? "", "Caminho copiado."),
-      },
-    ];
+    return tabEntries(view, { views: this.views, active: this.active }, this.tabActions);
+  }
+
+  /** Leva a aba à posição `index`, ou à ponta mais perto dela. */
+  private move(view: DocumentView, index: number): void {
+    const from = this.views.indexOf(view);
+    if (from < 0) return;
+    moveItem(this.views, from, index);
+    void this.refresh();
+    this.tabs.reveal(view);
   }
 
   // Uma busca em documento longo avisa de um resultado por página.
@@ -585,10 +570,12 @@ export class App {
   }
 
   /** O que cada comando que dispensa documento faz. */
-  private readonly appCommands: Record<CommandsOf<"app">, () => void> = {
+  private readonly appCommands: Record<CommandsOf<"app">, (combo: string) => void> = {
     open: () => this.actions.open(),
     nextTab: () => this.cycle(1),
     previousTab: () => this.cycle(-1),
+    goToTab: (combo) => this.goToTab(Number(combo.at(-1)) - 1),
+    lastTab: () => this.goToTab(this.views.length - 1),
     nextArea: () => focusNextArea(this.mount, 1),
     previousArea: () => focusNextArea(this.mount, -1),
     fullscreen: () => this.actions.toggleFullscreen(),
@@ -604,6 +591,8 @@ export class App {
       print: () => this.actions.print(),
       properties: (view) => void view.properties(),
       closeTab: (view) => void this.close(view),
+      moveTabLeft: (view) => this.move(view, this.views.indexOf(view) - 1),
+      moveTabRight: (view) => this.move(view, this.views.indexOf(view) + 1),
       goToPage: () => this.toolbar.focusPage(),
       back: (view) => view.goBack(),
       forward: (view) => view.goForward(),
@@ -656,12 +645,13 @@ export class App {
       // Mesmo quando não há o que fazer, a tecla não chega ao navegador: ele imprimiria,
       // buscaria ou ampliaria a interface do app no lugar do documento.
       event.preventDefault();
-      if (!hasLayer()) this.run(id);
+      if (!hasLayer()) this.run(id, combo);
     }
   }
 
-  private run(id: CommandsOf<"app" | "document">): void {
-    if (isCommandOf(id, "app")) this.appCommands[id]();
+  /** `combo` é a tecla que o acionou: a das abas por número diz qual delas. */
+  private run(id: CommandsOf<"app" | "document">, combo = ""): void {
+    if (isCommandOf(id, "app")) this.appCommands[id](combo);
     else if (this.active) this.documentCommands[id](this.active);
   }
 
@@ -691,7 +681,13 @@ export class App {
   private cycle(delta: number): void {
     if (this.views.length === 0) return;
     const index = this.active ? this.views.indexOf(this.active) : 0;
-    this.activate(this.views[cycleIndex(index, this.views.length, delta)] ?? null);
+    this.goToTab(cycleIndex(index, this.views.length, delta));
+  }
+
+  /** Mostra a aba da posição `index`, se houver uma lá. */
+  private goToTab(index: number): void {
+    const view = this.views[index];
+    if (view && view !== this.active) this.activate(view);
   }
 }
 

@@ -25,6 +25,23 @@ export const COMMANDS = {
   closeTab: { label: "Fechar aba", scope: "document", keys: ["ctrl+w", "ctrl+f4"] },
   nextTab: { label: "Próxima aba", scope: "app", keys: ["ctrl+tab", "ctrl+pagedown"] },
   previousTab: { label: "Aba anterior", scope: "app", keys: ["ctrl+shift+tab", "ctrl+pageup"] },
+  // Com Ctrl, os números já são do zoom, como nos outros leitores de PDF.
+  goToTab: {
+    label: "Ir para a aba de número",
+    scope: "app",
+    keys: ["alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8"],
+  },
+  lastTab: { label: "Ir para a última aba", scope: "app", keys: ["alt+9"] },
+  moveTabLeft: {
+    label: "Mover a aba para a esquerda",
+    scope: "document",
+    keys: ["ctrl+shift+pageup"],
+  },
+  moveTabRight: {
+    label: "Mover a aba para a direita",
+    scope: "document",
+    keys: ["ctrl+shift+pagedown"],
+  },
 
   goToPage: { label: "Ir para a página", scope: "document", keys: ["ctrl+g"] },
   back: { label: "Voltar", scope: "document", keys: ["alt+arrowleft", "browserback"] },

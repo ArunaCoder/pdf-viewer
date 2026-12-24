@@ -27,6 +27,8 @@ export interface FakeDocument {
   signatures?: Signature[];
   /** Documento que veio de um anexo, sem arquivo próprio em disco. */
   fromAttachment?: boolean;
+  /** A pasta do arquivo; sem ela, a dos documentos. */
+  folder?: string;
   /** Ainda não abriu quando a página sobe; chega com `deliver`. */
   later?: boolean;
   /** Aba da última vez, que o Rust ainda não leu do disco. */
@@ -314,11 +316,11 @@ export class ViewerApp {
     delays = {},
     waitForPage = documents.some(({ later, waiting }) => !later && !(interrupted && waiting)),
   }: LaunchOptions = {}): Promise<void> {
-    this.infos = documents.map(({ name, bytes, fromAttachment, waiting, view }, index) => ({
+    this.infos = documents.map(({ name, bytes, fromAttachment, folder, waiting, view }, index) => ({
       id: index + 1,
       name,
       size: waiting ? null : bytes.length,
-      path: fromAttachment ? null : `C:\\Documentos\\${name}`,
+      path: fromAttachment ? null : `${folder ?? "C:\\Documentos"}\\${name}`,
       parentId: fromAttachment ? 0 : null,
       view: view ?? null,
     }));

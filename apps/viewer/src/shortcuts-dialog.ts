@@ -7,7 +7,10 @@ import { button, modal } from "./ui";
 
 export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: CommandId[]]> = [
   ["Arquivo", ["open", "save", "saveCopy", "print", "properties"]],
-  ["Abas", ["nextTab", "previousTab", "closeTab"]],
+  [
+    "Abas",
+    ["nextTab", "previousTab", "goToTab", "lastTab", "moveTabLeft", "moveTabRight", "closeTab"],
+  ],
   ["Páginas", ["goToPage", "nextPage", "previousPage", "firstPage", "lastPage", "back", "forward"]],
   [
     "Leitura",
@@ -27,6 +30,8 @@ const MOUSE: ReadonlyArray<readonly [action: string, gestures: string[]]> = [
   ["Aumentar e diminuir o zoom", ["Ctrl + roda"]],
   ["Voltar e avançar", ["Botões laterais"]],
   ["Fechar uma aba", ["Botão do meio na aba"]],
+  ["Mudar uma aba de lugar", ["Arrastar a aba"]],
+  ["Rolar as abas", ["Roda sobre elas"]],
 ];
 
 /** Combinações que não dizem nada a quem lê: outras formas de o teclado contar o `Ctrl +`, e
@@ -38,8 +43,12 @@ const UNLISTED: ReadonlySet<string> = new Set([
   "browserforward",
 ]);
 
+/** Acima disto, as teclas de um comando são uma sequência, e bastam a primeira e a última. */
+const MAX_LISTED = 3;
+
 function shortcutsOf(id: CommandId): string[] {
-  return COMMANDS[id].keys.filter((combo) => !UNLISTED.has(combo)).map(comboText);
+  const names = COMMANDS[id].keys.filter((combo) => !UNLISTED.has(combo)).map(comboText);
+  return names.length > MAX_LISTED ? [`${names[0]} a ${names.at(-1)}`] : names;
 }
 
 export function showShortcuts(): void {
