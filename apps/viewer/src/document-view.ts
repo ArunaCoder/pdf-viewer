@@ -4,6 +4,7 @@
 // a senha que o usuário dá ao pdf.js é repassada ao Rust quando o painel pede a lista.
 
 import { AttachmentsPanel } from "./attachments";
+import { copyDocumentText } from "./copy";
 import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
@@ -373,6 +374,11 @@ export class DocumentView {
 
   clearFind(): void {
     this.search.clear();
+  }
+
+  /** Copia o texto do documento inteiro, inclusive o das páginas ainda não desenhadas. */
+  async copyAll(): Promise<void> {
+    if (this.pdf) await copyDocumentText(this.pdf, this.root);
   }
 
   setSidebar(open: boolean): void {

@@ -5,6 +5,7 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { limitCopyTo } from "./copy";
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
 import { oncePerFrame } from "./frame";
@@ -102,6 +103,7 @@ export class App {
     this.stage.append(this.welcome);
     window.addEventListener("keydown", (event) => this.onKey(event));
     window.addEventListener("mouseup", (event) => this.onMouseUp(event));
+    limitCopyTo(() => this.active);
     await this.listenForDrops();
     await onDocumentsOpened((outcome) => this.receive(outcome));
     this.receive(await takePendingDocuments());
