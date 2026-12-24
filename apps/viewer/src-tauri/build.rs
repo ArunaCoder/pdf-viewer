@@ -44,6 +44,8 @@ const COMMANDS: &[&str] = &[
     "update_settings",
     "open_default_apps",
     "about",
+    "recent_log",
+    "show_log_folder",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

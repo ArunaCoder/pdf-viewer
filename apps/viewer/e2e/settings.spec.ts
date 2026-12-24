@@ -158,18 +158,20 @@ test("a lista de atalhos abre sem documento, com o F1 e pelo menu", async ({ app
   await expect(dialog).toBeVisible();
 });
 
-test("a tela Sobre mostra as versões, copia-as e abre as licenças", async ({ app }) => {
+test("a tela Sobre mostra as versões, copia o diagnóstico e abre as licenças", async ({ app }) => {
   await app.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await app.launch();
   const { page } = app;
   await openMenuItem(app, "Sobre o Violeta PDF");
   const dialog = page.getByRole("dialog", { name: "Violeta PDF" });
   await expect(dialog).toContainText("147.0.1");
-  await dialog.getByRole("button", { name: "Copiar versões" }).click();
+  await dialog.getByRole("button", { name: "Copiar diagnóstico" }).click();
   await expect(page.locator(".toast-success")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
-    /^Violeta PDF: 0\.1\.0\nWebView2: 147\.0\.1\nSistema: Windows 11\npdf\.js: \d+\.\d+\.\d+$/,
+    /^Violeta PDF: 0\.1\.0\nWebView2: 147\.0\.1\nSistema: Windows 11\npdf\.js: \d+\.\d+\.\d+\n\nÚltimos registros:\n\[INFO\] violeta-pdf 0\.1\.0\n\[WARN\] simulated$/,
   );
+  await dialog.getByRole("button", { name: "Abrir pasta de logs" }).click();
+  await expect.poll(async () => (await app.calls("show_log_folder")).length).toBe(1);
   await dialog.getByRole("button", { name: "Licenças" }).click();
   await expect(page.getByRole("dialog", { name: "Licenças" })).toContainText("Apache License 2.0");
 });

@@ -164,6 +164,8 @@ function installFakeRust(setup: MockSetup): void {
     },
     open_default_apps: () => null,
     about: () => ({ version: "0.1.0", webview: "147.0.1", system: "Windows 11" }),
+    recent_log: () => "[INFO] violeta-pdf 0.1.0\n[WARN] simulated",
+    show_log_folder: () => null,
     recent_documents: () => recent.map(({ id, name, folder }) => ({ id, name, folder })),
     recent_state: ({ recentId }) => recent.find(({ id }) => id === recentId)?.state ?? "available",
     open_recent: ({ recentId }) => {

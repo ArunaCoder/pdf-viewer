@@ -42,6 +42,8 @@
     "allow-list-signatures",
     "allow-update-settings",
     "allow-open-default-apps",
-    "allow-about"
+    "allow-about",
+    "allow-recent-log",
+    "allow-show-log-folder"
   ]
 }

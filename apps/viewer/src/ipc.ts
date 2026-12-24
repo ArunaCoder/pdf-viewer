@@ -426,6 +426,11 @@ export const openDefaultApps = (): Promise<void> => call("open_default_apps");
 
 export const about = (): Promise<AboutInfo> => call("about");
 
+/** O fim do log, já sem nomes nem caminhos de arquivo. */
+export const recentLog = (): Promise<string> => call("recent_log");
+
+export const showLogFolder = (): Promise<void> => call("show_log_folder");
+
 export const recentDocuments = (): Promise<RecentEntry[]> => call("recent_documents");
 
 export const recentState = (recentId: number): Promise<RecentState> =>

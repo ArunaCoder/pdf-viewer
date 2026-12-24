@@ -14,6 +14,25 @@ pub fn system() -> String {
     std::env::consts::OS.to_owned()
 }
 
+/// O mesmo na forma do log, com o número que o próprio Windows se dá.
+#[cfg(windows)]
+pub fn system_version() -> String {
+    let version = windows_version::OsVersion::current();
+    format!(
+        "windows {}.{}.{}.{}",
+        version.major,
+        version.minor,
+        version.build,
+        windows_version::revision()
+    )
+}
+
+/// O mesmo na forma do log.
+#[cfg(not(windows))]
+pub fn system_version() -> String {
+    std::env::consts::OS.to_owned()
+}
+
 /// O nome que a pessoa conhece: o Windows 11 ainda se declara 10, e o que os separa é a
 /// compilação.
 #[cfg_attr(not(windows), cfg(test))]

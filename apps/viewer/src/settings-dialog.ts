@@ -103,8 +103,11 @@ function defaultReaderSection(): HTMLElement {
   const open = async (): Promise<void> => {
     try {
       await openDefaultApps();
-    } catch (error) {
-      toast("error", toFailure(error).message);
+    } catch {
+      toast(
+        "error",
+        "O Windows não abriu a tela dele. Ela fica em Configurações, Aplicativos, Aplicativos padrão.",
+      );
     }
   };
   return section("Leitor padrão", null, [

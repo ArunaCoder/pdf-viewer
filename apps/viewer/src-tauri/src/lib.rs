@@ -21,6 +21,7 @@
 mod about;
 mod closing;
 mod default_app;
+mod diagnostics;
 mod documents;
 mod error;
 mod failure;
@@ -119,6 +120,7 @@ fn state_plugin<R: Runtime>() -> TauriPlugin<R> {
 }
 
 fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
+    logger::log_versions(app.handle());
     let state = app.state::<AppState>().inner().clone();
     clean_leftovers(&state);
     // Antes dos arquivos pedidos agora, que ficam depois das abas da última vez.

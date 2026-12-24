@@ -71,6 +71,8 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         app::update_settings,
         app::open_default_apps,
         app::about,
+        app::recent_log,
+        app::show_log_folder,
     ]
 }
 
