@@ -4,7 +4,18 @@
   margin-top: var(--space-5);
 }
 
+.about-support {
+  margin-top: var(--space-5);
+}
+
+.about-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .settings-section > h3,
+.about-support > h3,
 .shortcuts h3 {
   margin: 0 0 var(--space-2);
   color: var(--accent-text);

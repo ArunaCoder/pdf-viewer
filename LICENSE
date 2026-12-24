@@ -1,0 +1,22 @@
+VIOLETA PDF — LICENÇA
+
+Copyright © 2026 Violeta. Todos os direitos reservados.
+
+1. O que esta licença alcança. O código-fonte, a documentação, os ícones e a marca
+   feitos para o Violeta PDF, e o programa montado a partir deles.
+
+2. O que é permitido. Ler o código neste repositório, e instalar e usar o programa
+   que o Violeta distribuir, para uso próprio ou no trabalho, sem custo.
+
+3. O que depende de autorização escrita. Copiar, modificar, redistribuir, vender ou
+   incorporar em outro produto, no todo ou em parte. O repositório ser público não é
+   uma autorização para isso.
+
+4. Software de terceiros. O Violeta PDF traz partes feitas por outros autores, sob as
+   licenças deles, que continuam valendo por inteiro: nada aqui as restringe. A lista,
+   com o texto de cada uma, está em apps/viewer/public/licenses.txt, no arquivo
+   licencas-de-terceiros.txt instalado com o programa e na tela Sobre, em Licenças.
+
+5. Sem garantia. O programa é fornecido no estado em que se encontra, sem garantia de
+   nenhum tipo, no limite do que a lei permite. O Violeta não responde por perda de
+   dados ou outro dano que decorra do uso dele.

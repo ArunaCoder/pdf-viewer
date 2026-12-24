@@ -1,0 +1,119 @@
+# O lançamento de uma versão, disparado pela etiqueta `v<versão>`: passa o portão, monta e prova
+# o instalador e o deixa num lançamento em rascunho, que só quem cuida do repositório vê. Quem
+# publica é uma pessoa. O passo a passo está em `docs/lancamento.md`.
+#
+# Os segredos moram no ambiente `release` e chegam só aos passos que os usam. Sem os da
+# assinatura, o lançamento sai do mesmo jeito, sem ela.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_DENY_VERSION: 0.22.3
+
+jobs:
+  draft:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    environment: release
+    permissions:
+      # Para criar o rascunho.
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      HAS_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      HAS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Sem cache: o que se publica é montado do zero.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # O token deste trabalho escreve no repositório, e não fica ao alcance dos outros passos.
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Conferir a etiqueta
+        run: |
+          git merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::A etiqueta não está na main."; exit 1; }
+          node apps/viewer/scripts/release.ts check "$TAG"
+      - name: Ferramentas
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo install cargo-deny --locked --version "$CARGO_DENY_VERSION"
+          npm ci
+          npm --prefix apps/viewer ci
+      - name: Portão
+        run: npm run gate
+      - name: Certificado
+        if: env.HAS_CERTIFICATE == 'true'
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Join-Path $env:RUNNER_TEMP 'certificado.pfx'
+          [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:CERTIFICATE))
+          $password = ConvertTo-SecureString $env:CERTIFICATE_PASSWORD -AsPlainText -Force
+          $certificate = Import-PfxCertificate $file -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $file
+          $windows = @{
+            certificateThumbprint = $certificate.Thumbprint
+            digestAlgorithm       = 'sha256'
+            timestampUrl          = 'http://timestamp.digicert.com'
+          }
+          @{ bundle = @{ windows = $windows } } | ConvertTo-Json -Depth 4 |
+            Set-Content (Join-Path $env:RUNNER_TEMP 'certificado.json')
+      - name: Montar
+        run: |
+          options=()
+          if [ "$HAS_CERTIFICATE" = true ]; then
+            options=(--config "$RUNNER_TEMP/certificado.json")
+          fi
+          npm run app:build -- "${options[@]}"
+          node apps/viewer/scripts/release.ts pack target/release/bundle/nsis/*-setup.exe release
+      - name: Conferir a assinatura do Windows
+        if: env.HAS_CERTIFICATE == 'true'
+        shell: pwsh
+        run: |
+          foreach ($file in (Get-Item release\*.exe), (Get-Item target\release\violeta-pdf.exe)) {
+            $signature = Get-AuthenticodeSignature $file
+            if ($signature.Status -ne 'Valid') { throw "$($file.Name): $($signature.StatusMessage)" }
+          }
+      - name: Instalar, abrir, reinstalar e desinstalar
+        timeout-minutes: 15
+        run: node apps/viewer/scripts/installer-test.ts release/*-setup.exe target/release/nsis/x64
+      # Depois da assinatura do Windows, que muda o arquivo, e fora da montagem, para a chave não
+      # estar no ambiente do que roda nela.
+      - name: Assinar para a atualização automática
+        if: env.HAS_PRIVATE_KEY == 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # O npm roda em `apps/viewer`.
+          npm --prefix apps/viewer run tauri -- signer sign --app-version "${TAG#v}" \
+            "../../$(ls release/*-setup.exe)"
+          node apps/viewer/scripts/release.ts manifest release
+      - name: Rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node apps/viewer/scripts/release.ts notes > "$RUNNER_TEMP/notas.md"
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Violeta PDF ${TAG#v}" --notes-file "$RUNNER_TEMP/notas.md"

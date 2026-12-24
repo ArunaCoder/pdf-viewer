@@ -31,6 +31,7 @@
 *.gif binary
 *.webp binary
 *.ico binary
+*.bmp binary
 *.pdf binary
 *.eot binary
 *.ttf binary

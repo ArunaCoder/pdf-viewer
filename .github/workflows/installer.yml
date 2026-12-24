@@ -1,0 +1,70 @@
+# O instalador posto à prova onde ele anda: montado, instalado em silêncio, usado para abrir um
+# PDF, reinstalado por cima e desinstalado. Fica fora do portão porque monta a versão final do
+# app, que leva minutos, e só muda de resultado quando algo do instalador muda.
+#
+# O instalador não sai daqui: publicar é um ato à parte, do lançamento.
+name: installer
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/installer.yml
+      - apps/viewer/scripts/installer-test.ts
+      - apps/viewer/src-tauri/build.rs
+      - apps/viewer/src-tauri/icons/**
+      - apps/viewer/src-tauri/installer/**
+      - apps/viewer/src-tauri/src/logger.rs
+      - apps/viewer/src-tauri/tauri.conf.json
+      - Cargo.toml
+      - Cargo.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/viewer/package-lock.json
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: installer-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: installer-${{ runner.os }}-
+      - name: Ferramentas
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          npm ci
+          npm --prefix apps/viewer ci
+      - name: Montar
+        run: |
+          rm -rf target/release/bundle
+          npm run app:build
+      - name: Instalar, abrir, reinstalar e desinstalar
+        timeout-minutes: 15
+        run: node apps/viewer/scripts/installer-test.ts target/release/bundle/nsis/*-setup.exe target/release/nsis/x64
+      - name: Log do programa
+        if: failure()
+        run: cat "$LOCALAPPDATA/com.violeta.pdfviewer/logs/viewer.log" || true

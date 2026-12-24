@@ -36,4 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
     spreadMode: "none",
     zoom: "auto",
   },
+  updates: {
+    check: true,
+  },
 };

@@ -235,7 +235,7 @@ export async function showProperties(
   }
 }
 
-type Row = [label: string, value: string | null];
+type Row = readonly [label: string, value: string | null];
 
 async function documentRows(pdf: PDFDocumentProxy): Promise<Row[]> {
   const [{ info }, firstPage] = await Promise.all([pdf.getMetadata(), pdf.getPage(1)]);

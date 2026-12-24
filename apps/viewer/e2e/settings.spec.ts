@@ -123,6 +123,16 @@ test("o tema guardado por uma versão antiga passa às preferências, uma vez s�
   expect(await app.calls("update_settings"), "na partida seguinte, nada a trazer").toEqual([]);
 });
 
+test("Tornar padrão abre a tela do Windows, e a falha em abri-la aparece", async ({ app }) => {
+  await app.launch({ failures: { open_default_apps: "io" } });
+  await expect(appMenu(app)).toBeVisible();
+  await app.page.keyboard.press("Control+,");
+  const dialog = app.page.getByRole("dialog", { name: "Configurações" });
+  await dialog.getByRole("button", { name: "Tornar padrão" }).click();
+  await expect(app.page.locator(".toast-error")).toBeVisible();
+  expect(await app.calls("open_default_apps")).toHaveLength(1);
+});
+
 test("o aviso de anexos pode ser desligado", async ({ app }) => {
   const attached = listing({ attachments: [attachment()] });
   await app.launch({
@@ -148,20 +158,31 @@ test("a lista de atalhos abre sem documento, com o F1 e pelo menu", async ({ app
   await expect(dialog).toBeVisible();
 });
 
-test("a tela Sobre mostra as versões, copia-as e abre as licenças", async ({ app }) => {
+test("a tela Sobre mostra as versões, copia o diagnóstico e abre as licenças", async ({ app }) => {
   await app.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await app.launch();
   const { page } = app;
   await openMenuItem(app, "Sobre o Violeta PDF");
   const dialog = page.getByRole("dialog", { name: "Violeta PDF" });
   await expect(dialog).toContainText("147.0.1");
-  await dialog.getByRole("button", { name: "Copiar versões" }).click();
+  await dialog.getByRole("button", { name: "Copiar diagnóstico" }).click();
   await expect(page.locator(".toast-success")).toBeVisible();
   expect(await app.clipboard()).toMatch(
-    /^Violeta PDF: 0\.1\.0\nWebView2: 147\.0\.1\nSistema: Windows 11\npdf\.js: \d+\.\d+\.\d+$/,
+    /^Violeta PDF: 0\.1\.0\nWebView2: 147\.0\.1\nSistema: Windows 11\npdf\.js: \d+\.\d+\.\d+\n\nÚltimos registros:\n\[INFO\] violeta-pdf 0\.1\.0\n\[WARN\] simulated$/,
   );
+  await dialog.getByRole("button", { name: "Abrir pasta de logs" }).click();
+  await expect.poll(async () => (await app.calls("show_log_folder")).length).toBe(1);
   await dialog.getByRole("button", { name: "Licenças" }).click();
   await expect(page.getByRole("dialog", { name: "Licenças" })).toContainText("Apache License 2.0");
+});
+
+test("a cópia alterada do pdf.js diz que foi alterada", async ({ app }) => {
+  await app.launch();
+  const worker = await app.page.evaluate(async () => {
+    const response = await fetch("/pdfjs/pdf.worker.min.mjs");
+    return response.text();
+  });
+  expect(worker.slice(0, 60)).toContain("This file was modified by Violeta PDF");
 });
 
 test("na janela mínima, as telas cabem e rolam só para baixo", async ({ app }) => {

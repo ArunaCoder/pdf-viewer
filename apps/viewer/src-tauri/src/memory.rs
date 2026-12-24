@@ -2,7 +2,8 @@
 //! foi deixado, os marcadores que a pessoa pôs neles e as abas que estavam abertas.
 //!
 //! Três preferências mandam nisto, e a régua é uma só: o que está desligado não se guarda, e
-//! desligar apaga o que havia. Nada aqui segura a leitura: a falha de gravar vai para o log —
+//! desligar apaga o que havia. A exceção são as abas durante uma atualização do app
+//! ([`AppState::leave_for_update`]). Nada aqui segura a leitura: a falha de gravar vai para o log —
 //! menos a dos marcadores, que a pessoa fez de propósito e precisa saber que perdeu.
 
 use std::collections::HashSet;
@@ -113,17 +114,19 @@ impl AppState {
         }
     }
 
-    /// Reabre as abas da última vez, se ela terminou bem e a pessoa quer isso. Os documentos
-    /// ficam à espera: cada um só é lido do disco quando a aba dele é escolhida.
+    /// Reabre as abas da última vez, se ela terminou bem e a pessoa quer isso, ou se foi uma
+    /// atualização que fechou o app. Os documentos ficam à espera: cada um só é lido do disco
+    /// quando a aba dele é escolhida.
     ///
     /// # Errors
     ///
     /// Trava envenenada.
     pub fn begin_session(&self) -> Result<(), IpcError> {
-        if !self.current_settings()?.privacy.restores_tabs() {
-            return Ok(());
-        }
-        let last = self.session()?.begin();
+        let last = match self.updates.take_tabs() {
+            Some(tabs) => Some(tabs),
+            None if self.current_settings()?.privacy.restores_tabs() => self.session()?.begin(),
+            None => None,
+        };
         if let Some(last) = last {
             let tabs = self.postpone(last)?;
             self.session()?.set_current(tabs);
@@ -188,17 +191,7 @@ impl AppState {
             return Ok(());
         }
         let tabs = self.session()?.current().clone();
-        let mut paths = Vec::new();
-        let mut active = None;
-        for id in tabs.order {
-            let Some(path) = self.remembered_path(id)? else {
-                continue;
-            };
-            if tabs.active == Some(id) {
-                active = Some(paths.len());
-            }
-            paths.push(path);
-        }
+        let StoredTabs { paths, active, .. } = stored(tabs, |id| self.remembered_path(id))?;
         log_failure("the open tabs", self.session()?.store(paths, active));
         Ok(())
     }
@@ -285,8 +278,40 @@ impl AppState {
         Ok(())
     }
 
-    /// O app está fechando: grava o que esperava por isso.
-    pub fn finish(&self) {
+    /// O app está fechando: grava o que esperava por isso e apaga as cópias de anexo que já não
+    /// têm uso.
+    pub fn leave(&self) {
+        self.finish();
+        self.opened_copies.clean(&self.opened_copies.settled_receipts());
+    }
+
+    /// O app está fechando para se atualizar, e volta em seguida.
+    ///
+    /// Vão todas as abas, mesmo com as preferências que as fariam ser esquecidas: quem fecha é
+    /// a atualização, e não a pessoa. O arquivo delas some assim que o app volta.
+    pub fn leave_for_update(&self) {
+        match self.tabs_to_keep() {
+            Ok(tabs) => log_failure("the tabs to reopen after the update", self.updates.keep_tabs(&tabs)),
+            Err(error) => log::warn!("could not list the tabs to reopen after the update: {error}"),
+        }
+        self.leave();
+    }
+
+    fn tabs_to_keep(&self) -> Result<StoredTabs, IpcError> {
+        let tabs = self.session()?.current().clone();
+        stored(tabs, |id| self.file_of(id))
+    }
+
+    /// O app ia fechar para se atualizar, e não fechou.
+    pub fn stay_open(&self) {
+        self.updates.forget_tabs();
+        // De novo como as de um app aberto, que ainda pode cair.
+        if let Err(error) = self.store_tabs() {
+            log::warn!("could not store the open tabs: {error}");
+        }
+    }
+
+    fn finish(&self) {
         if let Ok(mut recent) = self.recent() {
             log_failure("the reading positions", recent.flush());
         }
@@ -303,6 +328,11 @@ impl AppState {
         if self.forgotten()?.contains(&id) {
             return Ok(None);
         }
+        self.file_of(id)
+    }
+
+    /// O arquivo do documento `id`, se ele tem um que continua lá depois de o app fechar.
+    fn file_of(&self, id: DocumentId) -> Result<Option<PathBuf>, IpcError> {
         Ok(match self.documents.source(id)? {
             // A cópia de um anexo aberta no programa padrão, quando ele é o próprio Violeta: o
             // arquivo é apagado ao fechar.
@@ -314,6 +344,25 @@ impl AppState {
     pub(crate) fn current_settings(&self) -> Result<Settings, IpcError> {
         Ok(self.settings()?.current().clone())
     }
+}
+
+/// As abas `tabs` como vão ao disco: as que `path_of` diz que têm arquivo.
+fn stored(
+    tabs: Tabs,
+    path_of: impl Fn(DocumentId) -> Result<Option<PathBuf>, IpcError>,
+) -> Result<StoredTabs, IpcError> {
+    let mut paths = Vec::new();
+    let mut active = None;
+    for id in tabs.order {
+        let Some(path) = path_of(id)? else {
+            continue;
+        };
+        if tabs.active == Some(id) {
+            active = Some(paths.len());
+        }
+        paths.push(path);
+    }
+    Ok(StoredTabs::new(paths, active))
 }
 
 fn log_failure(what: &str, saved: io::Result<()>) {
@@ -455,6 +504,47 @@ mod tests {
         assert_eq!(reopened.active, reopened.documents.first().map(|info| info.id));
         assert_eq!(names(&second)?, ["a.pdf"]);
         assert_eq!(second.start_session()?.interrupted, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn an_update_brings_the_tabs_back_once_whatever_the_settings() -> TestResult {
+        for name in ["rememberDocuments", "restoreTabs"] {
+            let app = Installed::new()?;
+            let first = app.start()?;
+            first.update_settings(&privacy(name, false)?)?;
+            let (a, b) = (app.open(&first, "a.pdf")?, app.open(&first, "b.pdf")?);
+            first.set_tabs(tabs(&[b, a], a))?;
+            first.leave_for_update();
+
+            let second = app.start()?;
+            let session = second.start_session()?;
+            assert_eq!(names(&second)?, ["b.pdf", "a.pdf"], "com {name} desligado");
+            assert_eq!(session.tabs.active, session.documents.get(1).map(|info| info.id));
+            assert!(!app.dir.path().join("config/update-tabs.json").exists());
+            second.leave();
+            assert_eq!(names(&app.start()?)?, Vec::<String>::new(), "só da vez da atualização");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_update_that_did_not_start_leaves_the_session_as_it_was() -> TestResult {
+        let app = Installed::new()?;
+        let first = app.start()?;
+        let a = app.open(&first, "a.pdf")?;
+        first.set_tabs(tabs(&[a], a))?;
+        first.leave_for_update();
+        first.stay_open();
+        drop(first);
+
+        let second = app.start()?;
+        let session = second.start_session()?;
+        assert_eq!(
+            (session.documents.len(), session.interrupted),
+            (0, 1),
+            "o app continuou aberto e caiu depois: as abas são só oferecidas"
+        );
         Ok(())
     }
 
