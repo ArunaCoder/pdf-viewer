@@ -78,6 +78,17 @@ impl Written {
         Ok(())
     }
 
+    /// Fecha a gravação na forma híbrida, com o objeto `member` no stream de objetos 20.
+    fn close_with_hidden(&mut self, member: u32, rows: &str) -> TestResult {
+        let table = self.bytes.len();
+        let dict = format!("/Type/XRef/W[1 1 1]/Index[{member} 1]/Size 99");
+        self.bytes.extend_from_slice(b"21 0 obj\n");
+        self.bytes.extend_from_slice(&deflated(&dict, &[2, 20, 0])?);
+        self.bytes.extend_from_slice(b"\nendobj\n");
+        self.close(rows, &format!("/XRefStm {table}"))?;
+        Ok(())
+    }
+
     fn closed(mut self) -> Result<Vec<u8>, std::fmt::Error> {
         self.close("", "")?;
         Ok(self.bytes)
@@ -162,6 +173,19 @@ fn an_annotation_may_cite_its_subtype() -> TestResult {
     pdf.object(4, "/FileAttachment");
     pdf.attachment(10, "a.txt");
     assert_eq!(listing(&pdf.closed()?)?, listed(&["a.txt"]));
+    Ok(())
+}
+
+/// O PDF híbrido dá por livre, na tabela em texto, o que só a comprimida sabe onde está
+/// (PDF 32000-1 §7.5.8.4).
+#[test]
+fn a_hybrid_file_lists_what_the_old_table_hides() -> TestResult {
+    let mut pdf = Written::tree("", "3 0 R", 1);
+    pdf.attachment(10, "a.txt");
+    let page = format!("3 0 <</Type/Page/Parent 2 0 R{CLIP}>>");
+    pdf.object(20, deflated("/Type/ObjStm/N 1/First 4", page.as_bytes())?);
+    pdf.close_with_hidden(3, "3 1\n0000000000 65535 f \n")?;
+    assert_eq!(listing(&pdf.bytes)?, listed(&["a.txt"]));
     Ok(())
 }
 

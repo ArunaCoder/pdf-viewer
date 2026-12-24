@@ -74,6 +74,11 @@ fn is_small(value: &Object) -> bool {
     text_bytes(value) <= MAX_TRAILER_TEXT
 }
 
+/// Quantas linhas a tabela de `pdf` pode ter.
+fn capacity(pdf: &Pdf<'_>) -> usize {
+    (BASE_OBJECTS + pdf.bytes.len() / BYTES_PER_OBJECT).min(MAX_OBJECTS)
+}
+
 /// A tabela de referências, com o `trailer`.
 #[derive(Default)]
 pub struct Table {
@@ -94,8 +99,7 @@ impl Table {
     ///
     /// A tabela cheia encerra a leitura: o arquivo descreve mais objetos do que cabem nele.
     pub fn set(&mut self, pdf: &Pdf<'_>, number: u32, place: Place, replace: bool) -> Result<(), Lost> {
-        let capacity = (BASE_OBJECTS + pdf.bytes.len() / BYTES_PER_OBJECT).min(MAX_OBJECTS);
-        let is_full = self.places.len() >= capacity;
+        let is_full = self.places.len() >= capacity(pdf);
         match self.places.entry(number) {
             Entry::Occupied(mut entry) => {
                 if replace {
@@ -151,6 +155,9 @@ struct Sections<'p, 'a> {
     /// De onde as posições se contam.
     origin: usize,
     table: Table,
+    /// Os objetos que a seção em leitura dá por livres. Num PDF híbrido é assim que ela esconde
+    /// dos leitores antigos o que está na forma comprimida, e por isso só se anotam depois dela.
+    freed: Vec<u32>,
 }
 
 impl<'p, 'a> Sections<'p, 'a> {
@@ -159,6 +166,7 @@ impl<'p, 'a> Sections<'p, 'a> {
             pdf,
             origin,
             table: Table::default(),
+            freed: Vec::new(),
         };
         let mut next = sections.section(start)?;
         let mut visited = HashSet::from([start]);
@@ -198,6 +206,9 @@ impl<'p, 'a> Sections<'p, 'a> {
             let at = self.origin.checked_add(hybrid).ok_or(Lost)?;
             self.compressed(at)?;
         }
+        for number in std::mem::take(&mut self.freed) {
+            self.set(number.into(), Place::Free)?;
+        }
         Ok(position(b"Prev"))
     }
 
@@ -217,10 +228,11 @@ impl<'p, 'a> Sections<'p, 'a> {
                     return Err(Lost);
                 }
                 let offset = usize::try_from(offset).ok().filter(|&offset| is_used && offset > 0);
-                let place = offset
-                    .and_then(|offset| offset.checked_add(self.origin))
-                    .map_or(Place::Free, Place::At);
-                self.set(first.saturating_add(index), place)?;
+                let number = first.saturating_add(index);
+                match offset.and_then(|offset| offset.checked_add(self.origin)) {
+                    Some(offset) => self.set(number, Place::At(offset))?,
+                    None => self.free(number)?,
+                }
             }
         }
         self.pdf.budget.spend(parser.work())?;
@@ -276,6 +288,15 @@ impl<'p, 'a> Sections<'p, 'a> {
             _ => None,
         };
         place.unwrap_or(Place::Free)
+    }
+
+    fn free(&mut self, number: u64) -> Result<(), Lost> {
+        if self.freed.len() >= capacity(self.pdf) {
+            self.pdf.budget.refuse();
+            return Err(Lost);
+        }
+        self.freed.extend(u32::try_from(number));
+        Ok(())
     }
 
     fn set(&mut self, number: u64, place: Place) -> Result<(), Lost> {
@@ -428,6 +449,17 @@ mod tests {
         assert_eq!(table.place(1), Some(Place::At(100)));
         assert_eq!(table.place(2), Some(Place::Free), "apagado na última gravação");
         assert_eq!(table.trailer.root, Some((1, 0)));
+    }
+
+    #[test]
+    fn a_hybrid_section_hides_only_from_old_readers() {
+        let hidden =
+            "7 0 obj <</Type/XRef/W[1 1 1]/Index[2 1]/Size 9/Length 3>> stream\n\u{2}\u{5}\0\nendstream endobj\n";
+        let text = "xref\n2 2\n0000000000 65535 f \n0000000000 65535 f \ntrailer <</Root 1 0 R/XRefStm 9>>";
+        let bytes = format!("%PDF-1.7\n{hidden}{text}\nstartxref\n{}\n%%EOF", 9 + hidden.len()).into_bytes();
+        let table = table(&bytes).unwrap_or_default();
+        assert_eq!(table.place(2), Some(Place::In(5)));
+        assert_eq!(table.place(3), Some(Place::Free));
     }
 
     #[test]
