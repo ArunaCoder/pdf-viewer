@@ -99,8 +99,47 @@ describe("avisos", () => {
     toast("error", "Falhou.");
     expect(shown()).toEqual(["Falhou."]);
     for (let index = 0; index < 9; index += 1) toast("info", `Aviso ${index}`);
-    expect(shown()).toHaveLength(4);
+    expect(shown()).toHaveLength(3);
     expect(shown(), "o erro não é empurrado para fora pelos outros").toContain("Falhou.");
+  });
+
+  it("a pergunta espera a resposta: nem o tempo nem os outros avisos a tiram", () => {
+    vi.useFakeTimers();
+    toast("warning", "Reabrir as abas?", undefined, { refused: () => undefined });
+    for (let index = 0; index < 9; index += 1) toast("info", `Aviso ${index}`);
+    vi.advanceTimersByTime(60_000);
+    expect(shown()).toEqual(["Reabrir as abas?"]);
+    vi.useRealTimers();
+  });
+
+  it("o aviso longo fica mais tempo do que o curto", () => {
+    vi.useFakeTimers();
+    const path = `Cópia salva em C:\\Processos\\${"pasta\\".repeat(15)}contrato.pdf`;
+    toast("success", path);
+    toast("success", "Texto copiado.");
+    vi.advanceTimersByTime(5900);
+    expect(shown()).toEqual([path, "Texto copiado."]);
+    vi.advanceTimersByTime(200);
+    expect(shown()).toEqual([path]);
+    vi.advanceTimersByTime(8000);
+    expect(shown()).toEqual([]);
+    vi.useRealTimers();
+  });
+
+  it("com a janela escondida, o tempo só começa a contar quando ela volta", () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    toast("success", "Texto copiado.");
+    vi.advanceTimersByTime(60_000);
+    expect(shown()).toEqual(["Texto copiado."]);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(5900);
+    expect(shown()).toEqual(["Texto copiado."]);
+    vi.advanceTimersByTime(200);
+    expect(shown()).toEqual([]);
+    hidden.mockRestore();
+    vi.useRealTimers();
   });
 
   it("o trabalho rápido não pisca aviso; o demorado mostra que corre", async () => {

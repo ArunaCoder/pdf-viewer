@@ -12,7 +12,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Formulários: preencher e salvar no próprio arquivo ou numa cópia, com pergunta antes de fechar sem salvar.
 - Formulários que calculam: o total se refaz quando se muda um campo, com número e data à brasileira, e vai para o arquivo e o papel. O valor que o campo não aceita volta ao anterior, com o motivo. Quando a conta não pôde ser feita, o app avisa. Pode ser desligado nas Configurações.
 - Impressão com escolha de páginas, folha e ajuste, com o que foi preenchido no papel.
-- Extrair páginas para um PDF novo e juntar vários PDFs num só, sem mudar os originais.
+- Extrair páginas para um PDF novo, escolhidas pelo número ou nas miniaturas, com `Ctrl` e `Shift`, e juntar vários PDFs num só, sem mudar os originais.
 - Muitas abas: a faixa rola, uma lista mostra todas, e elas mudam de lugar com o mouse ou o teclado. `Ctrl+Shift+T` reabre a que foi fechada, na mesma página.
 - Os recentes ficam a um clique também com um documento aberto, e a lista diz qual arquivo sumiu ou está fora de alcance.
 - Quando outro programa grava de novo o arquivo aberto, a aba mostra a versão nova na mesma página. Com alteração por salvar, ela só avisa.
@@ -25,6 +25,10 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Propriedades dizem a segurança do documento, as restrições do autor e os padrões que ele diz seguir.
 - A busca mostra a lista das ocorrências na barra lateral, com o trecho em volta e a página de cada uma, e pode diferenciar acentos e destacar só a ocorrência atual.
 - O sumário marca a seção em leitura, abre e fecha todos os níveis de uma vez e se percorre pelo teclado. A barra lateral muda de largura e a lembra.
+- Tela cheia de verdade, com `F11`: só o documento. A barra volta com o mouse no alto da tela ou pelo teclado, a página e o zoom aparecem por um instante quando mudam, e o `Esc` sai.
+- Apresentação, com `Ctrl+L`: uma página por vez no fundo preto, que passa com o clique, as setas ou o espaço.
+- A mão, que arrasta a página; o zoom por área; e o zoom digitado na barra.
+- Copiar uma região da página como imagem, com as anotações, e exportar o texto do documento para um arquivo.
 - Links mostram para onde levam antes de abrir.
 - Configurações, lista de atalhos e tela Sobre, com o diagnóstico para copiar quando algo dá errado.
 - Voltar e avançar depois de um salto no documento, e os números de página do próprio documento.
@@ -32,9 +36,12 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 
 ### Mudou
 
+- A barra ficou mais baixa e mais curta. O modo de página tem um botão só, com desenhos, que também gira as páginas; um botão alterna a largura e a página inteira; o tema e a leitura noturna estão em "Aparência"; e "Mais opções" ficou com o que se faz com o arquivo.
 - Com muitas abas, só os cinco documentos mais recentes ficam carregados. Os outros soltam a memória e, escolhidos, voltam à mesma página; o que tem alteração nunca é solto.
 - O programa se chama Violeta PDF também na lista de aplicativos do Windows, e o instalador fala português.
 - Quem tinha escolhido a versão anterior como leitor padrão precisa escolher de novo, uma vez.
+- A leitura noturna deixa as fotografias como são, e escurece também os campos do formulário.
+- Na busca, um contorno marca a ocorrência atual, e a palavra se lê por baixo do destaque.
 
 ### Consertado
 
@@ -43,6 +50,8 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - O anexo editado em outro programa não é apagado.
 - Várias abas com o mesmo formulário não se misturam mais.
 - O campo preenchido não volta a mostrar o texto antigo quando se rola para longe e se volta.
+- Quando vários arquivos não abrem, um aviso só conta todos, com o motivo de cada um. Os avisos ocupam menos da página, ficam o tempo de ler e se alcançam com F6.
+- Links e itens do sumário que mandam imprimir, ir à última página ou abrir um anexo funcionam, e os que não dá para seguir dizem isso. O botão do meio do mouse abre os links de fora.
 
 ### Segurança
 

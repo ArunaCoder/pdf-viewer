@@ -27,7 +27,8 @@ function viewWith(changes: Partial<ViewState> = {}) {
     page: 4,
     pages: 30,
     scale: 1,
-    scaleValue: "auto",
+    scaleValue: "1",
+    fillsWidth: false,
     rotation: 0,
     scrollMode: 0,
     spreadMode: 0,
@@ -41,6 +42,7 @@ function viewWith(changes: Partial<ViewState> = {}) {
     canSave: false,
     signed: false,
     canGoBack: false,
+    pointer: "select",
     annotating: false,
     bookmarked: false,
     canGoForward: false,
@@ -60,6 +62,8 @@ function viewWith(changes: Partial<ViewState> = {}) {
       highlightAll: true,
     },
     clearFind: vi.fn(),
+    copyRegion: vi.fn(),
+    exportText: vi.fn(),
     find: vi.fn(),
     focus: vi.fn(),
     focusMatches: vi.fn(),
@@ -74,15 +78,16 @@ function viewWith(changes: Partial<ViewState> = {}) {
     rotate: vi.fn(),
     setDrawer: vi.fn(),
     setFindOption: vi.fn(),
-    setNightMode: vi.fn(),
     setScale: vi.fn(),
     setScrollMode: vi.fn(),
     setSidebar: vi.fn(),
     setSpreadMode: vi.fn(),
     showSignatures: vi.fn(),
     toggleMatches: vi.fn(),
+    usePointer: vi.fn(),
     zoomIn: vi.fn(),
     zoomOut: vi.fn(),
+    zoomToArea: vi.fn(),
   };
 }
 
@@ -94,7 +99,7 @@ const ACTIONS: ToolbarActions = {
   print: vi.fn(),
   extractPages: vi.fn(),
   joinFiles: vi.fn(),
-  toggleFullscreen: vi.fn(),
+  present: vi.fn(),
 };
 
 function mount(view: ToolbarView, actions: ToolbarActions = ACTIONS) {
@@ -113,11 +118,27 @@ function mount(view: ToolbarView, actions: ToolbarActions = ACTIONS) {
   };
 }
 
-function typePage(field: HTMLInputElement, text: string): void {
+/** Digita `text` no campo e confirma. */
+function submit(field: HTMLInputElement, text: string): void {
   field.focus();
   field.value = text;
   field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
 }
+
+/** O que o menu aberto oferece, na ordem. */
+const menuLabels = () =>
+  [...document.querySelectorAll(".menu .menu-label")].map((node) => node.textContent);
+
+/** As linhas marcadas do menu aberto. */
+const checkedLabels = () =>
+  [...document.querySelectorAll('.menu [aria-checked="true"] .menu-label')].map(
+    (node) => node.textContent,
+  );
+
+const menuItem = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>(".menu .menu-item")].find(
+    (item) => item.querySelector(".menu-label")?.textContent === label,
+  );
 
 beforeEach(() => {
   closeMenu();
@@ -140,7 +161,7 @@ describe("campo de página", () => {
   it("aceita o rótulo digitado e devolve o foco ao documento", () => {
     const view = viewWith({ pageLabel: "iii", page: 3 });
     const { find } = mount(view);
-    typePage(find(".page-input"), " iv ");
+    submit(find(".page-input"), " iv ");
     expect(view.goToLabel).toHaveBeenCalledWith("iv");
     expect(view.focus).toHaveBeenCalled();
   });
@@ -148,11 +169,120 @@ describe("campo de página", () => {
   it("recusa a página que não existe, e diz o que vale", () => {
     const view = viewWith();
     const { find } = mount(view);
-    typePage(find(".page-input"), "99");
+    submit(find(".page-input"), "99");
     expect(find(".page-input").getAttribute("aria-invalid")).toBe("true");
     expect(find(".page-field").textContent).toContain("Digite um número de 1 a 30.");
     expect(view.focus).not.toHaveBeenCalled();
   });
+});
+
+describe("zoom", () => {
+  it("vale o número digitado, com ou sem o sinal de porcento", () => {
+    const view = viewWith();
+    const { find } = mount(view);
+    expect(find<HTMLInputElement>(".zoom-input").value).toBe("100%");
+    submit(find(".zoom-input"), "137%");
+    expect(view.setScale).toHaveBeenLastCalledWith("1.37");
+    submit(find(".zoom-input"), "80");
+    expect(view.setScale).toHaveBeenLastCalledWith("0.8");
+    expect(view.focus).toHaveBeenCalledTimes(2);
+  });
+
+  it("recusa o que não é um zoom, e diz o que vale", () => {
+    const view = viewWith();
+    const { find } = mount(view);
+    submit(find(".zoom-input"), "9");
+    expect(find(".zoom-input").getAttribute("aria-invalid")).toBe("true");
+    expect(find(".zoom-field").textContent).toContain("Digite um zoom de 10% a 2500%.");
+    expect(view.setScale).not.toHaveBeenCalled();
+    find(".zoom-input").dispatchEvent(new Event("input"));
+    expect(find(".zoom-field").textContent, "ao corrigir, o recado sai").toBe("");
+  });
+
+  it("confirmar o campo sem mexer nele não desfaz o ajuste à janela", () => {
+    const view = viewWith({ scaleValue: "page-width", scale: 1.294 });
+    const { find } = mount(view);
+    submit(find(".zoom-input"), find<HTMLInputElement>(".zoom-input").value);
+    expect(view.setScale).not.toHaveBeenCalled();
+    expect(view.focus).toHaveBeenCalledOnce();
+  });
+
+  it("um botão só alterna a largura e a página inteira, e diz aonde leva", () => {
+    const view = viewWith({ scaleValue: "page-width" });
+    const { toolbar, named } = mount(view);
+    named("Página inteira").click();
+    expect(view.setScale).toHaveBeenLastCalledWith("page-fit");
+    view.state.scaleValue = "page-fit";
+    toolbar.render();
+    expect(named("Ajustar à largura").title).toBe("Ajustar à largura (Ctrl+2)");
+    named("Ajustar à largura").click();
+    expect(view.setScale).toHaveBeenLastCalledWith("page-width");
+  });
+
+  it("com a página já na largura por outro zoom, o botão leva à página inteira", () => {
+    const view = viewWith({ scaleValue: "auto", fillsWidth: true });
+    mount(view).named("Página inteira").click();
+    expect(view.setScale).toHaveBeenCalledWith("page-fit");
+  });
+});
+
+describe("modo de página", () => {
+  it("o menu marca a rolagem e as páginas lado a lado em uso", () => {
+    const view = viewWith({ scrollMode: 2, spreadMode: 1 });
+    const { named } = mount(view);
+    named("Modo de página").click();
+    expect(checkedLabels()).toEqual(["Em grade", "Ímpares à esquerda"]);
+    menuItem("Uma página por vez")?.click();
+    expect(view.setScrollMode).toHaveBeenCalledWith(3);
+  });
+
+  it("também gira e começa a apresentação", () => {
+    const view = viewWith();
+    const { named } = mount(view);
+    named("Modo de página").click();
+    menuItem("Girar à direita")?.click();
+    expect(view.rotate).toHaveBeenCalledWith(90);
+    named("Modo de página").click();
+    menuItem("Apresentação")?.click();
+    expect(ACTIONS.present).toHaveBeenCalledOnce();
+  });
+});
+
+describe("ferramenta do mouse", () => {
+  const TOOLS = ["Selecionar texto", "Mão", "Anotar"];
+
+  it("uma por vez aparece ligada", () => {
+    const view = viewWith();
+    const { toolbar, named } = mount(view);
+    const pressed = () => TOOLS.filter((name) => named(name).ariaPressed === "true");
+    expect(pressed()).toEqual(["Selecionar texto"]);
+    view.state.pointer = "hand";
+    toolbar.render();
+    expect(pressed()).toEqual(["Mão"]);
+    view.state.annotating = true;
+    toolbar.render();
+    expect(pressed()).toEqual(["Anotar"]);
+  });
+
+  it("a mão, acionada de novo, volta a selecionar", () => {
+    const view = viewWith();
+    const { toolbar, named } = mount(view);
+    named("Mão").click();
+    expect(view.usePointer).toHaveBeenLastCalledWith("hand");
+    view.state.pointer = "hand";
+    toolbar.render();
+    named("Mão").click();
+    expect(view.usePointer).toHaveBeenLastCalledWith("select");
+  });
+});
+
+it("o menu do documento traz a cópia de região e a exportação do texto", () => {
+  const view = viewWith();
+  const { named } = mount(view);
+  named("Mais opções").click();
+  expect(menuLabels()).toEqual(expect.arrayContaining(["Copiar região", "Exportar texto…"]));
+  menuItem("Copiar região")?.click();
+  expect(view.copyRegion).toHaveBeenCalledOnce();
 });
 
 describe("voltar e avançar", () => {
@@ -247,21 +377,13 @@ it("imprimir está na barra e no menu, e só age com o documento lido", () => {
   named("Imprimir").click();
   expect(ACTIONS.print).toHaveBeenCalledOnce();
   named("Mais opções").click();
-  const labels = [...document.querySelectorAll(".menu .menu-label")].map(
-    (node) => node.textContent,
-  );
-  expect(labels).toContain("Imprimir…");
+  expect(menuLabels()).toContain("Imprimir…");
   closeMenu();
   toolbar.bind(viewWith({ loaded: false }));
   expect(named("Imprimir").disabled).toBe(true);
 });
 
 describe("salvar", () => {
-  const menuItem = (label: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>(".menu .menu-item")].find(
-      (item) => item.querySelector(".menu-label")?.textContent === label,
-    );
-
   it("o botão só aparece com alteração por salvar, e devolve o foco ao sumir", () => {
     const view = viewWith();
     const { toolbar, named } = mount(view);

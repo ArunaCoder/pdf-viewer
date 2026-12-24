@@ -27,21 +27,23 @@ import {
   verdictNote,
   verifiedNotice,
 } from "./signature-notes";
-import { button, modal } from "./ui";
+import { button, modal, removeFocused } from "./ui";
 
 const CHECK = "Conferir assinaturas";
 
-/** A faixa no topo do documento assinado. Nasce escondida e aparece quando há o que dizer. */
+/** A faixa no topo do documento assinado, que aparece quando há o que dizer. */
 export class SignatureNotice {
-  readonly root: HTMLElement;
+  /** O lugar da faixa: o leitor de tela só anuncia o que entra numa região que ele já conhecia. */
+  readonly root = el("div", { attrs: { role: "status" } });
+  private readonly band: HTMLElement;
   private readonly icon = el("span", { class: "notice-icon" });
-  private readonly text = el("p", { class: "notice-text", attrs: { role: "status" } });
+  private readonly text = el("p", { class: "notice-text" });
   private readonly details: HTMLButtonElement;
   private dismissed = false;
 
   constructor(open: () => void) {
     this.details = button({ label: CHECK, variant: "soft", size: "sm", onClick: open });
-    this.root = el(
+    this.band = el(
       "section",
       { class: "notice", attrs: { "aria-label": "Assinaturas do documento" } },
       [
@@ -54,23 +56,23 @@ export class SignatureNotice {
           size: "sm",
           onClick: () => {
             this.dismissed = true;
-            this.root.hidden = true;
+            removeFocused(this.band);
           },
         }),
       ],
     );
-    this.root.hidden = true;
   }
 
   /** O que se leu, sem conferir. */
   show(reading: SignatureReading): void {
     const text = noticeText(reading);
-    this.root.hidden = text === null || this.dismissed;
     this.details.hidden = reading === "unreadable";
     this.nameButton(CHECK);
     this.text.textContent = text ?? "";
-    delete this.root.dataset.level;
+    delete this.band.dataset.level;
     this.icon.replaceChildren(icon("signature", 18));
+    if (text === null) removeFocused(this.band);
+    else if (!this.dismissed && !this.band.isConnected) this.root.append(this.band);
   }
 
   /** O que se apurou, no lugar do que só se tinha lido. */
@@ -78,7 +80,7 @@ export class SignatureNotice {
     const { level, text } = verifiedNotice(listing);
     this.nameButton("Ver assinaturas");
     this.text.textContent = text;
-    this.root.dataset.level = level;
+    this.band.dataset.level = level;
     this.icon.replaceChildren(icon(LEVEL_ICONS[level], 18));
   }
 

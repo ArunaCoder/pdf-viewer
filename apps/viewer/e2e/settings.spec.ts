@@ -4,7 +4,7 @@
 import type { ViewerApp } from "./app";
 import { attachment, expect, listing, test } from "./app";
 import { textPdf } from "./pdf";
-import { area, expectFittedWidth } from "./view";
+import { area, chooseAppearance, expectFittedWidth } from "./view";
 
 const documents = [{ name: "contrato.pdf", bytes: textPdf("Contrato", 5) }];
 
@@ -14,7 +14,7 @@ const appMenu = (app: ViewerApp) => app.page.getByRole("button", { name: "Config
 
 /** O zoom marcado no menu da barra. */
 async function expectZoom(app: ViewerApp, name: string): Promise<void> {
-  await app.page.getByRole("button", { name: /^Zoom: / }).click();
+  await app.page.getByRole("button", { name: "Níveis de zoom" }).click();
   await expect(app.page.getByRole("menuitemradio", { name, checked: true })).toBeVisible();
   await app.page.keyboard.press("Escape");
 }
@@ -79,7 +79,7 @@ test("a preferência que não pôde ser guardada vale mesmo assim, e a pessoa é
   app,
 }) => {
   await app.launch({ failures: { update_settings: "disk_full" } });
-  await app.page.getByRole("button", { name: "Tema claro" }).click();
+  await chooseAppearance(app, "Claro");
   await expect(app.page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(app.page.locator(".toast-warning")).toContainText("vale só até o app fechar");
 });
@@ -98,10 +98,11 @@ test("com o tema do sistema, a página muda junto com ele", async ({ app }) => {
   await expect(app.page.locator("html")).toHaveAttribute("data-theme", "dark");
   await app.page.emulateMedia({ colorScheme: "light" });
   await expect(app.page.locator("html")).toHaveAttribute("data-theme", "light");
-  // O botão é uma escolha: daí em diante o tema é ela, e não o do sistema.
-  await app.page.getByRole("button", { name: "Tema escuro" }).click();
+  // O menu é uma escolha: daí em diante o tema é ela, e não o do sistema.
+  await chooseAppearance(app, "Escuro");
   await expect(app.page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(app.page.getByRole("button", { name: "Tema claro" })).toBeVisible();
+  await app.page.getByRole("button", { name: "Aparência" }).click();
+  await expect(app.page.getByRole("menuitemradio", { name: "Escuro" })).toBeChecked();
   const [change] = await app.calls("update_settings");
   expect(change?.args.changes).toEqual({ appearance: { theme: "dark" } });
 });
@@ -210,7 +211,7 @@ test("o documento aberto depois da mudança segue a preferência nova", async ({
     documents: [...documents, { name: "anexo.pdf", bytes: textPdf("Anexo", 2), later: true }],
   });
   await app.page.keyboard.press("Control+,");
-  await app.page.getByLabel("Zoom", { exact: true }).selectOption("Ajustar à largura");
+  await app.page.getByRole("combobox", { name: "Zoom" }).selectOption("Ajustar à largura");
   await app.page.keyboard.press("Escape");
   await app.deliver("anexo.pdf");
   await app.waitForPage();

@@ -8,7 +8,17 @@ import { button, modal } from "./ui";
 export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: CommandId[]]> = [
   [
     "Arquivo",
-    ["open", "save", "saveCopy", "print", "extractPages", "joinFiles", "reload", "properties"],
+    [
+      "open",
+      "save",
+      "saveCopy",
+      "print",
+      "extractPages",
+      "joinFiles",
+      "exportText",
+      "reload",
+      "properties",
+    ],
   ],
   [
     "Abas",
@@ -36,17 +46,24 @@ export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: C
       "bookmark",
     ],
   ],
-  [
-    "Leitura",
-    ["pageDown", "pageUp", "scrollDown", "scrollUp", "scrollRight", "scrollLeft", "selectAll"],
-  ],
+  ["Leitura", ["pageDown", "pageUp", "scrollDown", "scrollUp", "scrollRight", "scrollLeft"]],
+  ["Mouse na página", ["selectTool", "handTool", "zoomArea", "copyRegion", "selectAll"]],
   ["Anotação", ["annotate", "highlight", "undo", "redo"]],
   ["Busca", ["find", "findNext", "findPrevious"]],
   ["Zoom", ["zoomIn", "zoomOut", "fitPage", "actualSize", "fitWidth"]],
   ["Página", ["rotateRight", "rotateLeft"]],
   [
     "Janela",
-    ["sidebar", "attachments", "nextArea", "previousArea", "fullscreen", "settings", "shortcuts"],
+    [
+      "sidebar",
+      "attachments",
+      "nextArea",
+      "previousArea",
+      "fullscreen",
+      "presentation",
+      "settings",
+      "shortcuts",
+    ],
   ],
 ];
 
@@ -57,6 +74,7 @@ const MOUSE: ReadonlyArray<readonly [action: string, gestures: string[]]> = [
   ["Fechar uma aba", ["Botão do meio na aba"]],
   ["Mudar uma aba de lugar", ["Arrastar a aba"]],
   ["Rolar as abas", ["Roda sobre elas"]],
+  ["Selecionar páginas para extrair", ["Ctrl + clique na miniatura", "Shift + clique"]],
 ];
 
 /** Combinações que não dizem nada a quem lê: outras formas de o teclado contar o `Ctrl +`, e

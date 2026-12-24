@@ -106,8 +106,9 @@ test("o documento assinado avisa, e a conferência pedida diz o que se apurou de
   await expect(open).toBeFocused();
 
   // Ocultada a faixa, a lista continua no menu, e não se confere de novo o mesmo arquivo.
-  await notice.getByRole("button", { name: "Ocultar aviso" }).click();
+  await notice.getByRole("button", { name: "Ocultar aviso" }).press("Enter");
   await expect(notice).toBeHidden();
+  await expect(app.workspace.locator(".viewer-container"), "o foco não se perde").toBeFocused();
   await app.page.getByRole("button", { name: "Mais opções" }).click();
   await app.page.getByRole("menuitem", { name: "Assinaturas digitais" }).click();
   await expect(items.nth(1)).toContainText("Bruno Reis");

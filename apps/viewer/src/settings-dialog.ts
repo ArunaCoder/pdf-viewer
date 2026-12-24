@@ -5,6 +5,7 @@ import { el, replaceChildren } from "./dom";
 import { confirmForgetting } from "./forgetting";
 import { clearRecent, openDefaultApps, toFailure } from "./ipc";
 import { changeSettings, type Settings, settings } from "./settings";
+import { THEME_NAMES } from "./theme";
 import { button, modal, toast } from "./ui";
 import type { Updates } from "./updates";
 
@@ -32,13 +33,7 @@ const UPDATES_NOTE =
 export function showSettings(historyErased: () => void, updates: Updates | null): void {
   const { body, footer, close } = modal({ title: "Configurações", icon: "settings" });
   body.append(
-    section("Aparência", null, [
-      choice("appearance", "theme", "Tema", {
-        system: "Igual ao do Windows",
-        light: "Claro",
-        dark: "Escuro",
-      }),
-    ]),
+    section("Aparência", null, [choice("appearance", "theme", "Tema", THEME_NAMES)]),
     section("Ao abrir um documento", READING_NOTE, [
       choice("reading", "zoom", "Zoom", {
         auto: "Automático",
@@ -60,7 +55,9 @@ export function showSettings(historyErased: () => void, updates: Updates | null)
       toggle("reading", "sidebar", "Mostrar o painel lateral", {
         hint: "Numa janela estreita ele começa fechado.",
       }),
-      toggle("reading", "nightMode", "Leitura noturna", { hint: "Inverte as cores das páginas." }),
+      toggle("reading", "nightMode", "Leitura noturna", {
+        hint: "Letra clara em papel escuro. As fotografias ficam como são, e a impressão não muda.",
+      }),
     ]),
     section("Anexos", null, [
       toggle("attachments", "notice", "Avisar quando o documento tem anexos"),

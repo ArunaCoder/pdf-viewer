@@ -400,6 +400,7 @@ function installFakeRust(setup: MockSetup): void {
       return response.arrayBuffer();
     },
     save_new_file: () => ({ path: "C:\\Documentos\\novo.pdf", id: 90 }),
+    export_text: () => "C:\\Documentos\\texto.txt",
     close_window: () => ({ state: "closed" }),
     list_signatures: ({ documentId }) => {
       const { signatures = [], incomplete = false } = setup.signatures[fileOf(documentId)] ?? {};

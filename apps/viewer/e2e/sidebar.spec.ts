@@ -61,8 +61,53 @@ test("a lista não se mexe quando a página atual muda", async ({ app }) => {
     thumb(app, 3).evaluate((element: HTMLElement) => element.offsetTop);
   const before = await top();
   await goToPage(app, 4);
-  await expect(thumb(app, 4)).toHaveAttribute("aria-selected", "true");
+  await expect(thumb(app, 4)).toHaveAttribute("aria-current", "page");
   expect(await top()).toBe(before);
+});
+
+/** As páginas selecionadas na lista. */
+const selected = (app: ViewerApp) =>
+  thumbs(app)
+    .getByRole("option", { selected: true })
+    .evaluateAll((nodes: HTMLElement[]) => nodes.map((node) => Number(node.dataset.page)));
+
+test("Ctrl e Shift selecionam páginas sem sair da que se lê; o clique simples solta tudo", async ({
+  app,
+}) => {
+  await app.launch({ documents: [{ name: "curto.pdf", bytes: textPdf("Curto", 9) }] });
+  const bar = app.workspace.locator(".thumb-bar");
+  expect(await selected(app)).toEqual([]);
+  await thumb(app, 2).click({ modifiers: ["ControlOrMeta"] });
+  await expect(bar.getByRole("status")).toHaveText("1 selecionada");
+  await thumb(app, 4).click({ modifiers: ["Shift"] });
+  await expect(bar.getByRole("status")).toHaveText("3 selecionadas");
+  await thumb(app, 3).click({ modifiers: ["ControlOrMeta"] });
+  expect(await selected(app)).toEqual([2, 4]);
+  await expect(pageField(app), "a leitura não anda").toHaveValue("1");
+  await expect(bar.getByRole("button", { name: "Extrair" })).toBeInViewport({ ratio: 1 });
+
+  await thumb(app, 5).click();
+  expect(await selected(app)).toEqual([]);
+  await expect(bar.getByRole("button")).toHaveCount(0);
+  await expect(pageField(app)).toHaveValue("5");
+});
+
+test("pelo teclado: Shift com as setas, Ctrl+Espaço, Ctrl+A e Esc", async ({ app }) => {
+  await app.launch({ documents: [{ name: "curto.pdf", bytes: textPdf("Curto", 6) }] });
+  const { keyboard } = app.page;
+  await thumb(app, 1).focus();
+  await keyboard.press("ArrowDown");
+  await keyboard.press("Shift+ArrowDown");
+  await keyboard.press("Shift+ArrowDown");
+  expect(await selected(app)).toEqual([2, 3, 4]);
+  await keyboard.press("Control+Space");
+  expect(await selected(app)).toEqual([2, 3]);
+  await keyboard.press("Control+a");
+  expect(await selected(app)).toEqual([1, 2, 3, 4, 5, 6]);
+  await keyboard.press("Escape");
+  expect(await selected(app)).toEqual([]);
+  await expect(thumb(app, 4)).toBeFocused();
+  await expect(pageField(app)).toHaveValue("1");
 });
 
 test("as setas andam pelas miniaturas e o Enter vai à página", async ({ app }) => {
@@ -102,4 +147,12 @@ test("as setas trocam a seção da barra, e o Tab entra no conteúdo dela", asyn
   await expect(app.page.getByRole("button", { name: "Marcar a página 1" })).toBeFocused();
   await app.page.keyboard.press("Tab");
   await expect(item).toBeFocused();
+});
+
+test("voltar às miniaturas mostra a página em que se está", async ({ app }) => {
+  await app.launch({ documents: [{ name: "longo.pdf", bytes: textPdf("Longo", 80) }] });
+  await app.page.getByRole("tab", { name: "Sumário" }).click();
+  await goToPage(app, 60);
+  await app.page.getByRole("tab", { name: "Páginas" }).click();
+  await expect(thumb(app, 60)).toBeInViewport();
 });

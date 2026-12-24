@@ -6,6 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { showAbout } from "./about-dialog";
+import { appearanceEntries } from "./appearance-menu";
 import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf } from "./commands";
 import { installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
@@ -13,6 +14,7 @@ import { DocumentView } from "./document-view";
 import { el } from "./dom";
 import { FileReload } from "./file-reload";
 import { oncePerFrame } from "./frame";
+import { FullScreen } from "./full-screen";
 import { Home } from "./home";
 import { icon } from "./icons";
 import {
@@ -20,7 +22,6 @@ import {
   type DocumentInfo,
   installUpdate,
   type LeftTab,
-  type OpenFailure,
   type OpenOutcome,
   onCloseRequested,
   onDocumentsOpened,
@@ -37,13 +38,14 @@ import {
 import { showJoin } from "./join-dialog";
 import { installLinkHint } from "./link-hint";
 import { LoadedTabs } from "./loaded-tabs";
+import { reportFailures } from "./open-failures";
 import { OpeningNotice } from "./opening-notice";
 import { viewerLib } from "./pdfjs";
 import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
 import { focusNextArea } from "./regions";
 import { WindowCloser } from "./saving";
 import { rememberTabs } from "./session-tabs";
-import { changeSettings, receiveSettings } from "./settings";
+import { receiveSettings } from "./settings";
 import { showSettings } from "./settings-dialog";
 import { comboOf } from "./shortcuts";
 import { showShortcuts } from "./shortcuts-dialog";
@@ -51,8 +53,8 @@ import { type TabActions, tabEntries, tabListEntries } from "./tab-menus";
 import { cycleIndex, indexAfterClose, insertionIndex, moveItem, restoredOrder } from "./tab-order";
 import { TabStrip } from "./tab-strip";
 import type { Term } from "./text-search";
-import { currentTheme, watchTheme } from "./theme";
 import { Toolbar, type ToolbarActions } from "./toolbar";
+import { isTypingTarget } from "./typing-target";
 import {
   button,
   commandEntry,
@@ -133,7 +135,7 @@ export class App {
     print: () => void this.active?.print(),
     extractPages: () => void this.active?.extractPages(),
     joinFiles: () => void this.joinFiles(),
-    toggleFullscreen: () => void toggleFullscreen(),
+    present: () => this.screen.present(),
   };
   private readonly closer = new WindowCloser<DocumentView>(
     () => this.views,
@@ -152,56 +154,54 @@ export class App {
   /** Até a última aba pedida de volta estar no lugar. */
   private reopening = Promise.resolve();
   private readonly toolbar: Toolbar;
-  private readonly themeButton: HTMLButtonElement;
+  private readonly shell = el("div", { class: "shell" });
+  private readonly screen = new FullScreen(this.shell, {
+    views: () => this.views,
+    active: () => this.active,
+  });
 
   constructor(private readonly mount: HTMLElement) {
     this.toolbar = new Toolbar(this.actions);
-    this.themeButton = button({
-      icon: "sun",
-      title: "Alternar tema",
-      onClick: () => this.toggleTheme(),
-    });
-    this.renderThemeButton();
-    watchTheme(() => this.renderThemeButton());
   }
 
   async start(): Promise<void> {
-    this.mount.append(
-      el("div", { class: "shell" }, [
-        el("header", { class: "topbar" }, [
-          el("div", { class: "brand" }, [
-            el("span", { class: "brand-mark" }, [icon("paperclip", 16)]),
-            el("span", { class: "brand-name", text: "Violeta" }),
-          ]),
-          this.tabs.root,
-          this.tabs.listButton,
-          button({
-            icon: "plus",
-            command: "open",
-            title: "Abrir PDF em nova aba",
-            class: "tab-new",
-            onClick: () => void this.pick(),
-          }),
-          this.recentButton,
-          el("div", { class: "topbar-spacer" }),
-          this.themeButton,
-          button({
-            icon: "maximize",
-            command: "fullscreen",
-            onClick: () => void toggleFullscreen(),
-          }),
-          button({
-            icon: "settings",
-            title: "Configurações e ajuda",
-            attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
-            onClick: (event) => this.showAppMenu(event.currentTarget as HTMLElement),
-          }),
+    this.shell.append(
+      el("header", { class: "topbar" }, [
+        el("div", { class: "brand" }, [
+          el("span", { class: "brand-mark" }, [icon("paperclip", 15)]),
+          el("span", { class: "brand-name", text: "Violeta" }),
         ]),
-        this.toolbar.root,
-        this.stage,
+        this.tabs.root,
+        this.tabs.listButton,
+        button({
+          icon: "plus",
+          command: "open",
+          title: "Abrir PDF em nova aba",
+          class: "tab-new",
+          onClick: () => void this.pick(),
+        }),
+        this.recentButton,
+        el("div", { class: "topbar-spacer" }),
+        button({
+          icon: "appearance",
+          title: "Aparência",
+          attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+          onClick: (event) =>
+            showMenu(event.currentTarget as HTMLElement, appearanceEntries(this.active)),
+        }),
+        this.screen.button,
+        button({
+          icon: "settings",
+          title: "Configurações e ajuda",
+          attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+          onClick: (event) => this.showAppMenu(event.currentTarget as HTMLElement),
+        }),
       ]),
-      this.dropOverlay,
+      this.toolbar.root,
+      this.stage,
+      ...this.screen.nodes,
     );
+    this.mount.append(this.shell, this.dropOverlay);
     this.stage.append(this.home.root);
     mountToasts();
     installLinkHint();
@@ -216,6 +216,7 @@ export class App {
     installContextMenu({
       activeView: () => this.active,
       tabEntries: (id) => this.tabEntries(id),
+      presentationEntries: () => this.screen.entries(),
       search: (text) => this.toolbar.search(text),
     });
     await this.listenForDrops();
@@ -246,7 +247,7 @@ export class App {
   private restore(session: Session): void {
     receiveSettings(session.settings);
     this.opening.update(session.opening);
-    session.failed.forEach(reportFailure);
+    reportFailures(session.failed);
     for (const info of session.documents) this.countDelivery(info);
     for (const info of restoredOrder(session.documents, session.tabs)) {
       this.insert(info, this.views.length);
@@ -299,7 +300,7 @@ export class App {
   }
 
   private receive(outcome: OpenOutcome): void {
-    outcome.failed.forEach(reportFailure);
+    reportFailures(outcome.failed);
     for (const info of outcome.opened) this.add(info, !outcome.background);
   }
 
@@ -376,6 +377,7 @@ export class App {
       activate: (chosen) => this.activate(chosen),
       reload: (changed) => void this.reloads.reload(changed),
     });
+    this.screen.adopt(view);
     this.stage.append(view.root);
     return view;
   }
@@ -385,6 +387,7 @@ export class App {
     this.active = view;
     for (const v of this.views) v.setShown(v === view);
     this.toolbar.bind(view);
+    this.screen.activated(view);
     if (focus) view?.focus();
     void this.refresh();
     if (view) void this.show(view);
@@ -421,6 +424,8 @@ export class App {
     const index = this.views.indexOf(old);
     const arrived = !this.views.includes(next);
     this.views.splice(index, 1, ...(arrived ? [next] : []));
+    // A tela pode ter mudado enquanto ela se abria fora da faixa.
+    this.screen.adopt(next);
     const focused = document.activeElement;
     const inside = old.root.contains(focused) || focused === document.body;
     void this.release(old, null);
@@ -500,6 +505,7 @@ export class App {
     if (view === this.active) {
       this.renderToolbar();
       this.renderTitle();
+      this.screen.changed(view);
     }
     this.tabs.update(view);
   }
@@ -522,7 +528,7 @@ export class App {
       try {
         const tab = await reopenClosedTab();
         if (tab.state === "opened") this.add(tab.document, true, { place: tab.place });
-        else if (tab.state === "failed") reportFailure(tab);
+        else if (tab.state === "failed") reportFailures([tab]);
         else toast("info", "Não há aba fechada para reabrir.");
       } catch (error) {
         toast("error", toFailure(error).message);
@@ -565,18 +571,6 @@ export class App {
 
   private showSettings(): void {
     showSettings(() => this.home.erased(), this.updates);
-  }
-
-  private toggleTheme(): void {
-    void changeSettings({ appearance: { theme: currentTheme() === "dark" ? "light" : "dark" } });
-  }
-
-  private renderThemeButton(): void {
-    const dark = currentTheme() === "dark";
-    this.themeButton.replaceChildren(icon(dark ? "sun" : "moon"));
-    const name = dark ? "Tema claro" : "Tema escuro";
-    this.themeButton.title = name;
-    this.themeButton.setAttribute("aria-label", name);
   }
 
   // ── Renderização ──────────────────────────────────────────────────────────
@@ -629,7 +623,7 @@ export class App {
     reopenTab: () => this.reopenTab(),
     nextArea: () => focusNextArea(this.mount, 1),
     previousArea: () => focusNextArea(this.mount, -1),
-    fullscreen: () => this.actions.toggleFullscreen(),
+    fullscreen: () => this.screen.toggle(),
     settings: () => this.showSettings(),
     shortcuts: showShortcuts,
   };
@@ -664,6 +658,9 @@ export class App {
       rotateLeft: (view) => view.rotate(-90),
       sidebar: (view) => view.setSidebar(!view.state.sidebarShown),
       attachments: (view) => view.setDrawer(!view.state.drawerOpen),
+      copyRegion: (view) => void view.copyRegion(),
+      exportText: (view) => void view.exportText(),
+      presentation: () => this.actions.present(),
     };
 
   /**
@@ -685,6 +682,9 @@ export class App {
     scrollRight: (view) => scroll(view, "scrollRight"),
     scrollLeft: (view) => scroll(view, "scrollLeft"),
     selectAll: (view) => void view.selectAll(),
+    selectTool: (view) => void view.usePointer("select"),
+    handTool: (view) => void view.usePointer("hand"),
+    zoomArea: (view) => void view.zoomToArea(),
     undo: (view) => view.annotator.undo(),
     redo: (view) => view.annotator.redo(),
   };
@@ -692,23 +692,47 @@ export class App {
   private onKey(event: KeyboardEvent): void {
     const combo = comboOf(event);
     if (event.key === "Tab" || event.key === "F6") markNavigation("keyboard");
+    if (this.screen.takesKey(event, combo)) return;
     const id = commandOf(combo);
     if (id === undefined) {
-      if (BLOCKED_KEYS.has(combo)) event.preventDefault();
+      const undone = combo === "escape" && this.escape(event);
+      if (undone || BLOCKED_KEYS.has(combo)) event.preventDefault();
     } else if (isCommandOf(id, "reading")) {
-      // Quem já tratou a tecla — uma lista, um menu, uma caixa do pdf.js — fica com ela.
-      const taken =
-        event.defaultPrevented ||
-        hasLayer() ||
-        focusOwnsKey(event.target, combo) ||
-        this.active?.annotator.ownsKey(event) === true;
-      if (!taken && this.read(id)) event.preventDefault();
+      if (!this.isTaken(event, combo) && this.read(id)) event.preventDefault();
     } else {
       // Mesmo quando não há o que fazer, a tecla não chega ao navegador: ele imprimiria,
       // buscaria ou ampliaria a interface do app no lugar do documento.
       event.preventDefault();
       if (!hasLayer()) this.run(id, combo);
     }
+  }
+
+  /** Quem já tratou a tecla — uma lista, um menu, uma caixa do pdf.js — fica com ela. */
+  private isTaken(event: KeyboardEvent, combo: string): boolean {
+    return (
+      event.defaultPrevented ||
+      hasLayer() ||
+      focusOwnsKey(event.target, combo) ||
+      this.active?.annotator.ownsKey(event) === true
+    );
+  }
+
+  /**
+   * O Esc desfaz uma coisa por vez, da que está por cima à de baixo; o menu, o diálogo, a barra
+   * de anotação e o campo em que se digita cuidam do seu. Devolve se havia o que desfazer.
+   */
+  private escape(event: KeyboardEvent): boolean {
+    const { active: view, screen } = this;
+    if (event.defaultPrevented || hasLayer() || isTypingTarget(event.target)) return false;
+    if (view?.state.annotating) return false;
+    if (view?.dropTool()) return true;
+    if (view && (event.target as Element).closest?.(".topbar, .toolbar")) {
+      view.focus();
+      return true;
+    }
+    if (!screen.active) return false;
+    if (!this.toolbar.dropSearch()) screen.leave();
+    return true;
   }
 
   /** `combo` é a tecla que o acionou: a das abas por número diz qual delas. */
@@ -733,7 +757,8 @@ export class App {
 
   /** O clique que leva a um ponto do documento deixa o teclado nele, para seguir lendo. */
   private returnToDocument(event: MouseEvent): void {
-    if (event.detail === 0) return;
+    // Com Ctrl ou Shift o clique seleciona páginas, e o teclado fica na lista delas.
+    if (event.detail === 0 || event.ctrlKey || event.shiftKey) return;
     const target = event.target as Element;
     const goes = target.closest(".thumb, .outline-item, .find-result, .bookmark-go, .comment-row");
     if (goes && !target.closest(".outline-toggle")) {
@@ -754,10 +779,6 @@ export class App {
   }
 }
 
-function reportFailure(failure: OpenFailure): void {
-  toast("error", `${failure.name}: ${toFailure(failure.error).message}`);
-}
-
 function scroll(view: DocumentView, gesture: ScrollGesture): boolean {
   const { HORIZONTAL, PAGE } = viewerLib.ScrollMode;
   return scrollDocument(view, gesture, { horizontal: HORIZONTAL, page: PAGE });
@@ -765,9 +786,4 @@ function scroll(view: DocumentView, gesture: ScrollGesture): boolean {
 
 function markNavigation(by: "keyboard" | "pointer"): void {
   document.documentElement.dataset.navigation = by;
-}
-
-async function toggleFullscreen(): Promise<void> {
-  const window = getCurrentWindow();
-  await window.setFullscreen(!(await window.isFullscreen()));
 }

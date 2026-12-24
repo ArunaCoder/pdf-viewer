@@ -4,7 +4,9 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 
 ## O que ele faz
 
-- **Leitura completa**: rolagem contínua, horizontal, em grade ou página a página; páginas lado a lado; zoom (Ctrl+roda, presets, ajustar à largura/página); rotação; seleção e cópia de texto; links internos.
+- **Leitura completa**: rolagem contínua, horizontal, em grade ou página a página; páginas lado a lado; zoom digitado, por área, pela roda com `Ctrl` ou ajustado à largura e à página; rotação; a mão, que arrasta a página; seleção e cópia de texto; links internos.
+- **Tela cheia**, só com o documento: a barra volta com o mouse no alto da tela ou pelo teclado. **Apresentação**, uma página por vez no fundo preto. Só a pessoa liga as duas, nunca o PDF.
+- **Levar o conteúdo**: qualquer região da página vai como imagem para a área de transferência, com as anotações, e o texto do documento inteiro, para um arquivo `.txt`. Se o autor pediu que o conteúdo não seja copiado, o app diz.
 - **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) em árvore que marca a seção em leitura, campo de página, voltar e avançar. A barra lateral muda de largura, pelo mouse e pelo teclado, e a lembra.
 - **Anotações**: realçar, escrever, desenhar e inserir imagem, com cor e espessura, comentário, desfazer e refazer; vão para o PDF e qualquer leitor as mostra. O documento cujo autor não permite anotar continua como está, com o motivo.
 - **Comentários**: lista do que há de anotado no documento, com autor, data, trecho e respostas, e filtro por texto, tipo e autor; cada item leva à página.
@@ -31,11 +33,11 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - **conferência** contra o tamanho e o MD5 que o PDF declara, com aviso quando o anexo está danificado ou incompleto;
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
 - **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
-- **Extrair páginas** para um PDF novo, pelos números do próprio documento, e **juntar PDFs** na ordem escolhida. O original nunca muda; antes de gravar, o app diz o que o arquivo novo perde (assinaturas, sumário, senha), e a restrição do autor é respeitada.
+- **Extrair páginas** para um PDF novo, pelos números do próprio documento ou selecionadas nas miniaturas, e **juntar PDFs** na ordem escolhida. O original nunca muda; antes de gravar, o app diz o que o arquivo novo perde (assinaturas, sumário, senha), e a restrição do autor é respeitada.
 - **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
 - **Abre como o documento pede** na primeira vez — sumário, anexos, páginas lado a lado, página inicial — e, depois, como foi deixado. Imprimir, tela cheia, link e script ao abrir ficam sem efeito.
 - **Propriedades**: metadados, idioma, senha, restrições do autor e os padrões que o arquivo diz seguir (PDF/A, PDF/UA, PDF/X), sempre como declaração dele: o app não os confere.
-- Leitura noturna, tela cheia; tema claro, escuro ou o do Windows.
+- Leitura noturna; tema claro, escuro ou o do Windows.
 - Configurações: tema; zoom, rolagem, páginas lado a lado, painel e leitura noturna com que os documentos abrem; aviso de anexos; cálculos dos formulários; o nome que vai nas anotações; sites liberados; leitor padrão; e o que o app guarda sobre a leitura.
 - **Quando algo dá errado**, a tela Sobre copia um diagnóstico — as versões e o fim do log, sem nomes nem caminhos de arquivo — para a pessoa mandar a quem ajuda. Nada sai do computador sozinho.
 - **Rede**: o app não a usa, com uma exceção, a **atualização automática**, que está pronta e ainda desligada. Quando for ligada, ele pergunta ao GitHub, no máximo uma vez por dia, qual é a versão mais nova, sem mandar nada sobre a pessoa ou os documentos. A versão nova só é instalada com o sim dela, depois de conferida a assinatura e resolvido o que estava por salvar. As abas voltam, menos as dos documentos que o app não pode guardar — todos, com "Lembrar os documentos abertos" desligado —, e a pergunta avisa antes. A procura pode ser desligada nas Configurações.
@@ -44,18 +46,20 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 
 | Para | Teclas |
 |---|---|
-| Arquivo | `Ctrl+O` abrir · `Ctrl+S` salvar · `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `Ctrl+Shift+E` extrair páginas · `Ctrl+Shift+J` juntar PDFs · `F5` recarregar do disco · `Ctrl+D` propriedades |
+| Arquivo | `Ctrl+O` abrir · `Ctrl+S` salvar · `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `Ctrl+Shift+E` extrair páginas · `Ctrl+Shift+J` juntar PDFs · `Ctrl+Shift+X` exportar o texto · `F5` recarregar do disco · `Ctrl+D` propriedades |
 | Abas | `Ctrl+Tab` ou `Ctrl+PageDown` próxima · `Ctrl+Shift+Tab` ou `Ctrl+PageUp` anterior · `Alt+1` a `Alt+8` a daquele lugar · `Alt+9` última · `Ctrl+Shift+PageUp` e `Ctrl+Shift+PageDown` mudar de lugar · `Ctrl+W` ou `Ctrl+F4` fechar · `Ctrl+Shift+T` reabrir a fechada |
 | Páginas | `Ctrl+G` ir para a página · `N` ou `J` próxima · `P` ou `K` anterior · `Home` primeira · `End` última · `Alt+←` voltar · `Alt+→` avançar (também nos botões laterais do mouse) · `Ctrl+B` marcar a página |
 | Leitura | `PageDown` ou `Espaço` desce uma tela · `PageUp` ou `Shift+Espaço` sobe · `↓` `↑` `→` `←` rolam |
-| Texto | `Ctrl+A` selecionar tudo |
+| Mouse na página | `V` selecionar texto · `H` mão, que arrasta a página · `Z` zoom por área · `Ctrl+Shift+C` copiar região · `Ctrl+A` selecionar tudo |
 | Anotação | `Ctrl+E` abrir ou fechar a barra · `Ctrl+H` realçar o texto selecionado · `Ctrl+Z` desfazer · `Ctrl+Y` ou `Ctrl+Shift+Z` refazer · setas e `Delete` movem e apagam o que está selecionado · `Esc` volta à leitura |
 | Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior (também na prévia do anexo achado pela busca) |
 | Zoom | `Ctrl +` aumentar · `Ctrl −` diminuir · `Ctrl+0` página inteira · `Ctrl+1` tamanho real · `Ctrl+2` ajustar à largura |
 | Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
-| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+,` configurações · `F1` lista de atalhos |
+| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+L` apresentação · `Ctrl+,` configurações · `F1` lista de atalhos |
 
-Nas listas da barra lateral — miniaturas, sumário, ocorrências da busca e comentários —, as setas, `PageUp`, `PageDown`, `Home` e `End` andam pelos itens e `Enter` vai ao escolhido. No sumário, `→` abre um nível, `←` o fecha, e digitar o começo do título o acha. No campo de busca, `↓` desce para a lista. Na lista de anexos, `←` e `→` passam pelos botões da linha, `Shift+Espaço` marca o anexo, `Ctrl+A` marca todos os que aparecem, e digitar o começo do nome o acha.
+O `Esc` desfaz uma coisa por vez: fecha o menu ou o diálogo, larga a ferramenta em uso, encerra a busca e, por último, sai da apresentação ou da tela cheia. Na apresentação, clique, setas, `Espaço`, `PageDown` e `Enter` passam a página, e `PageUp` e `Backspace` voltam.
+
+Nas listas da barra lateral — miniaturas, sumário, ocorrências da busca e comentários —, as setas, `PageUp`, `PageDown`, `Home` e `End` andam pelos itens e `Enter` vai ao escolhido. Nas miniaturas, `Ctrl` e `Shift` com o clique, `Shift` com as setas, `Ctrl+Espaço` e `Ctrl+A` selecionam páginas para extrair. No sumário, `→` abre um nível, `←` o fecha, e digitar o começo do título o acha. No campo de busca, `↓` desce para a lista. Na lista de anexos, `←` e `→` passam pelos botões da linha, `Shift+Espaço` marca o anexo, `Ctrl+A` marca todos os que aparecem, e digitar o começo do nome o acha.
 
 Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menus, dicas e teclado a leem, e um teste confere esta lista contra ela.
 

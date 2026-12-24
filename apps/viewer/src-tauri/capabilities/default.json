@@ -54,6 +54,7 @@
     "allow-chosen-file-bytes",
     "allow-save-new-file",
     "allow-open-new-file",
+    "allow-export-text",
     "allow-update-settings",
     "allow-open-default-apps",
     "allow-about",

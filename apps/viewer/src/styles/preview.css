@@ -49,8 +49,10 @@
   background-color: var(--match);
 }
 
+/* Aqui não há contorno, que é o que distingue a ocorrência atual na página: vai o sublinhado. */
 ::highlight(preview-match-current) {
   background-color: var(--match-current);
+  text-decoration: underline 3px var(--match-ring);
 }
 
 .preview-stage {

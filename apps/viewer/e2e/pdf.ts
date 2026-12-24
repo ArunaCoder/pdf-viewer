@@ -12,8 +12,11 @@ export interface Rect {
   height: number;
 }
 
-/** Um link da página: para outra página do documento (base 1) ou para um endereço. */
-export type PageLink = { rect: Rect } & ({ page: number } | { url: string });
+/**
+ * Um link da página: para outra página do documento (base 1), para um endereço ou com a ação já
+ * escrita, por exemplo `/S /Named /N /Print`.
+ */
+export type PageLink = { rect: Rect } & ({ page: number } | { url: string } | { action: string });
 
 /** O código de um campo, por momento em que ele roda. */
 export interface FieldScripts {
@@ -35,7 +38,8 @@ export type FormField = { name: string; rect: Rect } & (
   | { kind: "check"; exportValue: string }
   /** O botão que limpa o formulário. */
   | { kind: "reset" }
-  | { kind: "choice"; options: string[]; value: string }
+  /** Com `list`, a caixa que mostra várias opções; sem ela, a lista que se abre. */
+  | { kind: "choice"; options: string[]; value: string; list?: boolean }
   | { kind: "signature" }
 );
 
@@ -61,10 +65,22 @@ export interface MarkSpec {
   shape?: "missing" | "empty";
 }
 
+/** Uma imagem posta na página. */
+export interface PictureSpec {
+  rect: Rect;
+  /** A fotografia tem meios-tons por toda parte; a digitalização é tinta em papel branco. */
+  kind: "photo" | "scan";
+  /** Quantos graus ela gira em volta do canto de baixo, à esquerda. */
+  tilt?: number;
+  /** Desenhada à parte, num grupo de transparência, e não direto na página. */
+  grouped?: boolean;
+}
+
 export interface PageSpec {
   /** Em pontos; A4 retrato quando ausente. */
   size?: [width: number, height: number];
   lines?: string[];
+  pictures?: PictureSpec[];
   links?: PageLink[];
   fields?: FormField[];
   /** Comentários (nota adesiva) ancorados na página; `icon` e `date` como o PDF os escreve. */
@@ -88,6 +104,8 @@ export interface OutlineEntry {
   /** A altura do destino na página, na régua do PDF; sem ela, a página inteira. */
   top?: number;
   url?: string;
+  /** A ação já escrita, por exemplo `/S /Named /N /LastPage`. */
+  action?: string;
   children?: OutlineEntry[];
 }
 
@@ -229,12 +247,13 @@ function fieldBody(table: ObjectTable, field: FormField, page: number): string {
     return `<< ${base} /FT /Sig /V << /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <00> >> >>`;
   }
   const options = field.options.map(literal).join(" ");
-  return `<< ${base} /FT /Ch /Ff 131072 /Opt [${options}] /V ${literal(field.value)} >>`;
+  return `<< ${base} /FT /Ch /Ff ${field.list ? 0 : 131_072} /Opt [${options}] /V ${literal(field.value)} >>`;
 }
 
 function linkBody(link: PageLink, pageIds: number[]): string {
   const base = `/Type /Annot /Subtype /Link /Border [0 0 0] /Rect ${rectangle(link.rect)}`;
   if ("url" in link) return `<< ${base} /A << /S /URI /URI ${literal(link.url)} >> >>`;
+  if ("action" in link) return `<< ${base} /A << ${link.action} >> >>`;
   return `<< ${base} /Dest [${pageIds[link.page - 1]} 0 R /Fit] >>`;
 }
 
@@ -320,6 +339,16 @@ function markBody(mark: MarkSpec): string {
   return parts.join(" ");
 }
 
+/** A entrada que diz aonde o item leva; vazia no que é só um título. */
+function outlineTarget({ page, top, url, action }: OutlineEntry, pageIds: number[]): string {
+  if (page !== undefined) {
+    const kind = top === undefined ? "/Fit" : `/XYZ 0 ${top} null`;
+    return `/Dest [${pageIds[page - 1]} 0 R ${kind}]`;
+  }
+  if (url !== undefined) return `/A << /S /URI /URI ${literal(url)} >>`;
+  return action === undefined ? "" : `/A << ${action} >>`;
+}
+
 function outlineLevel(
   table: ObjectTable,
   entries: OutlineEntry[],
@@ -328,12 +357,11 @@ function outlineLevel(
 ): { first: number; last: number } {
   const ids = entries.map(() => table.reserve());
   entries.forEach((entry, index) => {
-    const parts = [`/Title ${literal(entry.title)}`, `/Parent ${parent} 0 R`];
-    if (entry.page !== undefined) {
-      const kind = entry.top === undefined ? "/Fit" : `/XYZ 0 ${entry.top} null`;
-      parts.push(`/Dest [${pageIds[entry.page - 1]} 0 R ${kind}]`);
-    }
-    if (entry.url !== undefined) parts.push(`/A << /S /URI /URI ${literal(entry.url)} >>`);
+    const parts = [
+      `/Title ${literal(entry.title)}`,
+      `/Parent ${parent} 0 R`,
+      outlineTarget(entry, pageIds),
+    ];
     if (index > 0) parts.push(`/Prev ${ids[index - 1]} 0 R`);
     if (index < ids.length - 1) parts.push(`/Next ${ids[index + 1]} 0 R`);
     const own = ids[index] ?? 0;
@@ -369,11 +397,67 @@ function blackImage(side: number): string {
   );
 }
 
-/** A imagem que cobre a página, se ela tem uma, e a entrada dela nos recursos. */
-function background(table: ObjectTable, page: PageSpec): { images: string; painted: boolean } {
-  const picture = page.photo ? photo(400) : page.hugeImage ? blackImage(25_000) : null;
-  if (picture === null) return { images: "", painted: false };
-  return { images: `/XObject << /Photo ${table.add(picture)} 0 R >>`, painted: true };
+/** Uma imagem de 64 pontos de lado: `at` diz a cor de cada um. */
+function image(at: (x: number, y: number) => [red: number, green: number, blue: number]): string {
+  const side = 64;
+  const pixels = Array.from({ length: side * side }, (_, index) =>
+    String.fromCharCode(...at(index % side, Math.floor(index / side))),
+  ).join("");
+  return stream(
+    pixels,
+    `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate true`,
+  );
+}
+
+const PICTURES = {
+  photo: () => image((x, y) => [220 - x - y, 100 - y, 60 - Math.floor(x / 2)]),
+  scan: () => image((_, y) => (y % 8 === 4 ? [20, 20, 20] : [250, 250, 250])),
+};
+
+/** As imagens da página: a entrada delas nos recursos e o que as desenha, por baixo do texto. */
+function pageImages(
+  table: ObjectTable,
+  page: PageSpec,
+  width: number,
+  height: number,
+): { resources: string; paint: string } {
+  const names: string[] = [];
+  const paint: string[] = [];
+  const cover = page.photo ? photo(400) : page.hugeImage ? blackImage(25_000) : null;
+  if (cover !== null) {
+    names.push(`/Cover ${table.add(cover)} 0 R`);
+    paint.push(`q ${width} 0 0 ${height} 0 0 cm /Cover Do Q`);
+  }
+  for (const [index, { rect, kind, tilt = 0, grouped }] of (page.pictures ?? []).entries()) {
+    const picture = `/Picture${index} ${table.add(PICTURES[kind]())} 0 R`;
+    const [across, up] = [Math.cos((tilt * Math.PI) / 180), Math.sin((tilt * Math.PI) / 180)];
+    const matrix = [
+      rect.width * across,
+      rect.width * up,
+      -rect.height * up,
+      rect.height * across,
+      rect.x,
+      rect.y,
+    ];
+    const drawn = `q ${matrix.map((value) => value.toFixed(3)).join(" ")} cm /Picture${index} Do Q`;
+    if (grouped) {
+      const group = stream(
+        drawn,
+        `/Type /XObject /Subtype /Form /BBox ${rectangle(rect)} /Group << /S /Transparency /I true >> /Resources << /XObject << ${picture} >> >>`,
+      );
+      names.push(`/Group${index} ${table.add(group)} 0 R`);
+      // Opaco, o grupo seria desenhado direto na página.
+      paint.push(`q /Faded gs /Group${index} Do Q`);
+    } else {
+      names.push(picture);
+      paint.push(drawn);
+    }
+  }
+  if (names.length === 0) return { resources: "", paint: "" };
+  return {
+    resources: `/XObject << ${names.join(" ")} >> /ExtGState << /Faded << /ca 0.99 >> >>`,
+    paint: `${paint.join("\n")}\n`,
+  };
 }
 
 /** Os bytes do PDF descrito. */
@@ -390,10 +474,8 @@ export function buildPdf(spec: PdfSpec): Buffer {
     const own = pageIds[index] ?? 0;
     const [width, height] = page.size ?? A4;
     const text = pageContent(page.lines ?? [], height);
-    const { images, painted } = background(table, page);
-    const content = table.add(
-      stream(painted ? `q ${width} 0 0 ${height} 0 0 cm /Photo Do Q\n${text}` : text),
-    );
+    const images = pageImages(table, page, width, height);
+    const content = table.add(stream(images.paint + text));
     const fields = (page.fields ?? []).map((field) => table.add(fieldBody(table, field, own)));
     fieldIds.push(...fields);
     const annotations = [
@@ -409,7 +491,7 @@ export function buildPdf(spec: PdfSpec): Buffer {
     ];
     table.set(
       own,
-      `<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 ${font} 0 R >> ${images} >> /Contents ${content} 0 R /Annots [${annotations.map((id) => `${id} 0 R`).join(" ")}] >>`,
+      `<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 ${font} 0 R >> ${images.resources} >> /Contents ${content} 0 R /Annots [${annotations.map((id) => `${id} 0 R`).join(" ")}] >>`,
     );
   });
   const kids = pageIds.map((id, index) => `${spec.pages[index]?.missing ? 9999 : id} 0 R`);

@@ -6,7 +6,7 @@
 // delas, a aba ativa responde sozinha, mostra a espera e avisa quando não há texto.
 
 import { allText, type TextSource } from "./document-text";
-import { pdfjsLib } from "./pdfjs";
+import { type PDFDocumentProxy, pdfjsLib } from "./pdfjs";
 import { toast } from "./ui";
 
 const MARKER = "#hiddenCopyElement";
@@ -41,20 +41,55 @@ export function limitCopyTo(active: () => CopySource | null): void {
   );
 }
 
+/** O texto do documento inteiro, a caminho. */
+export interface Reading {
+  /** Falha se a pessoa desistiu, ou se uma página não se leu. */
+  text: Promise<string>;
+  /** Se a pessoa desistiu. */
+  signal: AbortSignal;
+  end(): void;
+}
+
 /**
- * Copia o texto do documento inteiro. Em documento longo leva alguns segundos: enquanto isso
- * `root` mostra a espera, e o Esc desiste.
+ * Lê o texto do documento inteiro, com `pageBreak` entre as páginas. Em documento longo leva
+ * alguns segundos: até `end`, `root` mostra a espera, e o Esc desiste. Devolve `null` se já há
+ * uma leitura em curso.
  */
-export async function copyDocumentText(source: TextSource, root: HTMLElement): Promise<void> {
-  if (root.classList.contains("copying")) return;
+export function readDocument(
+  source: TextSource,
+  root: HTMLElement,
+  pageBreak?: string,
+): Reading | null {
+  if (root.classList.contains("copying")) return null;
   root.classList.add("copying");
   const abort = new AbortController();
-  const cancel = (event: KeyboardEvent): void => {
-    if (event.key === "Escape") abort.abort();
+  const { signal } = abort;
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape") return;
+      // Só desiste da leitura: não sai também da tela cheia.
+      event.preventDefault();
+      abort.abort();
+    },
+    { capture: true, signal },
+  );
+  return {
+    text: allText(source, signal, pageBreak),
+    signal,
+    end: () => {
+      abort.abort();
+      root.classList.remove("copying");
+    },
   };
-  window.addEventListener("keydown", cancel, { capture: true, signal: abort.signal });
+}
+
+/** Copia o texto do documento inteiro. */
+export async function copyDocumentText(source: PDFDocumentProxy, root: HTMLElement): Promise<void> {
+  const reading = readDocument(source, root);
+  if (!reading) return;
   let empty = false;
-  const text = allText(source, abort.signal).then((all) => {
+  const text = reading.text.then((all) => {
     empty = all.trim() === "";
     // A recusa deixa a área de transferência como estava.
     if (empty) throw new Error("nothing to copy");
@@ -63,14 +98,22 @@ export async function copyDocumentText(source: TextSource, root: HTMLElement): P
   try {
     // Pedida agora, com o texto a caminho: o navegador só aceita a cópia logo após a tecla.
     await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
-    toast("success", "Texto do documento copiado.");
+    toast("success", `Texto do documento copiado.${await copyWarning(source)}`);
   } catch {
     if (empty) toast("info", "Este documento não tem texto para copiar.");
-    else if (!abort.signal.aborted && root.isConnected) {
+    else if (!reading.signal.aborted && root.isConnected) {
       toast("error", "Não foi possível copiar o texto do documento.");
     }
   } finally {
-    abort.abort();
-    root.classList.remove("copying");
+    reading.end();
   }
+}
+
+/** O que se diz a quem leva o conteúdo de um documento cujo autor não queria que ele saísse;
+ * vazio quando o autor não o restringe. Copiar continua sendo escolha da pessoa. */
+export async function copyWarning(pdf: Pick<PDFDocumentProxy, "getPermissions">): Promise<string> {
+  const allowed = await pdf.getPermissions().catch(() => null);
+  return allowed === null || allowed.has(pdfjsLib.PermissionFlag.COPY)
+    ? ""
+    : " O autor do documento pediu que o conteúdo não seja copiado.";
 }

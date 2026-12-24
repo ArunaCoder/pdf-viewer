@@ -27,6 +27,7 @@
   .menu-item:focus,
   .page-input:focus,
   .input:focus,
+  .zoom-box:has(.zoom-input:focus),
   .search-box:has(.search-input:focus),
   .attachment-filter:has(input:focus) {
     outline: 2px solid Highlight;
@@ -128,8 +129,13 @@
     color: CanvasText;
   }
 
+  .area-mark {
+    border-color: Highlight;
+  }
+
   .input[aria-invalid="true"],
   .page-input[aria-invalid="true"],
+  .zoom-box:has(.zoom-input[aria-invalid="true"]),
   .search-box.not-found {
     border-style: dashed;
   }
