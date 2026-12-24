@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Emitter as _, Runtime};
 
+use crate::closing::Closing;
 use crate::documents::{DocumentId, Documents, OpenDocument};
 use crate::error::IpcError;
 use crate::ipc::dto::{DocumentInfo, OpenFailure, OpenOutcome, Session};
@@ -60,6 +61,8 @@ impl<R: Runtime> Page for AppHandle<R> {
 pub struct AppState {
     pub documents: Arc<Documents>,
     pub opened_copies: Arc<OpenedCopies>,
+    /// O que está por salvar, que segura o fechamento da janela.
+    pub closing: Closing,
     recent: Arc<Mutex<RecentFiles>>,
     inbox: Arc<Mutex<Inbox>>,
 }
@@ -72,6 +75,7 @@ impl AppState {
             opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
             recent: Arc::new(Mutex::new(RecentFiles::new(recent_file))),
             inbox: Arc::default(),
+            closing: Closing::default(),
         }
     }
 
@@ -167,10 +171,13 @@ impl AppState {
     /// ninguém para ver e o que ainda está abrindo. A partir daqui, as mudanças vão como
     /// aviso.
     ///
+    /// O que estava por salvar numa página anterior se foi com ela.
+    ///
     /// # Errors
     ///
     /// Trava envenenada.
     pub fn start_session(&self) -> Result<Session, IpcError> {
+        self.closing.page_arrived();
         // A lista de documentos é lida com a caixa na mão: o que abrir depois dela já sai
         // como aviso, e nenhum documento escapa entre as duas formas.
         let mut inbox = self.inbox();

@@ -25,5 +25,8 @@ export type IpcErrorCode =
   | "blocked_executable"
   | "unsupported_link"
   | "not_on_disk"
+  | "file_changed"
+  | "read_only_file"
+  | "edit_mismatch"
   | "unknown_recent"
   | "internal";

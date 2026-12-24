@@ -3,6 +3,13 @@
 //! acontece.
 //!
 //! O texto diz o que fazer, em português; o erro do sistema, em inglês, fica no log.
+//!
+//! # Fora do Windows, só o log
+//!
+//! No Windows a caixa é a do próprio sistema, que não depende de nada do app. No Linux, onde
+//! ele só roda em desenvolvimento, o `rfd` a desenha com o GTK numa thread dele, e ela não
+//! aparece: o laço de eventos do GTK é um só por processo e já pertence à thread principal,
+//! que está parada à espera da caixa. O app fica preso ali, com o motivo já no log.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

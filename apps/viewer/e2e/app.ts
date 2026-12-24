@@ -5,11 +5,13 @@
 import { test as base, expect, type Page } from "@playwright/test";
 
 import type {
+  Attachment,
   AttachmentListing,
   DocumentInfo,
   RecentEntry,
   RecentState,
   Session,
+  Signature,
 } from "../src/ipc";
 
 export { expect };
@@ -19,6 +21,9 @@ export interface FakeDocument {
   name: string;
   bytes: Buffer;
   listing?: AttachmentListing;
+  signatures?: Signature[];
+  /** Documento que veio de um anexo, sem arquivo próprio em disco. */
+  fromAttachment?: boolean;
   /** Ainda não abriu quando a página sobe; chega com `deliver`. */
   later?: boolean;
 }
@@ -37,19 +42,28 @@ export interface LaunchOptions {
   responses?: Record<string, unknown>;
   /** Comandos que falham, com o código do erro. */
   failures?: Record<string, string>;
+  /** Comandos que demoram, em milissegundos. */
+  delays?: Record<string, number>;
+  /** Se espera a primeira página; não, quando o cenário é o que vem antes dela. */
+  waitForPage?: boolean;
 }
 
 export interface IpcCall {
   command: string;
   args: Record<string, unknown>;
+  /** Os cabeçalhos e o corpo (em base64) da chamada que leva bytes em vez de argumentos. */
+  headers?: Record<string, string>;
+  body?: string;
 }
 
 interface MockSetup {
   session: Session;
   listings: Record<number, AttachmentListing>;
+  signatures: Record<number, Signature[]>;
   recent: Array<RecentEntry & { state: RecentState }>;
   responses: Record<string, unknown>;
   failures: Record<string, string>;
+  delays: Record<string, number>;
 }
 
 declare global {
@@ -101,7 +115,10 @@ function installFakeRust(setup: MockSetup): void {
     attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
     verify_attachment: () => ({ status: "not_declared" }),
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
+    save_document: () => ({ path: "C:\\Documentos\\original.pdf" }),
+    save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
     save_attachment: () => ({ path: "C:\\Documentos\\anexo.xml" }),
+    list_signatures: ({ documentId }) => setup.signatures[Number(documentId)] ?? [],
     "plugin:event|listen": ({ event, handler }) => {
       const name = String(event);
       listeners.set(name, [...(listeners.get(name) ?? []), Number(handler)]);
@@ -113,8 +130,25 @@ function installFakeRust(setup: MockSetup): void {
       return null;
     },
   };
-  const invoke = async (command: string, args: Record<string, unknown> = {}): Promise<unknown> => {
-    window.ipcCalls.push({ command, args });
+  const base64 = (bytes: Uint8Array): string => {
+    let text = "";
+    for (const byte of bytes) text += String.fromCharCode(byte);
+    return btoa(text);
+  };
+  const invoke = async (
+    command: string,
+    payload: Record<string, unknown> | Uint8Array = {},
+    options: { headers?: Record<string, string> } = {},
+  ): Promise<unknown> => {
+    const binary = payload instanceof Uint8Array;
+    const args = binary ? {} : payload;
+    window.ipcCalls.push({
+      command,
+      args,
+      ...(binary ? { headers: options.headers ?? {}, body: base64(payload) } : {}),
+    });
+    const delay = setup.delays[command];
+    if (delay !== undefined) await new Promise((resolve) => setTimeout(resolve, delay));
     const code = setup.failures[command];
     if (code !== undefined) throw { code, message: "simulated failure" };
     if (command in setup.responses) return setup.responses[command];
@@ -140,6 +174,25 @@ function installFakeRust(setup: MockSetup): void {
   });
 }
 
+/** Um anexo da lista que o Rust simulado devolve; cada cenário diz só o que lhe importa. */
+export function attachment(fields: Partial<Attachment> = {}): Attachment {
+  return {
+    id: 1,
+    name: "nota.xml",
+    description: null,
+    mimeType: "text/xml",
+    declaredSize: 2048,
+    created: null,
+    modified: null,
+    hasChecksum: false,
+    relationship: null,
+    origin: { kind: "document" },
+    kind: "text",
+    executable: false,
+    ...fields,
+  };
+}
+
 /** O app aberto, com os atalhos que os cenários repetem. */
 export class ViewerApp {
   /** Erros do webview durante o teste; todo cenário termina conferindo que não houve. */
@@ -156,17 +209,22 @@ export class ViewerApp {
     recent = [],
     responses = {},
     failures = {},
+    delays = {},
+    waitForPage = documents.some(({ later }) => !later),
   }: LaunchOptions = {}): Promise<void> {
-    this.infos = documents.map(({ name, bytes }, index) => ({
+    this.infos = documents.map(({ name, bytes, fromAttachment }, index) => ({
       id: index + 1,
       name,
       size: bytes.length,
-      path: `C:\\Documentos\\${name}`,
-      parentId: null,
+      path: fromAttachment ? null : `C:\\Documentos\\${name}`,
+      parentId: fromAttachment ? 0 : null,
     }));
     const opened = this.infos.filter((_, index) => !documents[index]?.later);
     const listings = Object.fromEntries(
       documents.flatMap(({ listing }, index) => (listing ? [[index + 1, listing]] : [])),
+    );
+    const signatures = Object.fromEntries(
+      documents.map(({ signatures: found }, index) => [index + 1, found ?? []]),
     );
     await this.page.route("**/__document/*", async (route) => {
       const id = Number(new URL(route.request().url()).pathname.split("/").pop());
@@ -178,6 +236,7 @@ export class ViewerApp {
     await this.page.addInitScript(installFakeRust, {
       session: { documents: opened, failed: [], opening: [] },
       listings,
+      signatures,
       recent: recent.map(({ name, folder, state = "available" }, index) => ({
         id: index + 1,
         name,
@@ -186,9 +245,10 @@ export class ViewerApp {
       })),
       responses,
       failures,
+      delays,
     });
     await this.page.goto("/");
-    if (opened.length > 0) await this.waitForPage();
+    if (waitForPage) await this.waitForPage();
   }
 
   /** O Rust entrega o documento `name`, como na segunda instância e no arrastar. */

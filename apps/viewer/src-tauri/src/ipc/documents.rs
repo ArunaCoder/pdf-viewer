@@ -9,10 +9,10 @@ use tauri_plugin_opener::OpenerExt as _;
 
 use super::dto::{DocumentInfo, RecentDto, RecentStateDto, SavedFile, Session};
 use super::{blocking, file_dialog, state_of};
-use crate::documents::{DocumentId, Source};
+use crate::documents::{DocumentId, OpenDocument, Source};
 use crate::error::{IpcError, IpcErrorCode};
-use crate::fs_ops::{mark_from_internet, write_replacing};
 use crate::recent::RecentId;
+use crate::saving::copy_unchanged;
 
 /// Os esquemas de link que o app entrega ao sistema.
 const OPENABLE_SCHEMES: &[&str] = &["http", "https", "mailto"];
@@ -141,7 +141,9 @@ pub async fn document_bytes<R: Runtime>(document_id: DocumentId, app: AppHandle<
 #[tauri::command]
 pub async fn close_document<R: Runtime>(document_id: DocumentId, app: AppHandle<R>) -> Result<(), IpcError> {
     blocking(move || {
-        if state_of(&app).documents.close(document_id)? {
+        let state = state_of(&app);
+        state.closing.set_unsaved(document_id, false);
+        if state.documents.close(document_id)? {
             log::info!("closed document {document_id}");
         }
         Ok(())
@@ -149,32 +151,34 @@ pub async fn close_document<R: Runtime>(document_id: DocumentId, app: AppHandle<
     .await
 }
 
-/// Salva uma cópia do PDF onde o usuário escolher — o caminho para guardar o PDF que veio
-/// de um anexo, que então leva a marca de arquivo baixado como os outros anexos.
+/// Salva uma cópia do PDF, sem alteração, onde o usuário escolher — o caminho para guardar o
+/// PDF que veio de um anexo, que então leva a marca de arquivo baixado como os outros anexos.
 #[tauri::command]
 pub async fn save_document_copy<R: Runtime>(
     document_id: DocumentId,
     app: AppHandle<R>,
 ) -> Result<Option<SavedFile>, IpcError> {
     blocking(move || {
-        let document = state_of(&app).documents.get(document_id)?;
-        let Some(path) = file_dialog(&app, "Salvar cópia do PDF")
-            .set_file_name(safe_file_name(&document.name))
-            .add_filter("Documento PDF", &["pdf"])
-            .blocking_save_file()
-            .and_then(|path| path.into_path().ok())
-        else {
+        let documents = state_of(&app).documents;
+        let document = documents.get(document_id)?;
+        let Some(path) = pick_copy_path(&app, &document) else {
             return Ok(None);
         };
-        write_replacing(&path, &document.bytes).map_err(|error| IpcError::io("saving the document copy", &error))?;
-        if matches!(document.source, Source::Attachment { .. }) {
-            mark_from_internet(&path);
-        }
+        copy_unchanged(&documents, &document, &path)?;
         Ok(Some(SavedFile {
             path: path.display().to_string(),
         }))
     })
     .await
+}
+
+/// O seletor nativo de onde gravar uma cópia do documento; `None` se a pessoa desistir.
+pub fn pick_copy_path<R: Runtime>(app: &AppHandle<R>, document: &OpenDocument) -> Option<PathBuf> {
+    file_dialog(app, "Salvar cópia do PDF")
+        .set_file_name(safe_file_name(&document.name))
+        .add_filter("Documento PDF", &["pdf"])
+        .blocking_save_file()
+        .and_then(|path| path.into_path().ok())
 }
 
 /// Mostra o arquivo do documento selecionado no Explorador.

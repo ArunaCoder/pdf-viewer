@@ -59,20 +59,19 @@ test("o arquivo fechado abre de novo se for pedido de novo", async ({ app }) => 
 
 test("o arquivo lento é anunciado, e o rápido não pisca na tela", async ({ app }) => {
   await app.launch();
-  const notice = app.page.locator(".opening");
-  await expect(notice).toHaveRole("status");
+  const notice = app.page.getByRole("status").locator(".toast-progress");
 
   await app.emit("documents-opening", ["rapido.pdf"]);
   await app.emit("documents-opening", []);
   await app.page.waitForTimeout(600);
-  await expect(notice).toBeEmpty();
+  await expect(notice).toHaveCount(0);
 
   await app.emit("documents-opening", ["lento.pdf", "outro.pdf"]);
   await expect(notice).toHaveText("Abrindo lento.pdf e mais 1…");
   await app.emit("documents-opening", ["lento.pdf"]);
   await expect(notice).toHaveText("Abrindo lento.pdf…");
   await app.emit("documents-opening", []);
-  await expect(notice).toBeEmpty();
+  await expect(notice).toHaveCount(0);
 });
 
 test("a falha de abrir diz o arquivo e o que fazer", async ({ app }) => {
@@ -119,8 +118,28 @@ test("o recente fora do ar fica na lista, com o motivo, até a pessoa tirar", as
 });
 
 test("o aviso do arquivo que sumiu oferece tirá-lo da lista", async ({ app }) => {
+  await app.launch({
+    recent: [
+      { name: "sumiu.pdf", folder: "C:\\Docs", state: "missing" },
+      { name: "ata.pdf", folder: "C:\\Docs" },
+    ],
+  });
+  const toast = app.page.locator(".toast:not(.leaving)");
+  await app.page.getByRole("button", { name: /sumiu\.pdf/ }).click();
+  await toast.getByRole("button", { name: "Tirar da lista" }).click();
+  await expect(app.page.locator(".recent-row")).toHaveCount(1);
+  await expect(toast).toHaveCount(0);
+  await expect(
+    app.page.locator(".recent-row").getByRole("button", { name: "Tirar da lista" }),
+    "o foco vai para o item que tomou o lugar",
+  ).toBeFocused();
+});
+
+test("tirar o recente pela lista leva junto o aviso de que ele não abriu", async ({ app }) => {
   await app.launch({ recent: [{ name: "sumiu.pdf", folder: "C:\\Docs", state: "missing" }] });
   await app.page.getByRole("button", { name: /sumiu\.pdf/ }).click();
-  await app.page.locator(".toast").getByRole("button", { name: "Tirar da lista" }).click();
-  await expect(app.page.locator(".recent-row")).toHaveCount(0);
+  await expect(app.page.locator(".toast-error")).toBeVisible();
+  await app.page.locator(".recent-row").getByRole("button", { name: "Tirar da lista" }).click();
+  await expect(app.page.locator(".toast-error")).toHaveCount(0);
+  await expect(app.page.getByRole("button", { name: "Abrir PDF", exact: true })).toBeFocused();
 });

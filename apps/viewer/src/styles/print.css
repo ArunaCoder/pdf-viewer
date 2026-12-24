@@ -1,0 +1,168 @@
+/* ── Diálogo de impressão ────────────────────────────────────────────────── */
+
+.print-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.print-group {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.print-group legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.print-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.print-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.print-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.print-range,
+.print-select {
+  height: 34px;
+  font-size: var(--text-md);
+}
+
+.print-range {
+  width: 200px;
+}
+
+.print-select {
+  width: auto;
+}
+
+.print-select option {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+
+.print-group .field-error {
+  margin: 0;
+}
+
+.print-group .field-error:empty,
+.print-summary:empty {
+  display: none;
+}
+
+.print-summary,
+.print-hint {
+  margin: 0;
+}
+
+.print-summary {
+  font-weight: 600;
+}
+
+.print-hint {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.print-notice {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.print-progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+  appearance: none;
+}
+
+.print-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.print-progress::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--gradient-brand);
+}
+
+/* ── O papel ─────────────────────────────────────────────────────────────── */
+
+#print-sheets {
+  display: none;
+}
+
+/* Só as folhas preparadas pelo `print.ts` chegam ao papel. Impressão pedida por outro
+ * caminho sai em branco, e nunca com a interface do app. */
+@media print {
+  :root[data-theme] {
+    color-scheme: light;
+  }
+
+  html,
+  body {
+    height: auto;
+    overflow: visible;
+    background: var(--paper);
+  }
+
+  /* O `id` pesa mais que qualquer classe: vale também para o diálogo e o aviso abertos. */
+  body > :not(#print-sheets) {
+    display: none;
+  }
+
+  #print-sheets {
+    display: block;
+  }
+
+  /* Um pixel mais curta que a folha: o arredondamento do driver para a unidade do papel
+   * não a faz transbordar e puxar uma folha em branco. */
+  .print-sheet {
+    position: relative;
+    height: calc(var(--sheet-height) - 1px);
+    overflow: hidden;
+    break-after: page;
+    break-inside: avoid;
+  }
+
+  .print-sheet:last-child {
+    break-after: auto;
+  }
+
+  .print-sheet img {
+    position: absolute;
+    display: block;
+  }
+}

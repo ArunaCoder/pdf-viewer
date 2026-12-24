@@ -20,6 +20,7 @@
   background: var(--surface-1);
   color: var(--text-2);
   line-height: 1.55;
+  overflow-wrap: anywhere;
   box-shadow: var(--shadow-lg);
 }
 
@@ -33,6 +34,10 @@
 .startup-card p,
 .startup-card ol {
   margin: 0;
+}
+
+.startup-card p:empty {
+  display: none;
 }
 
 .startup-card ol {

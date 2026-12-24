@@ -18,6 +18,7 @@
 //! A leitura dos anexos e a decisão do que é seguro fazer com eles são do núcleo
 //! (`pdf-attachments`); aqui ficam o disco, os diálogos e o sistema.
 
+mod closing;
 mod documents;
 mod error;
 mod failure;
@@ -28,6 +29,7 @@ mod logger;
 mod navigation;
 mod opened_copies;
 mod recent;
+mod saving;
 mod state;
 
 use std::ffi::OsString;
@@ -143,9 +145,13 @@ fn on_second_instance<R: Runtime>(app: &AppHandle<R>, argv: Vec<String>, cwd: St
 }
 
 fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
-    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-        let app = window.app_handle();
-        app.state::<AppState>().open_in_background(app, paths.clone());
+    match event {
+        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+            let app = window.app_handle();
+            app.state::<AppState>().open_in_background(app, paths.clone());
+        }
+        WindowEvent::CloseRequested { api, .. } => closing::on_close_requested(window, api),
+        _ => {}
     }
 }
 

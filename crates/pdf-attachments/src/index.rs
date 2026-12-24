@@ -171,6 +171,30 @@ struct Entry {
     checksum: Option<[u8; 16]>,
 }
 
+/// O documento em `bytes`, decifrado com `password` se for protegido, com o teto de
+/// descompressão deste crate — a porta única por onde um PDF entra no `lopdf`.
+///
+/// # Errors
+///
+/// Os de [`AttachmentIndex::open`].
+pub fn load(bytes: &[u8], password: Option<&str>) -> Result<Document, OpenError> {
+    let options = LoadOptions {
+        password: password.map(str::to_owned),
+        max_decompressed_size: Some(MAX_OBJECT_STREAM_BYTES),
+        ..LoadOptions::default()
+    };
+    let document = Document::load_mem_with_options(bytes, options).map_err(|error| match error {
+        lopdf::Error::InvalidPassword => OpenError::WrongPassword,
+        other => OpenError::Malformed(other),
+    })?;
+    // Sem a senha certa o `lopdf` ainda devolve o documento, com o conteúdo cifrado e
+    // sem estado de decifragem: os nomes e os streams seriam ruído.
+    if document.is_encrypted() && !document.was_encrypted() {
+        return Err(OpenError::PasswordRequired);
+    }
+    Ok(document)
+}
+
 /// Os anexos de um PDF.
 pub struct AttachmentIndex {
     entries: Vec<Entry>,
@@ -198,20 +222,7 @@ impl AttachmentIndex {
     /// [`OpenError::WrongPassword`] se a dada não serve e [`OpenError::Malformed`] se o
     /// arquivo não for um PDF legível.
     pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Self, OpenError> {
-        let options = LoadOptions {
-            password: password.map(str::to_owned),
-            max_decompressed_size: Some(MAX_OBJECT_STREAM_BYTES),
-            ..LoadOptions::default()
-        };
-        let document = Document::load_mem_with_options(bytes, options).map_err(|error| match error {
-            lopdf::Error::InvalidPassword => OpenError::WrongPassword,
-            other => OpenError::Malformed(other),
-        })?;
-        // Sem a senha certa o `lopdf` ainda devolve o documento, com o conteúdo cifrado e
-        // sem estado de decifragem: os nomes e os streams seriam ruído.
-        if document.is_encrypted() && !document.was_encrypted() {
-            return Err(OpenError::PasswordRequired);
-        }
+        let document = load(bytes, password)?;
         Ok(Self::from_document(&document))
     }
 

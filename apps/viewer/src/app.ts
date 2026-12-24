@@ -5,6 +5,8 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf, shortcutText } from "./commands";
+import { copyText, installContextMenu } from "./context-menu";
 import { DocumentView } from "./document-view";
 import { clear, el } from "./dom";
 import { icon } from "./icons";
@@ -14,6 +16,7 @@ import {
   type DocumentInfo,
   type OpenFailure,
   type OpenOutcome,
+  onCloseRequested,
   onDocumentsOpened,
   onDocumentsOpening,
   openRecent,
@@ -22,19 +25,22 @@ import {
   recentDocuments,
   removeRecent,
   type Session,
-  saveDocumentCopy,
   showInFolder,
   startSession,
   toFailure,
 } from "./ipc";
 import { OpeningNotice } from "./opening-notice";
+import { viewerLib } from "./pdfjs";
+import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
 import { recentSection } from "./recents";
+import { focusNextArea } from "./regions";
+import { WindowCloser } from "./saving";
 import { rememberedTabs, rememberTabs } from "./session-tabs";
 import { comboOf } from "./shortcuts";
 import { cycleIndex, indexAfterClose, insertionIndex, restoredOrder } from "./tab-order";
 import { applyTheme, currentTheme } from "./theme";
-import { Toolbar } from "./toolbar";
-import { button, toast } from "./ui";
+import { Toolbar, type ToolbarActions } from "./toolbar";
+import { button, hasLayer, type MenuEntry, mountToasts, setFocusHome, toast } from "./ui";
 
 const APP_NAME = "Violeta PDF";
 
@@ -58,16 +64,27 @@ export class App {
       ]),
     ],
   );
+  private readonly actions: ToolbarActions = {
+    open: () => void this.pick(),
+    save: () => this.active?.saver.save(),
+    saveCopy: () => void this.active?.saver.saveCopy(),
+    showInFolder: () => void this.showInFolder(),
+    print: () => void this.active?.print(),
+    toggleFullscreen: () => void toggleFullscreen(),
+  };
+  private readonly closer = new WindowCloser<DocumentView>(
+    () => this.views,
+    () => this.active,
+    (view) => this.activate(view),
+  );
+  private windowTitle = "";
+  /** Tira da tela o aviso de que um recente não abriu. */
+  private dismissRecentFailure: (() => void) | null = null;
   private readonly toolbar: Toolbar;
   private readonly themeButton: HTMLButtonElement;
 
   constructor(private readonly mount: HTMLElement) {
-    this.toolbar = new Toolbar({
-      open: () => void this.pick(),
-      saveCopy: () => void this.saveCopy(),
-      showInFolder: () => void this.showInFolder(),
-      toggleFullscreen: () => void toggleFullscreen(),
-    });
+    this.toolbar = new Toolbar(this.actions);
     this.themeButton = button({
       icon: "sun",
       title: "Alternar tema",
@@ -87,7 +104,8 @@ export class App {
           this.tabs,
           button({
             icon: "plus",
-            title: "Abrir PDF (Ctrl+O)",
+            command: "open",
+            title: "Abrir PDF em nova aba",
             class: "tab-new",
             onClick: () => void this.pick(),
           }),
@@ -95,7 +113,7 @@ export class App {
           this.themeButton,
           button({
             icon: "maximize",
-            title: "Tela cheia (F11)",
+            command: "fullscreen",
             onClick: () => void toggleFullscreen(),
           }),
         ]),
@@ -104,8 +122,19 @@ export class App {
       ]),
       this.dropOverlay,
     );
-    this.stage.append(this.welcome, this.opening.root);
+    this.stage.append(this.welcome);
+    mountToasts();
+    setFocusHome(() => this.active?.focus());
     window.addEventListener("keydown", (event) => this.onKey(event));
+    // Como a pessoa anda pela janela: o estilo mostra o contorno do documento só a quem usa
+    // o teclado para isso.
+    window.addEventListener("pointerdown", () => markNavigation("pointer"), true);
+    this.stage.addEventListener("click", (event) => this.returnToDocument(event));
+    installContextMenu({
+      activeView: () => this.active,
+      tabEntries: (id) => this.tabEntries(id),
+      search: (text) => this.toolbar.search(text),
+    });
     await this.listenForDrops();
     await this.listenToRust();
     await this.refresh();
@@ -118,6 +147,7 @@ export class App {
     const restored = new Promise<void>((resolve) => {
       ready = resolve;
     });
+    await onCloseRequested(() => void this.closer.run());
     await onDocumentsOpened((outcome) => void restored.then(() => this.receive(outcome)));
     await onDocumentsOpening((names) => void restored.then(() => this.opening.update(names)));
     this.restore(await startSession());
@@ -173,9 +203,14 @@ export class App {
     void this.refresh();
   }
 
-  private async close(view: DocumentView): Promise<void> {
+  /** Fecha a aba; `false` se a pessoa preferiu mantê-la, com o que há nela por salvar. */
+  private async close(view: DocumentView): Promise<boolean> {
+    if (!this.views.includes(view)) return true;
+    // A pergunta é sobre o que está na tela.
+    if (view.state.modified && view !== this.active) this.activate(view);
+    if (!(await view.saver.confirmClose())) return false;
     const index = this.views.indexOf(view);
-    if (index < 0) return;
+    if (index < 0) return true;
     this.views.splice(index, 1);
     if (this.active === view) {
       const next = indexAfterClose(index, this.views.length + 1);
@@ -189,10 +224,68 @@ export class App {
     const released = closeDocument(view.info.id).catch(() => undefined);
     await view.destroy();
     await released;
+    return true;
+  }
+
+  /**
+   * Fecha `closing` um a um; a aba `keep` fica à vista se a ativa estiver entre elas. Desistir
+   * de fechar uma delas para ali: ela fica à vista, e as seguintes não se fecham.
+   */
+  private async closeAll(closing: DocumentView[], keep: DocumentView): Promise<void> {
+    const home = this.active && !closing.includes(this.active) ? this.active : keep;
+    if (this.active !== home) this.activate(home);
+    for (const view of closing) {
+      if (!(await this.close(view))) return;
+    }
+    // Perguntar sobre uma aba a trouxe para a frente.
+    if (this.active !== home && this.views.includes(home)) this.activate(home);
+  }
+
+  private tabEntries(id: number): MenuEntry[] {
+    const index = this.views.findIndex((view) => view.info.id === id);
+    const view = this.views[index];
+    if (!view) return [];
+    const { path } = view.info;
+    const others = this.views.filter((other) => other !== view);
+    const right = this.views.slice(index + 1);
+    return [
+      {
+        label: "Fechar",
+        icon: "x",
+        ...(view === this.active ? { shortcut: shortcutText("closeTab") } : {}),
+        run: () => void this.close(view),
+      },
+      {
+        label: "Fechar as outras",
+        disabled: others.length === 0,
+        run: () => void this.closeAll(others, view),
+      },
+      {
+        label: "Fechar as da direita",
+        disabled: right.length === 0,
+        run: () => void this.closeAll(right, view),
+      },
+      { separator: true },
+      {
+        label: "Mostrar na pasta",
+        icon: "folder-open",
+        disabled: path === null,
+        run: () => void this.showInFolder(view),
+      },
+      {
+        label: "Copiar caminho",
+        icon: "copy",
+        disabled: path === null,
+        run: () => void copyText(path ?? "", "Caminho copiado."),
+      },
+    ];
   }
 
   private changed(view: DocumentView): void {
-    if (view === this.active) this.toolbar.render();
+    if (view === this.active) {
+      this.toolbar.render();
+      this.renderTitle();
+    }
     this.renderTabs();
   }
 
@@ -212,7 +305,7 @@ export class App {
     } catch (error) {
       const failure = toFailure(error);
       const gone = failure.code === "file_not_found" || failure.code === "location_unavailable";
-      toast(
+      this.dismissRecentFailure = toast(
         "error",
         `${entry.name}: ${failure.message}`,
         gone ? { label: "Tirar da lista", run: () => void this.removeRecent(entry) } : undefined,
@@ -222,22 +315,22 @@ export class App {
   }
 
   private async removeRecent(entry: RecentEntry): Promise<void> {
-    const position = [...this.welcome.querySelectorAll(".recent-row")].findIndex((row) =>
-      row.contains(document.activeElement),
-    );
+    this.dismissRecentFailure?.();
+    const rows = [...this.welcome.querySelectorAll<HTMLElement>(".recent-row")];
+    const position = rows.findIndex((row) => row.dataset.recent === String(entry.id));
     try {
       await removeRecent(entry.id);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
     await this.refreshRecent();
-    if (position >= 0) this.focusRecent(position);
+    this.focusRecent(position);
   }
 
-  /** O botão que tinha o foco saiu com o item: ele passa para o vizinho, e não para o nada. */
+  /** O botão acionado saiu com o item: o foco passa para o vizinho, e não para o nada. */
   private focusRecent(position: number): void {
     const buttons = [...this.welcome.querySelectorAll<HTMLElement>(".recent-remove")];
-    const next = buttons[Math.min(position, buttons.length - 1)];
+    const next = buttons[Math.min(Math.max(position, 0), buttons.length - 1)];
     (next ?? this.welcome.querySelector<HTMLElement>(".btn-primary"))?.focus();
   }
 
@@ -250,20 +343,10 @@ export class App {
     await this.refreshRecent();
   }
 
-  private async saveCopy(): Promise<void> {
-    if (!this.active) return;
+  private async showInFolder(view = this.active): Promise<void> {
+    if (!view) return;
     try {
-      const saved = await saveDocumentCopy(this.active.info.id);
-      if (saved) toast("success", `Cópia salva em ${saved.path}`);
-    } catch (error) {
-      toast("error", toFailure(error).message);
-    }
-  }
-
-  private async showInFolder(): Promise<void> {
-    if (!this.active) return;
-    try {
-      await showInFolder(this.active.info.id);
+      await showInFolder(view.info.id);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
@@ -277,7 +360,9 @@ export class App {
   private renderThemeButton(): void {
     const dark = currentTheme() === "dark";
     this.themeButton.replaceChildren(icon(dark ? "sun" : "moon"));
-    this.themeButton.title = dark ? "Tema claro" : "Tema escuro";
+    const name = dark ? "Tema claro" : "Tema escuro";
+    this.themeButton.title = name;
+    this.themeButton.setAttribute("aria-label", name);
   }
 
   // ── Renderização ──────────────────────────────────────────────────────────
@@ -287,16 +372,25 @@ export class App {
     this.welcome.hidden = !empty;
     this.toolbar.root.hidden = empty;
     this.renderTabs();
+    this.renderTitle();
     rememberTabs({
       order: this.views.map((view) => view.info.id),
       active: this.active?.info.id ?? null,
     });
-    const title = this.active ? `${this.active.info.name} · ${APP_NAME}` : APP_NAME;
+    if (empty) await this.refreshRecent();
+  }
+
+  private renderTitle(): void {
+    const view = this.active;
+    const title = view
+      ? `${view.state.modified ? "• " : ""}${view.info.name} · ${APP_NAME}`
+      : APP_NAME;
+    if (title === this.windowTitle) return;
+    this.windowTitle = title;
     document.title = title;
-    await getCurrentWindow()
+    void getCurrentWindow()
       .setTitle(title)
       .catch(() => undefined);
-    if (empty) await this.refreshRecent();
   }
 
   private renderTabs(): void {
@@ -309,6 +403,7 @@ export class App {
         {
           class: `tab${active ? " active" : ""}`,
           title: view.info.path ?? `${view.info.name} (anexo)`,
+          dataset: { doc: String(view.info.id) },
           attrs: { role: "tab", "aria-selected": String(active), tabindex: active ? "0" : "-1" },
           on: {
             click: () => this.activate(view),
@@ -321,6 +416,7 @@ export class App {
           el("span", { class: "tab-icon" }, [
             icon(view.info.parentId === null ? "file-pdf" : "paperclip", 15),
           ]),
+          unsavedMark(view),
           el("span", { class: "tab-name", text: view.info.name }),
           count > 0 ? el("span", { class: "tab-dot", title: `${count} anexo(s)` }) : null,
           button({
@@ -407,62 +503,99 @@ export class App {
     });
   }
 
-  /** Os atalhos que valem com ou sem documento aberto. */
-  private readonly globalKeys: Record<string, (event: KeyboardEvent) => void> = {
-    "ctrl+o": () => void this.pick(),
-    "ctrl+tab": () => this.cycle(1),
-    "ctrl+shift+tab": () => this.cycle(-1),
-    f11: () => void toggleFullscreen(),
-    // Recarregar trocaria a sessão inteira por uma vazia, e imprimir imprimiria a
-    // interface do app, não o documento.
-    f5: () => undefined,
-    "ctrl+p": () => undefined,
-    "ctrl+shift+r": () => this.active?.rotate(-90),
-    "ctrl+r": () => this.active?.rotate(90),
+  /** O que cada comando que dispensa documento faz. */
+  private readonly appCommands: Record<CommandsOf<"app">, () => void> = {
+    open: () => this.actions.open(),
+    nextTab: () => this.cycle(1),
+    previousTab: () => this.cycle(-1),
+    nextArea: () => focusNextArea(this.mount, 1),
+    previousArea: () => focusNextArea(this.mount, -1),
+    fullscreen: () => this.actions.toggleFullscreen(),
   };
 
-  /** Os atalhos do documento ativo. */
-  private readonly documentKeys: Record<
-    string,
-    (view: DocumentView, event: KeyboardEvent) => void
+  /** O que cada comando faz no documento ativo. */
+  private readonly documentCommands: Record<CommandsOf<"document">, (view: DocumentView) => void> =
+    {
+      save: () => void this.actions.save(),
+      saveCopy: () => this.actions.saveCopy(),
+      print: () => this.actions.print(),
+      properties: (view) => void view.properties(),
+      closeTab: (view) => void this.close(view),
+      goToPage: () => this.toolbar.focusPage(),
+      back: (view) => view.goBack(),
+      forward: (view) => view.goForward(),
+      find: () => this.toolbar.focusSearch(),
+      findNext: () => this.toolbar.findNext(false),
+      findPrevious: () => this.toolbar.findNext(true),
+      zoomIn: (view) => view.zoomIn(),
+      zoomOut: (view) => view.zoomOut(),
+      fitPage: (view) => view.setScale("page-fit"),
+      actualSize: (view) => view.setScale("page-actual"),
+      fitWidth: (view) => view.setScale("page-width"),
+      rotateRight: (view) => view.rotate(90),
+      rotateLeft: (view) => view.rotate(-90),
+      sidebar: (view) => view.setSidebar(!view.state.sidebarOpen),
+      attachments: (view) => view.setDrawer(!view.state.drawerOpen),
+    };
+
+  /**
+   * O que cada comando de leitura faz. Devolve `false` quando deixa a tecla para o navegador,
+   * que rola melhor quando o foco já está no documento.
+   */
+  private readonly readingCommands: Record<
+    CommandsOf<"reading">,
+    (view: DocumentView) => boolean | undefined
   > = {
-    "ctrl+w": (view) => void this.close(view),
-    "ctrl+f": () => this.toolbar.focusSearch(),
-    f3: () => this.toolbar.findNext(false),
-    "shift+f3": () => this.toolbar.findNext(true),
-    "ctrl+=": (view) => view.zoomIn(),
-    "ctrl++": (view) => view.zoomIn(),
-    "ctrl+shift++": (view) => view.zoomIn(),
-    "ctrl+-": (view) => view.zoomOut(),
-    "ctrl+0": (view) => view.setScale("page-width"),
-    "ctrl+s": () => void this.saveCopy(),
-    "ctrl+d": (view) => void view.properties(),
-    "ctrl+shift+a": (view) => view.setDrawer(!view.state.drawerOpen),
-    f4: (view) => view.setSidebar(!view.state.sidebarOpen),
-  };
-
-  /** Os atalhos de navegação, que não valem enquanto se digita num campo. */
-  private readonly navigationKeys: Record<string, (view: DocumentView) => void> = {
-    home: (view) => view.goToPage(1),
-    end: (view) => view.goToPage(view.state.pages),
-    n: (view) => view.nextPage(),
-    j: (view) => view.nextPage(),
-    p: (view) => view.previousPage(),
-    k: (view) => view.previousPage(),
+    nextPage: (view) => void view.nextPage(),
+    previousPage: (view) => void view.previousPage(),
+    firstPage: (view) => void view.goToPage(1),
+    lastPage: (view) => void view.goToPage(view.state.pages),
+    pageDown: (view) => scroll(view, "pageDown"),
+    pageUp: (view) => scroll(view, "pageUp"),
+    scrollDown: (view) => scroll(view, "scrollDown"),
+    scrollUp: (view) => scroll(view, "scrollUp"),
+    scrollRight: (view) => scroll(view, "scrollRight"),
+    scrollLeft: (view) => scroll(view, "scrollLeft"),
+    selectAll: (view) => void view.selectAll(),
   };
 
   private onKey(event: KeyboardEvent): void {
     const combo = comboOf(event);
-    const view = this.active;
-    const global = this.globalKeys[combo];
-    const forDocument = view ? this.documentKeys[combo] : undefined;
-    const forNavigation = view && !isTyping(event.target) ? this.navigationKeys[combo] : undefined;
-    if (!global && !forDocument && !forNavigation) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (global) global(event);
-    else if (view && forDocument) forDocument(view, event);
-    else if (view && forNavigation) forNavigation(view);
+    if (event.key === "Tab" || event.key === "F6") markNavigation("keyboard");
+    const id = commandOf(combo);
+    if (id === undefined) {
+      if (BLOCKED_KEYS.has(combo)) event.preventDefault();
+    } else if (isCommandOf(id, "reading")) {
+      // Quem já tratou a tecla — uma lista, um menu, uma caixa do pdf.js — fica com ela.
+      const taken = event.defaultPrevented || hasLayer() || focusOwnsKey(event.target, combo);
+      if (!taken && this.read(id)) event.preventDefault();
+    } else {
+      // Mesmo quando não há o que fazer, a tecla não chega ao navegador: ele imprimiria,
+      // buscaria ou ampliaria a interface do app no lugar do documento.
+      event.preventDefault();
+      if (!hasLayer()) this.run(id);
+    }
+  }
+
+  private run(id: CommandsOf<"app" | "document">): void {
+    if (isCommandOf(id, "app")) this.appCommands[id]();
+    else if (this.active) this.documentCommands[id](this.active);
+  }
+
+  /** Executa o comando de leitura; `false` quando a tecla fica para o navegador. */
+  private read(id: CommandsOf<"reading">): boolean {
+    // Sem documento lido, o Ctrl+A do navegador selecionaria os textos da interface.
+    if (!this.active?.state.loaded) return id === "selectAll";
+    return this.readingCommands[id](this.active) !== false;
+  }
+
+  /** O clique que leva a um ponto do documento deixa o teclado nele, para seguir lendo. */
+  private returnToDocument(event: MouseEvent): void {
+    if (event.detail === 0) return;
+    const target = event.target as Element;
+    if (target.closest(".thumb, .outline-item") && !target.closest(".outline-toggle")) {
+      this.active?.focus();
+    }
   }
 
   private cycle(delta: number): void {
@@ -476,12 +609,24 @@ function reportFailure(failure: OpenFailure): void {
   toast("error", `${failure.name}: ${toFailure(failure.error).message}`);
 }
 
-function isTyping(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLElement && target.isContentEditable)
-  );
+/** O ponto na aba do documento com alterações por salvar. */
+function unsavedMark(view: DocumentView): HTMLElement | null {
+  if (!view.state.modified) return null;
+  const label = "Alterações não salvas";
+  return el("span", {
+    class: view.saver.saving ? "tab-unsaved saving" : "tab-unsaved",
+    title: label,
+    attrs: { role: "img", "aria-label": label },
+  });
+}
+
+function scroll(view: DocumentView, gesture: ScrollGesture): boolean {
+  const { HORIZONTAL, PAGE } = viewerLib.ScrollMode;
+  return scrollDocument(view, gesture, { horizontal: HORIZONTAL, page: PAGE });
+}
+
+function markNavigation(by: "keyboard" | "pointer"): void {
+  document.documentElement.dataset.navigation = by;
 }
 
 async function toggleFullscreen(): Promise<void> {

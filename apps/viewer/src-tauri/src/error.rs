@@ -70,6 +70,12 @@ pub enum IpcErrorCode {
     UnsupportedLink,
     /// A operação pede um documento que está em disco, e este veio de um anexo.
     NotOnDisk,
+    /// O arquivo mudou no disco depois de aberto, e gravar por cima perderia essa mudança.
+    FileChanged,
+    /// O arquivo é somente leitura.
+    ReadOnlyFile,
+    /// O conteúdo a gravar não é um acréscimo ao documento que foi aberto.
+    EditMismatch,
     /// O item da lista de recentes não existe mais.
     UnknownRecent,
     /// Falha interna do app — trava envenenada, tarefa que não terminou.

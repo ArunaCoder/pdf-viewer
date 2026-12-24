@@ -3,9 +3,9 @@
 
 import { el } from "./dom";
 import { type IconName, icon } from "./icons";
-import { openExternalLink, toFailure } from "./ipc";
+import { openExternalLink } from "./ipc";
 import { MINIMUM_WEBVIEW, webviewVersion } from "./requirements";
-import { button, toast } from "./ui";
+import { button } from "./ui";
 
 const WEBVIEW_PAGE = "https://developer.microsoft.com/microsoft-edge/webview2/";
 
@@ -13,6 +13,8 @@ const WEBVIEW_PAGE = "https://developer.microsoft.com/microsoft-edge/webview2/";
 export function outdatedWebviewScreen(): HTMLElement {
   const version = webviewVersion(navigator.userAgent);
   const installed = version === null ? "" : `, e a deste computador é a ${version}`;
+  // Aqui, e não num aviso: os avisos usam recursos que um motor antigo pode não ter.
+  const address = el("p", { attrs: { role: "status" } });
   return screen(
     "download",
     "Falta atualizar um componente do Windows",
@@ -29,15 +31,16 @@ export function outdatedWebviewScreen(): HTMLElement {
         class: "muted",
         text: "Num computador da empresa, peça ao suporte de TI para atualizar o “WebView2 Runtime”.",
       }),
+      address,
     ],
     button({
       label: "Abrir a página da Microsoft",
       icon: "external",
       variant: "primary",
       onClick: () =>
-        void openExternalLink(WEBVIEW_PAGE).catch((error: unknown) =>
-          toast("error", `${toFailure(error).message} O endereço é ${WEBVIEW_PAGE}`),
-        ),
+        openExternalLink(WEBVIEW_PAGE).catch(() => {
+          address.textContent = `A página não abriu sozinha. O endereço é ${WEBVIEW_PAGE}`;
+        }),
     }),
   );
 }

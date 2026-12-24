@@ -16,6 +16,17 @@ test("com o WebView2 antigo, a tela explica e leva à atualização", async ({ a
   expect(link?.args.url).toContain("https://developer.microsoft.com/");
 });
 
+test("se a página da Microsoft não abre, o endereço aparece na tela", async ({ app }) => {
+  await app.page.addInitScript(() => {
+    Reflect.deleteProperty(Math, "sumPrecise");
+  });
+  await app.launch({ failures: { open_external_link: "io" } });
+  await app.page.getByRole("button", { name: "Abrir a página da Microsoft" }).click();
+  await expect(app.page.getByRole("status")).toContainText(
+    "https://developer.microsoft.com/microsoft-edge/webview2/",
+  );
+});
+
 test("a falha ao iniciar aparece, e dá para tentar de novo", async ({ app }) => {
   await app.launch({ failures: { start_session: "internal" } });
   await expect(

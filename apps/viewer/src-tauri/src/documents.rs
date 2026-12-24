@@ -51,10 +51,14 @@ pub struct OpenDocument {
     pub name: String,
     /// De onde veio.
     pub source: Source,
-    /// Os bytes do PDF.
+    /// Os bytes do PDF: os da abertura ou, depois de salvar, os que foram gravados.
     pub bytes: Arc<[u8]>,
-    /// O arquivo em disco no momento da leitura; `None` no que veio de um anexo.
+    /// O arquivo em disco quando `bytes` foi lido dele ou gravado nele. É `None` no que veio
+    /// de um anexo e no arquivo gravado que não se deixou consultar em seguida.
     version: Option<FileVersion>,
+    /// O tamanho do PDF como foi aberto. Tudo o que se grava sobre ele nesta sessão é
+    /// acréscimo a este começo, que é o que o visualizador do webview tem carregado.
+    opened_len: usize,
     index: OnceLock<Arc<AttachmentIndex>>,
 }
 
@@ -89,6 +93,11 @@ impl OpenDocument {
     /// O índice, se já foi lido.
     pub fn attachments_if_read(&self) -> Option<Arc<AttachmentIndex>> {
         self.index.get().cloned()
+    }
+
+    /// Os bytes do PDF como foi aberto, que nenhuma gravação desta sessão altera.
+    pub fn opened_bytes(&self) -> &[u8] {
+        self.bytes.get(..self.opened_len).unwrap_or(&self.bytes)
     }
 
     /// O tamanho do PDF em bytes.
@@ -135,6 +144,7 @@ impl Documents {
             id,
             name,
             source: Source::File(path.to_path_buf()),
+            opened_len: bytes.len(),
             bytes: bytes.into(),
             version: Some(version),
             index: OnceLock::new(),
@@ -158,6 +168,7 @@ impl Documents {
             id: self.reserve(),
             name,
             source: Source::Attachment { parent, attachment },
+            opened_len: bytes.len(),
             bytes: bytes.into(),
             version: None,
             index: OnceLock::new(),
@@ -203,10 +214,40 @@ impl Documents {
     ///
     /// [`IpcErrorCode::UnknownDocument`] se ele não está aberto.
     pub fn get(&self, id: DocumentId) -> Result<Arc<OpenDocument>, IpcError> {
-        self.lock()?
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| IpcError::new(IpcErrorCode::UnknownDocument, format!("document {id} is not open")))
+        self.lock()?.get(&id).cloned().ok_or_else(|| not_open(id))
+    }
+
+    /// Troca os bytes do documento pelos que acabaram de ser gravados no arquivo dele, que é
+    /// agora o de versão `version`: gravar troca o arquivo por outro, e é o novo que, pedido
+    /// de novo, tem de levar a este documento.
+    ///
+    /// Só entra aqui o que passou por [`crate::saving::check_edit`]: o começo é o mesmo, e
+    /// por isso o índice dos anexos já lido continua valendo.
+    ///
+    /// # Errors
+    ///
+    /// [`IpcErrorCode::UnknownDocument`] se ele foi fechado enquanto se gravava.
+    pub fn replace_content(
+        &self,
+        id: DocumentId,
+        bytes: impl Into<Arc<[u8]>>,
+        version: Option<FileVersion>,
+    ) -> Result<(), IpcError> {
+        let bytes = bytes.into();
+        // Sob uma trava só: o documento fechado no meio-tempo não pode voltar a existir.
+        let mut open = self.lock()?;
+        let document = open.get_mut(&id).ok_or_else(|| not_open(id))?;
+        *document = Arc::new(OpenDocument {
+            id,
+            name: document.name.clone(),
+            source: document.source.clone(),
+            opened_len: document.opened_len,
+            bytes,
+            version,
+            index: document.index.clone(),
+        });
+        drop(open);
+        Ok(())
     }
 
     /// Fecha o documento `id`; os bytes são liberados quando o último comando em curso
@@ -224,6 +265,10 @@ impl Documents {
             .lock()
             .map_err(|_| IpcError::internal("the document registry lock is poisoned"))
     }
+}
+
+fn not_open(id: DocumentId) -> IpcError {
+    IpcError::new(IpcErrorCode::UnknownDocument, format!("document {id} is not open"))
 }
 
 /// O documento já aberto do arquivo `path` na versão `version`.
@@ -380,6 +425,28 @@ mod tests {
         }
         let names: Vec<String> = documents.all()?.iter().map(|document| document.name.clone()).collect();
         assert_eq!(names, ["lento.pdf", "rapido.pdf"]);
+        Ok(())
+    }
+
+    #[test]
+    fn saving_changes_the_bytes_and_keeps_what_was_opened() -> TestResult {
+        let documents = Documents::default();
+        let opened = documents.open_attachment("a.pdf".to_owned(), 0, AttachmentId::new(0), b"%PDF-1.4".to_vec())?;
+        for content in [b"%PDF-1.4 mais".to_vec(), b"%PDF-1.4 outra coisa".to_vec()] {
+            documents.replace_content(opened.id, content.clone(), None)?;
+            let current = documents.get(opened.id)?;
+            assert_eq!(current.bytes.as_ref(), content);
+            assert_eq!(
+                current.opened_bytes(),
+                b"%PDF-1.4",
+                "o começo continua o do arquivo como foi aberto"
+            );
+        }
+        documents.close(opened.id)?;
+        assert_matches!(
+            documents.replace_content(opened.id, b"%PDF-1.4".to_vec(), None),
+            Err(error) if error.code == IpcErrorCode::UnknownDocument
+        );
         Ok(())
     }
 

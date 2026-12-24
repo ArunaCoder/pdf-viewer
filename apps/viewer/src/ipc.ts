@@ -145,6 +145,19 @@ export interface SavedBatch {
   failed: OpenFailure[];
 }
 
+/**
+ * Uma assinatura digital do documento. Nome, data, motivo e local são o que o arquivo
+ * **declara**; `coverage` é o que o Rust conferiu: que parte do arquivo ela abrange.
+ */
+export interface Signature {
+  kind: "signature" | "timestamp";
+  signer: string | null;
+  signedAt: string | null;
+  reason: string | null;
+  location: string | null;
+  coverage: "whole_document" | "before_later_signature" | "changed_after" | "incomplete";
+}
+
 /** A falha de um comando, com o código que decide o que mostrar. */
 export class IpcFailure extends Error {
   constructor(
@@ -180,6 +193,15 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
+/** Uma chamada cujo corpo são os bytes do documento, com o id dele no cabeçalho. */
+async function sendDocument<T>(command: string, documentId: number, bytes: Uint8Array): Promise<T> {
+  try {
+    return await invoke<T>(command, bytes, { headers: { "document-id": String(documentId) } });
+  } catch (error) {
+    throw toFailure(error);
+  }
+}
+
 /** O texto em português para o código. */
 export function errorMessage(code: IpcErrorCode): string {
   switch (code) {
@@ -206,7 +228,7 @@ export function errorMessage(code: IpcErrorCode): string {
     case "not_a_pdf":
       return "O arquivo não é um PDF, apesar do nome. Confira se o download terminou ou peça o arquivo de novo.";
     case "document_too_large":
-      return "O PDF é grande demais para abrir (limite de 1 GB).";
+      return "O PDF passa do limite de 1 GB do visualizador.";
     case "password_required":
       return "O PDF é protegido por senha.";
     case "wrong_password":
@@ -229,6 +251,12 @@ export function errorMessage(code: IpcErrorCode): string {
       return "Este tipo de link não é aberto fora do visualizador, por segurança.";
     case "not_on_disk":
       return "Este documento veio de um anexo e não está em nenhuma pasta. Salve uma cópia primeiro.";
+    case "file_changed":
+      return "O arquivo foi alterado por outro programa depois de aberto aqui.";
+    case "read_only_file":
+      return "O arquivo é somente leitura.";
+    case "edit_mismatch":
+      return "As alterações não correspondem ao documento que foi aberto; nada foi gravado.";
     case "unknown_recent":
       return "Este item não está mais na lista de recentes.";
     case "internal":
@@ -270,6 +298,24 @@ export const closeDocument = (documentId: number): Promise<void> =>
 
 export const saveDocumentCopy = (documentId: number): Promise<SavedFile | null> =>
   call("save_document_copy", { documentId });
+
+/** Grava o documento alterado no arquivo de onde ele veio. */
+export const saveDocument = (documentId: number, bytes: Uint8Array): Promise<SavedFile> =>
+  sendDocument("save_document", documentId, bytes);
+
+/** Grava o documento alterado onde a pessoa escolher; `null` se ela desistir. */
+export const saveEditedCopy = (documentId: number, bytes: Uint8Array): Promise<SavedFile | null> =>
+  sendDocument("save_edited_copy", documentId, bytes);
+
+export const setUnsaved = (documentId: number, unsaved: boolean): Promise<void> =>
+  call("set_unsaved", { documentId, unsaved });
+
+export const listSignatures = (documentId: number, password: string | null): Promise<Signature[]> =>
+  call("list_signatures", { documentId, password });
+
+export const acknowledgeClose = (): Promise<void> => call("acknowledge_close");
+
+export const closeWindow = (): Promise<void> => call("close_window");
 
 export const showInFolder = (documentId: number): Promise<void> =>
   call("show_in_folder", { documentId });
@@ -315,3 +361,7 @@ export const onDocumentsOpened = (handler: (outcome: OpenOutcome) => void): Prom
 /** Os nomes dos arquivos que estão abrindo agora, a cada mudança; vazio quando não há nenhum. */
 export const onDocumentsOpening = (handler: (names: string[]) => void): Promise<UnlistenFn> =>
   listen<string[]>("documents-opening", (event) => handler(event.payload));
+
+/** A janela foi mandada fechar com alterações por salvar (`src-tauri/src/closing.rs`). */
+export const onCloseRequested = (handler: () => void): Promise<UnlistenFn> =>
+  listen("close-requested", () => handler());
