@@ -1,5 +1,6 @@
 // Os gestos e as medidas que os testes de anotação repetem.
 
+import { deflateSync } from "node:zlib";
 import type { Locator } from "@playwright/test";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
@@ -47,6 +48,28 @@ export async function selectLine(app: ViewerApp, text: string): Promise<void> {
     .click({ clickCount: 3 });
 }
 
+/** Um ponto sobre a primeira linha da primeira página, contado do canto dela. */
+export async function titlePoint(app: ViewerApp): Promise<{ x: number; y: number }> {
+  return pageAt(app, 1).evaluate((page) => {
+    const sheet = page.getBoundingClientRect();
+    const line = page.querySelector(".textLayer span")?.getBoundingClientRect() ?? sheet;
+    return { x: line.left - sheet.left + 20, y: line.top - sheet.top + line.height / 2 };
+  });
+}
+
+/** Seleciona do começo de uma linha ao fim de outra, que pode ser de outra página. */
+export async function selectBetween(app: ViewerApp, first: string, last: string): Promise<void> {
+  const lines = app.workspace.locator(".textLayer");
+  await expect(lines.getByText(last, { exact: true })).toBeVisible();
+  await lines.getByText(first, { exact: true }).evaluate((start, last) => {
+    const end = [...document.querySelectorAll(".workspace.active .textLayer span")].find(
+      ({ textContent }) => textContent === last,
+    );
+    if (!start.firstChild || !end?.firstChild) throw new Error("line not found");
+    document.getSelection()?.setBaseAndExtent(start.firstChild, 0, end.firstChild, last.length);
+  }, last);
+}
+
 /** Risca a página com o mouse, de um ponto a outro. */
 export async function drag(
   app: ViewerApp,
@@ -79,7 +102,7 @@ export async function save(app: ViewerApp): Promise<Buffer> {
 
 /** As anotações do arquivo, relidas por outro leitor que não o app; links e campos ficam fora. */
 export async function annotationsIn(bytes: Buffer): Promise<SavedAnnotation[]> {
-  const task = getDocument({ data: new Uint8Array(bytes) });
+  const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0 });
   const pdf = await task.promise;
   const found: SavedAnnotation[] = [];
   for (let page = 1; page <= pdf.numPages; page += 1) {
@@ -100,4 +123,40 @@ export async function annotationsIn(bytes: Buffer): Promise<SavedAnnotation[]> {
   }
   await task.destroy();
   return found;
+}
+
+/** Uma imagem PNG de uma cor só. */
+export function png(width: number, height: number): Buffer {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const row = Buffer.concat([
+    Buffer.from([0]),
+    Buffer.alloc(width * 3, Buffer.from([20, 90, 200])),
+  ]);
+  const pixels = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(pixels)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function crc32(bytes: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
 }

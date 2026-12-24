@@ -130,7 +130,12 @@ fn big_endian(bytes: &[u8], at: usize, size: usize) -> Option<u32> {
 
 fn little_endian(bytes: &[u8], at: usize, size: usize) -> Option<u32> {
     let field = bytes.get(at..at.checked_add(size)?)?;
-    Some(field.iter().rev().fold(0, |value, byte| (value << 8) | u32::from(*byte)))
+    Some(
+        field
+            .iter()
+            .rev()
+            .fold(0, |value, byte| (value << 8) | u32::from(*byte)),
+    )
 }
 
 #[cfg(test)]

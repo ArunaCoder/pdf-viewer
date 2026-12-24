@@ -69,7 +69,7 @@ function setup(path: string | null = "C:\\Documentos\\a.pdf", signed: SignedStat
     changed: vi.fn(),
     written: vi.fn(),
     signed: () => Promise.resolve(signed),
-    finishEditing: vi.fn(),
+    finishEditing: vi.fn((): Promise<void> | null => null),
     untouched: () => pdf.size === 0,
   };
   const saver = new DocumentSaver(info, host);
@@ -315,5 +315,51 @@ describe("fechar a janela", () => {
     await closer.run();
     expect(rust.saveDocument).toHaveBeenCalledTimes(2);
     expect(rust.closeWindow).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("o que ainda se escreve ao salvar", () => {
+  it("entra no documento antes de o arquivo ser gerado e antes da pergunta de fechar", async () => {
+    const { saver, pdf, host } = setup();
+    host.finishEditing.mockImplementation(() =>
+      Promise.resolve().then(() => pdf.fill("comentário", "conferir")),
+    );
+    pdf.fill("nome", "Ana");
+    expect(await saver.save()).toBe("saved");
+    expect(text(rust.saveDocument.mock.lastCall?.[1])).toBe("Ana,conferir");
+
+    const other = setup();
+    other.host.finishEditing.mockImplementation(() =>
+      Promise.resolve().then(() => other.pdf.fill("comentário", "conferir")),
+    );
+    ask.mockResolvedValue("discard");
+    expect(await other.saver.confirmClose()).toBe(true);
+    expect(ask, "o que estava por entrar seria perdido sem a pergunta").toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("desfazer e carregar o que já estava no arquivo", () => {
+  it("desfazer tudo devolve o documento ao que era; depois de gravar, é outra alteração", async () => {
+    const { saver, pdf } = setup();
+    pdf.fill("realce", "x");
+    pdf.undoAll();
+    saver.undone();
+    expect(saver.modified).toBe(false);
+
+    pdf.fill("realce", "x");
+    await saver.save();
+    expect(saver.modified).toBe(false);
+    pdf.undoAll();
+    saver.undone();
+    expect(saver.modified).toBe(true);
+  });
+
+  it("carregar uma anotação para editar não conta, e a alteração seguinte conta", () => {
+    const { saver, pdf, host } = setup();
+    saver.quietly(() => pdf.fill("do arquivo", "x"));
+    expect(saver.modified).toBe(false);
+    expect(host.changed).not.toHaveBeenCalled();
+    pdf.fill("nova", "y");
+    expect(saver.modified).toBe(true);
   });
 });

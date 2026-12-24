@@ -23,8 +23,12 @@ export interface Editor {
   get comment(): { text: string | null } | null;
   set comment(text: string);
   isEmpty(): boolean;
+  /** Se a pessoa está escrevendo nela. */
+  isInEditMode(): boolean;
+  /** Põe a anotação, daqui a pouco, na ordem de leitura da página. */
+  moveInDOM(): void;
   /** O que vai para o arquivo; `null` na anotação que está como veio dele. */
-  serialize(isForCopying?: boolean): SerializedEditor | null;
+  serialize(isForCopying?: boolean, context?: object | null): SerializedEditor | null;
   getPDFRect(): [number, number, number, number];
   enterInEditMode(): void;
   disableEditing(): void;
@@ -44,6 +48,7 @@ export interface EditorLayer {
   deserialize(data: Record<string, unknown>): Promise<Editor | null>;
   addOrRebuild(editor: Editor): void;
   commitOrRemove(): boolean;
+  moveEditorInDOM(editor: Editor): void;
 }
 
 /** Um passo do desfazer. */
@@ -57,8 +62,16 @@ export interface EditorCommand {
   overwriteIfSameType?: boolean;
 }
 
+/** Uma das classes de editor, com o que ela põe no próximo. */
+export interface EditorType {
+  readonly _editorType: number;
+  readonly _defaultDrawingOptions?: { _viewParameters?: object } | null;
+}
+
 /** Quem cuida de todos os editores de um documento. */
 export interface EditorManager {
+  /** O zoom e a rotação da vista. */
+  readonly viewParameters: object;
   readonly hasSelection: boolean;
   readonly firstSelectedEditor: Editor | undefined;
   readonly imageManager: {
@@ -68,6 +81,7 @@ export interface EditorManager {
     ): Promise<{ id: string; bitmap: ImageBitmap } | null>;
   };
   getEditors(pageIndex: number): Iterable<Editor>;
+  addLayer(layer: EditorLayer): void;
   getLayer(pageIndex: number): EditorLayer | undefined;
   isDeletedAnnotationElement(id: string): boolean;
   setSelected(editor: Editor): void;
@@ -82,6 +96,7 @@ export interface EditorManager {
   /** Muda o que está selecionado ou, sem seleção, o padrão dos próximos. */
   updateParams(type: number, value: unknown): void;
   setCurrentDrawingSession(layer: EditorLayer | null): void;
+  registerEditorTypes(types: readonly EditorType[]): void;
   addEditListeners(): void;
   removeEditListeners(): void;
   setEditingState(isEditing: boolean): void;

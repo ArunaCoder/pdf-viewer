@@ -10,7 +10,7 @@ import { button } from "./ui";
 /** Os gestos que a barra devolve. */
 export type BarActions = Pick<
   Annotator,
-  "close" | "insertImage" | "redo" | "remove" | "setStyle" | "undo" | "use"
+  "close" | "insertImage" | "keepStyle" | "redo" | "remove" | "setStyle" | "undo" | "use"
 >;
 
 const TOOLS: ReadonlyArray<{ tool: AnnotationTool; label: string; icon: IconName; hint: string }> =
@@ -44,6 +44,7 @@ export class AnnotationBar {
   });
   private readonly size: Slider;
   private readonly opacity: Slider;
+  private readonly hint = el("span", { class: "annotation-hint" });
   private readonly undoButton: HTMLButtonElement;
   private readonly redoButton: HTMLButtonElement;
   private readonly removeButton: HTMLButtonElement;
@@ -92,38 +93,42 @@ export class AnnotationBar {
       title: "Apagar",
       onClick: () => this.actions.remove(),
     });
+    const row = el("div", { class: "annotation-row" }, [
+      el(
+        "div",
+        { class: "annotation-group", attrs: { role: "group", "aria-label": "Ferramentas" } },
+        [...this.tools.values(), this.image],
+      ),
+      el("div", { class: "annotation-group annotation-style" }, [
+        this.colors,
+        this.size.root,
+        this.opacity.root,
+        this.hint,
+      ]),
+      el("div", { class: "annotation-group annotation-end" }, [
+        this.undoButton,
+        this.redoButton,
+        this.removeButton,
+        el("span", { class: "divider" }),
+        button({
+          icon: "x",
+          title: "Fechar a barra de anotação",
+          attrs: { "aria-keyshortcuts": "Escape" },
+          onClick: () => this.actions.close(),
+        }),
+      ]),
+    ]);
     this.root = el(
       "section",
       { class: "annotation-bar", attrs: { role: "toolbar", "aria-label": "Anotar" } },
-      [
-        el(
-          "div",
-          { class: "annotation-group", attrs: { role: "group", "aria-label": "Ferramentas" } },
-          [...this.tools.values(), this.image],
-        ),
-        el("div", { class: "annotation-group annotation-style" }, [
-          this.colors,
-          this.size.root,
-          this.opacity.root,
-        ]),
-        el("div", { class: "annotation-group annotation-end" }, [
-          this.undoButton,
-          this.redoButton,
-          this.removeButton,
-          el("span", { class: "divider" }),
-          button({
-            icon: "x",
-            title: "Fechar a barra de anotação",
-            attrs: { "aria-keyshortcuts": "Escape" },
-            onClick: () => this.actions.close(),
-          }),
-        ]),
-      ],
+      [row],
     );
     // O clique muda a cor de quem está escrevendo sem tirar dele o foco, que terminaria o texto.
     this.root.addEventListener("mousedown", (event) => {
       if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
     });
+    // Enquanto a cor ou a régua se movem, vale o que está à vista; guardado, só no fim.
+    this.root.addEventListener("change", () => this.actions.keepStyle());
     this.root.hidden = true;
   }
 
@@ -166,6 +171,10 @@ export class AnnotationBar {
     textless: boolean,
   ): void {
     this.colors.hidden = styled === null;
+    this.hint.hidden = styled !== null;
+    this.hint.textContent = selected
+      ? "Arraste ou use as setas para mover; Delete apaga."
+      : "Clique numa anotação para mover, mudar ou apagar.";
     if (styled === null) {
       this.size.root.hidden = true;
       this.opacity.root.hidden = true;
@@ -197,7 +206,12 @@ export class AnnotationBar {
           title: name,
           dataset: { color: value },
           attrs: { type: "button", "aria-label": name, "aria-pressed": "false" },
-          on: { click: () => this.actions.setStyle({ color: value }) },
+          on: {
+            click: () => {
+              this.actions.setStyle({ color: value });
+              this.actions.keepStyle();
+            },
+          },
         });
         node.style.setProperty("--swatch", value);
         return node;

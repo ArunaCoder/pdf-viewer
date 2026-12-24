@@ -12,15 +12,17 @@ import {
   type AnnotationKind,
   type AnnotationStyle,
   channels,
-  chooseStyle,
   chosenStyle,
+  keepStyle,
   type StyledKind,
+  tryStyle,
   unprintable,
 } from "./annotation-style";
 import { type AnnotationTarget, annotationAt, KINDS } from "./annotation-target";
 import { pickImage, toFailure } from "./ipc";
 import { type EventBus, type PDFDocumentProxy, type PDFViewer, pdfjsLib } from "./pdfjs";
-import type { Editor, EditorCommand, EditorLayer, EditorManager } from "./pdfjs-editor";
+import type { Editor, EditorCommand, EditorLayer, EditorManager, EditorType } from "./pdfjs-editor";
+import { settings } from "./settings";
 import { isTypingTarget } from "./typing-target";
 import { hasLayer, toast } from "./ui";
 
@@ -79,7 +81,7 @@ const PARAMS: Record<StyledKind, Partial<Record<keyof AnnotationStyle, number>>>
   drawing: { color: Param.INK_COLOR, size: Param.INK_THICKNESS, opacity: Param.INK_OPACITY },
 };
 
-/** O passo da seta e o da seta com Ctrl, em pixels da tela. */
+/** O passo da seta e o da seta com Ctrl, em pontos da página. */
 const STEPS = { small: 1, big: 10 };
 
 const ARROWS: Record<string, readonly [number, number]> = {
@@ -114,9 +116,14 @@ export class Annotator {
   private drawing: EditorLayer | null = null;
   /** O deslocamento por teclado que o próximo toque na seta continua. */
   private move: { editors: Editor[]; x: number; y: number } | null = null;
+  /** As mudanças pedidas pelo menu, uma depois da outra. */
+  private changing: Promise<void> | null = null;
   private selectedStyle: Partial<AnnotationStyle> = {};
   private readonly warned = new Set<string>();
+  /** Quem assina cada anotação feita agora: o nome que valia quando ela nasceu. */
+  private readonly authors = new WeakMap<Editor, string>();
   private images = 0;
+  private ink: EditorType | null = null;
 
   constructor(
     private readonly bus: EventBus,
@@ -128,7 +135,11 @@ export class Annotator {
     bus.on("annotationeditoruimanager", ({ uiManager }: { uiManager: EditorManager }) =>
       this.adopt(uiManager),
     );
-    bus.on("annotationeditorlayerrendered", () => this.applyStyle());
+    bus.on("annotationeditorlayerrendered", () => {
+      if (this.mode === Mode.NONE) return;
+      this.claimInk();
+      this.applyStyle();
+    });
     bus.on("showannotationeditorui", ({ mode }: { mode: number }) => this.follow(mode, null));
     bus.on("switchannotationeditormode", ({ mode, editId, mustEnterInEditMode }: ModeRequest) =>
       this.follow(mode, editId ?? null, mustEnterInEditMode === true),
@@ -185,6 +196,10 @@ export class Annotator {
       await explainForbidden(this.host.name);
       return;
     }
+    // Quem muda de ferramenta deixa a anotação em que estava: a cor à vista passa a ser a da
+    // ferramenta, e não a dela.
+    this.commit();
+    this.manager.unselectAll();
     this.setTool(tool);
     await this.enter(MODES[tool]);
   }
@@ -205,8 +220,17 @@ export class Annotator {
     if (tool !== null) void this.enter(active ? MODES[tool] : Mode.NONE);
   }
 
-  /** Põe no documento o que ainda se escreve ou desenha: é preciso antes de salvar e imprimir. */
-  finish(): void {
+  /**
+   * Põe no documento o que ainda se escreve ou desenha e o que ainda está mudando: é preciso
+   * antes de salvar, de imprimir e de fechar. `null` quando não sobra nada a esperar.
+   */
+  finish(): Promise<void> | null {
+    if (this.changing) return this.changing.then(() => this.commit());
+    this.commit();
+    return null;
+  }
+
+  private commit(): void {
     this.manager?.commitOrRemove();
     this.drawing?.commitOrRemove();
   }
@@ -223,6 +247,7 @@ export class Annotator {
     this.mode = mode;
     this.move = null;
     this.state.switching = true;
+    this.claimInk();
     this.host.changed();
     const settled = new Promise<void>((resolve) => {
       const done = (): void => {
@@ -243,7 +268,7 @@ export class Annotator {
     if (this.mode !== mode) return;
     this.applyStyle();
     this.state.switching = false;
-    this.host.changed();
+    this.refreshSelection();
   }
 
   /** O pdf.js pede outro modo: alguém selecionou ou quer editar uma anotação que já existe. */
@@ -265,12 +290,17 @@ export class Annotator {
     const { manager } = this;
     const kind = this.state.styled;
     if (!manager || !kind) return;
-    if (!manager.hasSelection) chooseStyle(kind, change);
+    if (!manager.hasSelection) tryStyle(kind, change);
     for (const [name, value] of Object.entries(change) as [keyof AnnotationStyle, unknown][]) {
       const param = PARAMS[kind][name];
       if (param !== undefined) manager.updateParams(param, value);
     }
     this.refreshSelection();
+  }
+
+  /** A pessoa parou de mexer na cor ou na régua: o escolhido fica para as próximas vezes. */
+  keepStyle(): void {
+    if (this.state.styled) keepStyle(this.state.styled);
   }
 
   /** As escolhas valem para todas as abas, e o pdf.js as guarda por página desenhada. */
@@ -283,6 +313,15 @@ export class Annotator {
     for (const [name, param] of Object.entries(PARAMS[kind]) as [keyof AnnotationStyle, number][]) {
       manager.updateParams(param, style[name]);
     }
+  }
+
+  /**
+   * O padrão do desenho é um só para a janela, e nasce preso ao zoom do primeiro documento
+   * aberto; nos outros, o traço sairia na tela com a espessura errada.
+   */
+  private claimInk(): void {
+    const options = this.ink?._defaultDrawingOptions;
+    if (options && this.manager) options._viewParameters = this.manager.viewParameters;
   }
 
   private readParams(details: [number, unknown][]): void {
@@ -332,7 +371,7 @@ export class Annotator {
   private step(name: "undo" | "redo"): boolean {
     const { manager, state } = this;
     if (!manager) return false;
-    if (isTypingTarget(document.activeElement)) this.finish();
+    if (isTypingTarget(document.activeElement)) this.commit();
     if (!(name === "undo" ? state.canUndo : state.canRedo)) return false;
     this.move = null;
     this.quietly(() => manager[name]());
@@ -409,7 +448,8 @@ export class Annotator {
       });
     });
     document.getSelection()?.empty();
-    chooseStyle("highlight", { color });
+    tryStyle("highlight", { color });
+    keepStyle("highlight");
     this.refreshSelection();
   }
 
@@ -454,15 +494,24 @@ export class Annotator {
     });
   }
 
-  /**
-   * Muda uma anotação sem sair da leitura. A que veio no arquivo só se muda no modo de anotar,
-   * que a carrega: ele entra e sai sem a barra aparecer.
-   */
-  private async change(uid: string, work: (editor: Editor) => void): Promise<void> {
-    const reading = this.mode === Mode.NONE;
-    if (reading) await this.enter(Mode.POPUP);
+  /** Muda uma anotação sem sair da leitura; uma mudança espera a anterior. */
+  private change(uid: string, work: (editor: Editor) => void): Promise<void> {
+    const changing = (this.changing ?? Promise.resolve())
+      .then(() => this.changeNow(uid, work))
+      .finally(() => {
+        if (this.changing === changing) this.changing = null;
+      });
+    this.changing = changing;
+    return changing;
+  }
+
+  private async changeNow(uid: string, work: (editor: Editor) => void): Promise<void> {
+    // A que veio no arquivo só se muda no modo de anotar, que a carrega: ele entra e sai sem a
+    // barra aparecer.
+    const visit = this.mode === Mode.NONE && this.editorBy(uid)?.annotationElementId !== null;
+    if (visit) await this.enter(Mode.POPUP);
     this.quietly(() => this.withSelected(uid, work));
-    if (reading && this.state.tool === null) await this.enter(Mode.NONE);
+    if (visit && this.state.tool === null) await this.enter(Mode.NONE);
   }
 
   private withSelected(uid: string, work: (editor: Editor) => void): void {
@@ -580,7 +629,7 @@ export class Annotator {
   /** O Esc termina o desenho em curso; sem ele, volta à leitura. */
   private leave(): void {
     if (this.drawing) {
-      this.finish();
+      this.commit();
       return;
     }
     this.host.focusDocument();
@@ -662,9 +711,20 @@ export class Annotator {
     };
     const store = manager.addToAnnotationStorage.bind(manager);
     manager.addToAnnotationStorage = (editor) => {
+      this.sign(editor);
       // Entrar no modo de anotar carrega as anotações do arquivo: nada mudou ainda.
       if (editor.annotationElementId === null) store(editor);
       else this.host.quietly(() => store(editor));
+    };
+    const addLayer = manager.addLayer.bind(manager);
+    manager.addLayer = (layer) => {
+      this.keepFocus(layer);
+      addLayer(layer);
+    };
+    const register = manager.registerEditorTypes.bind(manager);
+    manager.registerEditorTypes = (types) => {
+      this.ink = types.find(({ _editorType }) => _editorType === Mode.INK) ?? null;
+      register(types);
     };
     const session = manager.setCurrentDrawingSession.bind(manager);
     manager.setCurrentDrawingSession = (layer) => {
@@ -693,6 +753,45 @@ export class Annotator {
         return;
       }
       await paste(event);
+    };
+  }
+
+  /**
+   * O pdf.js troca a anotação de lugar no documento, para a ordem de leitura, pouco depois de
+   * ela nascer ou andar. O elemento perde o foco ao sair do lugar e só o recebia de volta mais
+   * tarde, com o cursor no começo: o que se digitasse nesse intervalo ia para a página.
+   */
+  private keepFocus(layer: EditorLayer): void {
+    const move = layer.moveEditorInDOM.bind(layer);
+    layer.moveEditorInDOM = (editor) => {
+      const { activeElement } = document;
+      const focused = activeElement instanceof HTMLElement && editor.div?.contains(activeElement);
+      if (focused && editor.isInEditMode()) {
+        editor.div?.addEventListener("focusout", () => editor.moveInDOM(), {
+          once: true,
+          signal: this.signal,
+        });
+        return;
+      }
+      move(editor);
+      if (focused && document.activeElement !== activeElement) {
+        activeElement.focus({ preventScroll: true });
+      }
+    };
+  }
+
+  /** Dá à anotação nova o nome que a pessoa escreveu nas Configurações, se escreveu. */
+  private sign(editor: Editor): void {
+    if (editor.annotationElementId !== null || this.authors.has(editor)) return;
+    const { author } = settings().annotation;
+    this.authors.set(editor, author);
+    if (author === "") return;
+    const serialize = editor.serialize.bind(editor);
+    // No próprio objeto: o pdf.js volta a ele, quando a mesma imagem se repete, para trocar o
+    // bitmap.
+    editor.serialize = (...args) => {
+      const data = serialize(...args);
+      return data && Object.assign(data, { user: author });
     };
   }
 

@@ -5,6 +5,9 @@
   filter: invert(0.92) hue-rotate(180deg);
 }
 
-.workspace.night .pdfViewer .page canvas {
+/* O realce e o desenho ficam ao lado da folha, no mesmo quadro; o texto e a imagem que se
+ * anotam, na camada de cima. O papel e o que está nele se invertem juntos. */
+.workspace.night .pdfViewer .page :is(.canvasWrapper, .annotationEditorLayer),
+.workspace.night .pdfViewer .page .annotationLayer canvas {
   filter: invert(0.92) hue-rotate(180deg) brightness(0.95) contrast(0.92);
 }

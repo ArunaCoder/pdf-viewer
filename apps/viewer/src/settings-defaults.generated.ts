@@ -5,6 +5,16 @@
 import type { Settings } from "./settings";
 
 export const DEFAULT_SETTINGS: Settings = {
+  annotation: {
+    author: "",
+    drawingColor: "#d41111",
+    drawingOpacity: 100,
+    drawingSize: 3,
+    highlightColor: "#ffec5c",
+    highlightSize: 12,
+    textColor: "#000000",
+    textSize: 14,
+  },
   appearance: {
     theme: "system",
   },

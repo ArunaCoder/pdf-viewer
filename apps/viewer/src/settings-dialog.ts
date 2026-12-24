@@ -53,6 +53,14 @@ export function showSettings(): void {
     section("Anexos", null, [
       toggle("attachments", "notice", "Avisar quando o documento tem anexos"),
     ]),
+    section("Anotações", null, [
+      text(
+        "annotation",
+        "author",
+        "Seu nome",
+        "Vai gravado no PDF, nas anotações que você fizer daqui em diante. Em branco, nenhum nome.",
+      ),
+    ]),
   );
   footer.append(button({ label: "Fechar", variant: "primary", onClick: close }));
 }
@@ -94,6 +102,24 @@ function toggle<G extends Group, N extends NameOf<G, boolean>>(
   const control = el("input", { class: "settings-toggle", attrs: { type: "checkbox" } });
   control.checked = settings()[group][name] === true;
   control.addEventListener("change", () => save(group, name, control.checked as Settings[G][N]));
+  return row(label, hint, control);
+}
+
+/** Uma preferência que se escreve, guardada quando a pessoa termina. */
+function text<G extends Group, N extends NameOf<G, string>>(
+  group: G,
+  name: N,
+  label: string,
+  hint?: string,
+): HTMLElement {
+  const control = el("input", {
+    class: "input settings-text-field",
+    attrs: { type: "text", maxlength: "100", autocomplete: "off", spellcheck: "false" },
+  });
+  control.value = String(settings()[group][name]);
+  control.addEventListener("change", () =>
+    save(group, name, control.value.trim() as Settings[G][N]),
+  );
   return row(label, hint, control);
 }
 

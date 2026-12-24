@@ -1,13 +1,10 @@
 /* ── Barra de anotação ───────────────────────────────────────────────────── */
 
+/* A altura é a mesma em todas as ferramentas: a página não pula quando se troca de uma para
+ * outra. */
 .annotation-bar {
   grid-row: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-4);
   min-width: 0;
-  padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--border);
   background: var(--surface-1);
   container-type: inline-size;
@@ -17,29 +14,61 @@
   cursor: progress;
 }
 
+.annotation-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  column-gap: var(--space-4);
+  height: 48px;
+  padding: 0 var(--space-3);
+}
+
 .annotation-group {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
 }
 
 .annotation-style {
-  gap: var(--space-1) var(--space-4);
+  gap: var(--space-4);
+  min-width: 0;
 }
 
-.annotation-end {
-  margin-left: auto;
+.annotation-hint {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Sem lugar para os nomes, ficam os ícones; o nome continua na dica e no leitor de tela. */
-@container (max-width: 1020px) {
+@container (max-width: 1160px) {
   .annotation-tool span {
     display: none;
   }
 
   .annotation-tool {
     padding-inline: var(--space-2);
+  }
+}
+
+/* A cor e as medidas descem para a linha de baixo, que existe em todas as ferramentas. */
+@container (max-width: 820px) {
+  .annotation-row {
+    grid-template-columns: auto 1fr;
+    grid-template-rows: 44px 44px;
+    height: auto;
+    padding-bottom: var(--space-1);
+  }
+
+  .annotation-style {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .annotation-end {
+    justify-self: end;
   }
 }
 
@@ -96,21 +125,25 @@
 }
 
 .slider {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto;
   align-items: center;
-  gap: var(--space-2);
+  width: 108px;
   color: var(--text-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: 600;
+  line-height: 1.2;
 }
 
 .slider input {
-  width: 96px;
+  grid-row: 2;
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 2px 0 0;
   accent-color: var(--accent-ring);
 }
 
 .slider-value {
-  min-width: 4ch;
   font-variant-numeric: tabular-nums;
 }
 
@@ -148,7 +181,24 @@
   display: none;
 }
 
-.viewer-container .annotationEditorLayer {
-  --outline-color: var(--violet-600);
-  --hover-outline-color: var(--violet-400);
+/* Cada ferramenta passa por cima das anotações dos outros tipos: risca-se sobre um realce e
+ * escreve-se sobre uma imagem, e quem seleciona qualquer uma é a ferramenta Selecionar. O
+ * pdf.js deixa na camada a classe da ferramenta anterior quando passa a ela ou à leitura. */
+.annotationEditorLayer:not(.commentEditing, .nonEditing) {
+  &.inkEditing
+    :is(.freeTextEditor, .stampEditor, .inkEditor, .highlightEditor, .highlightEditor .internal),
+  &.freetextEditing :is(.stampEditor, .inkEditor, .highlightEditor, .highlightEditor .internal),
+  &.highlightEditing :is(.freeTextEditor, .stampEditor, .inkEditor) {
+    pointer-events: none;
+  }
+}
+
+.annotationEditorLayer.commentEditing {
+  cursor: default;
+}
+
+/* O contorno do que está selecionado fica sobre o papel, que é claro nos dois temas. */
+:root {
+  --color-blue-60: var(--violet-600);
+  --color-gray-60: var(--violet-400);
 }

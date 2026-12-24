@@ -1,5 +1,7 @@
 // A cor, o tamanho e a opacidade com que se anota: o que cada ferramenta oferece e o que a
-// pessoa escolheu por último, que vale para todas as abas.
+// pessoa escolheu por último, que vale para todas as abas e para a próxima vez.
+
+import { changeSettings, settings } from "./settings";
 
 /** O que se põe na página. */
 export type AnnotationKind = "highlight" | "text" | "drawing" | "image";
@@ -52,18 +54,47 @@ export const SIZES: Record<StyledKind, { min: number; max: number; name: string 
   drawing: { min: 1, max: 20, name: "Espessura" },
 };
 
-const chosen: Record<StyledKind, AnnotationStyle> = {
-  highlight: { color: "#ffec5c", size: 12, opacity: 1 },
-  text: { color: "#000000", size: 14, opacity: 1 },
-  drawing: { color: "#d41111", size: 3, opacity: 1 },
-};
+/** O que se escolhe agora, com o seletor de cor ou a régua ainda em movimento. */
+const trying: Partial<Record<StyledKind, Partial<AnnotationStyle>>> = {};
 
+/** Com que a ferramenta anota: o escolhido por último, nesta sessão ou nas anteriores. */
 export function chosenStyle(kind: StyledKind): Readonly<AnnotationStyle> {
-  return chosen[kind];
+  return { ...stored(kind), ...trying[kind] };
 }
 
-export function chooseStyle(kind: StyledKind, change: Partial<AnnotationStyle>): void {
-  Object.assign(chosen[kind], change);
+function stored(kind: StyledKind): AnnotationStyle {
+  const { annotation } = settings();
+  if (kind === "highlight") {
+    return { color: annotation.highlightColor, size: annotation.highlightSize, opacity: 1 };
+  }
+  if (kind === "text") {
+    return { color: annotation.textColor, size: annotation.textSize, opacity: 1 };
+  }
+  return {
+    color: annotation.drawingColor,
+    size: annotation.drawingSize,
+    opacity: annotation.drawingOpacity / 100,
+  };
+}
+
+/** Vale já; só fica guardado com `keepStyle`. */
+export function tryStyle(kind: StyledKind, change: Partial<AnnotationStyle>): void {
+  trying[kind] = { ...trying[kind], ...change };
+}
+
+/** Guarda o que se escolheu para as próximas vezes. */
+export function keepStyle(kind: StyledKind): void {
+  const change = trying[kind];
+  if (!change) return;
+  delete trying[kind];
+  const { color, size, opacity } = change;
+  void changeSettings({
+    annotation: {
+      ...(color === undefined ? {} : { [`${kind}Color`]: color.toLowerCase() }),
+      ...(size === undefined ? {} : { [`${kind}Size`]: Math.round(size) }),
+      ...(opacity === undefined ? {} : { drawingOpacity: Math.round(opacity * 100) }),
+    },
+  });
 }
 
 /** O nome da cor na paleta da ferramenta; a escolhida fora dela não tem nome. */

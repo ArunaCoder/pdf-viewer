@@ -31,6 +31,7 @@ pub struct Settings {
     pub appearance: Appearance,
     pub reading: Reading,
     pub attachments: Attachments,
+    pub annotation: Annotation,
 }
 
 /// A aparência do app.
@@ -122,6 +123,118 @@ pub struct Attachments {
 impl Default for Attachments {
     fn default() -> Self {
         Self { notice: true }
+    }
+}
+
+/// Com que se anota: o que a pessoa escolheu por último em cada ferramenta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Annotation {
+    /// O nome que vai gravado nas anotações novas; vazio, nenhum. O do usuário do Windows não é
+    /// usado: ele sairia do computador com o arquivo sem a pessoa saber.
+    pub author: AuthorName,
+    pub highlight_color: Color,
+    pub highlight_size: Within<8, 24>,
+    pub text_color: Color,
+    /// O corpo da letra, em pontos.
+    pub text_size: Within<8, 72>,
+    pub drawing_color: Color,
+    pub drawing_size: Within<1, 20>,
+    /// Em por cento.
+    pub drawing_opacity: Within<10, 100>,
+}
+
+impl Default for Annotation {
+    fn default() -> Self {
+        Self {
+            author: AuthorName::default(),
+            highlight_color: Color([0xff, 0xec, 0x5c]),
+            highlight_size: Within(12),
+            text_color: Color([0, 0, 0]),
+            text_size: Within(14),
+            drawing_color: Color([0xd4, 0x11, 0x11]),
+            drawing_size: Within(3),
+            drawing_opacity: Within(100),
+        }
+    }
+}
+
+/// O nome de quem anota: uma linha só, curta.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct AuthorName(String);
+
+impl AuthorName {
+    /// Em caracteres.
+    const MAX: usize = 100;
+}
+
+impl TryFrom<String> for AuthorName {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        if name.chars().count() > Self::MAX || name.chars().any(char::is_control) {
+            return Err("the author name is too long or has control characters");
+        }
+        Ok(Self(name))
+    }
+}
+
+impl From<AuthorName> for String {
+    fn from(name: AuthorName) -> Self {
+        name.0
+    }
+}
+
+/// Uma cor, escrita `#rrggbb`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Color([u8; 3]);
+
+impl TryFrom<String> for Color {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        const EXPECTED: &str = "the color is not #rrggbb";
+        let digits = text
+            .strip_prefix('#')
+            .filter(|digits| digits.len() == 6)
+            .ok_or(EXPECTED)?;
+        if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return Err(EXPECTED);
+        }
+        let value = u32::from_str_radix(digits, 16).map_err(|_| EXPECTED)?;
+        let [_, red, green, blue] = value.to_be_bytes();
+        Ok(Self([red, green, blue]))
+    }
+}
+
+impl From<Color> for String {
+    fn from(Color([red, green, blue]): Color) -> Self {
+        format!("#{red:02x}{green:02x}{blue:02x}")
+    }
+}
+
+/// Um inteiro de `MIN` a `MAX`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub struct Within<const MIN: u8, const MAX: u8>(u8);
+
+impl<const MIN: u8, const MAX: u8> TryFrom<u8> for Within<MIN, MAX> {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        if (MIN..=MAX).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(format!("{value} is not between {MIN} and {MAX}"))
+        }
+    }
+}
+
+impl<const MIN: u8, const MAX: u8> From<Within<MIN, MAX>> for u8 {
+    fn from(value: Within<MIN, MAX>) -> Self {
+        value.0
     }
 }
 
@@ -324,6 +437,12 @@ mod tests {
             json!({ "future": {} }),
             json!({ "appearance": "light" }),
             json!({ "appearance": { "theme": "light" }, "reading": { "sidebar": 1 } }),
+            json!({ "annotation": { "textColor": "red" } }),
+            json!({ "annotation": { "textColor": "#+12345" } }),
+            json!({ "annotation": { "textSize": 7 } }),
+            json!({ "annotation": { "drawingOpacity": 101 } }),
+            json!({ "annotation": { "author": "Ana\nSouza" } }),
+            json!({ "annotation": { "author": "a".repeat(101) } }),
         ] {
             let result = settings.update(&changes(refused.clone())?);
             assert!(matches!(result, Err(UpdateError::Invalid(_))), "{refused}");
@@ -349,9 +468,10 @@ mod tests {
     #[test]
     fn the_wire_form_of_the_settings() -> TestResult {
         let expected: Value = serde_json::from_str(
-            r#"{"appearance":{"theme":"system"},
+            r##"{"appearance":{"theme":"system"},
                 "reading":{"zoom":"auto","scrollMode":"vertical","spreadMode":"none","sidebar":true,"nightMode":false},
-                "attachments":{"notice":true}}"#,
+                "attachments":{"notice":true},
+                "annotation":{"author":"","highlightColor":"#ffec5c","highlightSize":12,"textColor":"#000000","textSize":14,"drawingColor":"#d41111","drawingSize":3,"drawingOpacity":100}}"##,
         )?;
         assert_eq!(serde_json::to_value(Settings::default())?, expected);
         Ok(())

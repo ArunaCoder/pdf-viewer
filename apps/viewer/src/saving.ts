@@ -40,8 +40,11 @@ export interface SaverHost {
   written(): void;
   /** Se o documento é assinado, quando já se souber. */
   signed(): Promise<SignedState>;
-  /** Põe no documento o que a pessoa ainda está escrevendo ou desenhando nele. */
-  finishEditing(): void;
+  /**
+   * Põe no documento o que a pessoa ainda está escrevendo ou desenhando nele; `null` quando já
+   * está tudo lá.
+   */
+  finishEditing(): Promise<void> | null;
   /** Se o que o pdf.js guarda para gravar está como veio do arquivo. */
   untouched(): boolean;
 }
@@ -177,13 +180,11 @@ export class DocumentSaver {
 
   /** O Ctrl+S: grava no arquivo original o que falta nele; sem isso a fazer, salva cópia. */
   save(): Promise<SaveOutcome> {
-    this.host.finishEditing();
     return this.running ?? this.run(() => this.saveOriginalOrCopy());
   }
 
   /** O Ctrl+Shift+S: grava onde a pessoa escolher, depois da gravação em curso, se houver. */
   async saveCopy(): Promise<SaveOutcome> {
-    this.host.finishEditing();
     while (this.running) await this.running;
     return this.run(() => this.copy());
   }
@@ -193,7 +194,7 @@ export class DocumentSaver {
    * perda aceita pela pessoa.
    */
   async confirmClose(): Promise<boolean> {
-    this.host.finishEditing();
+    await this.host.finishEditing();
     await this.running;
     if (!this.unsaved) return true;
     // A pergunta já está na tela, vinda de outro gesto: é ela que decide.
@@ -230,7 +231,9 @@ export class DocumentSaver {
   }
 
   private run(work: () => Promise<SaveOutcome>): Promise<SaveOutcome> {
-    const running = work().finally(() => {
+    // Sem nada a esperar, o arquivo é gerado já: o que se fizer daqui em diante é outra alteração.
+    const editing = this.host.finishEditing();
+    const running = (editing === null ? work() : editing.then(work)).finally(() => {
       this.running = null;
       this.host.changed();
     });

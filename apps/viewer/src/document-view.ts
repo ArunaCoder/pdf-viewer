@@ -187,6 +187,7 @@ export class DocumentView {
     this.annotationBar = new AnnotationBar({
       use: (tool) => this.annotator.use(tool),
       setStyle: (change) => this.annotator.setStyle(change),
+      keepStyle: () => this.annotator.keepStyle(),
       insertImage: () => this.annotator.insertImage(),
       undo: () => this.annotator.undo(),
       redo: () => this.annotator.redo(),
@@ -661,7 +662,7 @@ export class DocumentView {
 
   async print(): Promise<void> {
     if (!this.pdf) return;
-    this.annotator.finish();
+    await this.annotator.finish();
     const { page, rotation } = this.state;
     await printDocument({ pdf: this.pdf, name: this.info.name, page, rotation });
   }

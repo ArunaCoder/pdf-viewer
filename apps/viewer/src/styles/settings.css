@@ -36,7 +36,8 @@
   min-width: 0;
 }
 
-.settings-select {
+.settings-select,
+.settings-text-field {
   flex: none;
   width: 220px;
   height: 34px;
