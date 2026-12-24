@@ -20,6 +20,7 @@ import {
   toFailure,
 } from "./ipc";
 import { linkEventBus, Navigation } from "./navigation";
+import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import {
   ASSET_OPTIONS,
   type EventBus,
@@ -37,6 +38,8 @@ import { ViewportFit } from "./viewport-fit";
 export interface ViewState {
   loaded: boolean;
   page: number;
+  /** O número que o documento dá à página atual ("iii"), quando não é o da posição dela. */
+  pageLabel: string | null;
   pages: number;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -78,6 +81,7 @@ export class DocumentView {
   private loadingTask: PDFDocumentLoadingTask | null = null;
   private pdf: PDFDocumentProxy | null = null;
   private sidebar: Sidebar | null = null;
+  private pageLabels: string[] | null = null;
   private password: string | null = null;
   private destroyed = false;
 
@@ -101,6 +105,7 @@ export class DocumentView {
     this.state = {
       loaded: false,
       page: 1,
+      pageLabel: null,
       pages: 0,
       canGoBack: false,
       canGoForward: false,
@@ -194,11 +199,26 @@ export class DocumentView {
       this.host.changed(this);
       this.container.focus({ preventScroll: true });
       void this.loadAttachments();
+      void this.loadPageLabels(pdf);
       void this.probeText(pdf);
     } catch (error) {
       if (this.destroyed) return;
       this.showLoadError(error);
     }
+  }
+
+  private async loadPageLabels(pdf: PDFDocumentProxy): Promise<void> {
+    // Rótulo que não se lê fica como documento sem rótulo: as posições continuam valendo.
+    const labels = usefulLabels(await pdf.getPageLabels().catch(() => null));
+    if (!labels) return;
+    // Antes disto o visualizador ainda não tem as páginas em que pôr os rótulos.
+    await this.viewer.firstPagePromise;
+    if (this.destroyed) return;
+    this.pageLabels = labels;
+    this.viewer.setPageLabels(labels);
+    this.sidebar?.setLabels(labels);
+    this.state.pageLabel = labelOf(labels, this.state.page);
+    this.host.changed(this);
   }
 
   /** Espera a primeira página aparecer, para não atrasá-la. */
@@ -269,6 +289,7 @@ export class DocumentView {
     bus.on("pagesinit", () => this.fit.apply());
     bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => {
       this.state.page = pageNumber;
+      this.state.pageLabel = labelOf(this.pageLabels, pageNumber);
       this.sidebar?.markCurrent(pageNumber);
       this.host.changed(this);
     });
@@ -328,6 +349,17 @@ export class DocumentView {
     const clamped = Math.min(Math.max(1, Math.round(page)), this.state.pages);
     if (clamped !== this.state.page) this.navigation.leave();
     this.viewer.currentPageNumber = clamped;
+  }
+
+  /**
+   * Vai à página pelo número que o documento lhe dá ("iii") ou, na falta dele, pela posição.
+   * Devolve `false`, sem sair do lugar, quando o texto não indica página nenhuma.
+   */
+  goToLabel(text: string): boolean {
+    const page = pageFromText(text, this.pageLabels, this.state.pages);
+    if (page === null) return false;
+    this.goToPage(page);
+    return true;
   }
 
   /** Volta ao ponto de leitura de antes do último salto: link, sumário, página ou busca. */
