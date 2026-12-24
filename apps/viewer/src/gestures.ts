@@ -4,9 +4,8 @@
 import { oncePerFrame } from "./frame";
 import { type PDFViewer, pdfjsLib, viewerLib } from "./pdfjs";
 import { PageTurner, wheelScroll, zoomFactor } from "./wheel";
+import { MAX_SCALE, MIN_SCALE } from "./zoom";
 
-const MIN_SCALE = 0.1;
-const MAX_SCALE = 25;
 /** Quanto o redesenho nítido espera o gesto acabar, em ms. */
 const DRAWING_DELAY = 300;
 
@@ -98,15 +97,34 @@ export class Gestures {
     // O resto do arredondamento fica para o próximo passo: numa pinça lenta, nenhum evento
     // sozinho chegaria a 1%.
     this.factor = wanted / next;
-    if (next === scale) return;
-    const anchor = this.anchorAt(this.point);
+    if (next !== scale) this.rescale(next, this.point);
+  }
+
+  /** Amplia até `area`, um retângulo da janela, ocupar a vista, com ela no meio. */
+  zoomTo(area: DOMRect): void {
+    const { container, viewer } = this;
+    const view = container.getBoundingClientRect();
+    const { clientWidth: width, clientHeight: height } = container;
+    const factor = Math.min(width / area.width, height / area.height);
+    // Para baixo: a área marcada cabe inteira.
+    const wanted = Math.floor(viewer.currentScale * factor * 100) / 100;
+    this.rescale(
+      Math.min(Math.max(wanted, MIN_SCALE), MAX_SCALE),
+      [area.left + area.width / 2, area.top + area.height / 2],
+      [view.left + width / 2, view.top + height / 2],
+    );
+  }
+
+  /** Muda a escala, com o ponto `from` da página indo parar em `to`. */
+  private rescale(scale: number, from: Point, to: Point = from): void {
+    const anchor = this.anchorAt(from);
     const area = this.container.getBoundingClientRect();
     this.viewer.updateScale({
-      scaleFactor: next / scale,
+      scaleFactor: scale / this.viewer.currentScale,
       drawingDelay: DRAWING_DELAY,
-      origin: [this.point[0] - area.left, this.point[1] - area.top],
+      origin: [from[0] - area.left, from[1] - area.top],
     });
-    if (anchor) this.keep(anchor, this.point);
+    if (anchor) this.keep(anchor, to);
   }
 
   private anchorAt([x, y]: Point): Anchor | null {
