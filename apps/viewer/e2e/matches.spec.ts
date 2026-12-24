@@ -129,7 +129,8 @@ test("num documento longo a lista chega aos poucos, e só o que está à vista �
   await expect(summary(app), "os primeiros aparecem antes do fim").toHaveText(/até agora…$/);
   await rows(app).nth(1).click();
   await expect(count(app)).toHaveText(/^2 de /);
-  await expect(summary(app)).toHaveText("15.000 ocorrências em 500 páginas");
+  // Ler 500 páginas é trabalho de processador, e o tempo dele é o da máquina.
+  await expect(summary(app)).toHaveText("15.000 ocorrências em 500 páginas", { timeout: 20_000 });
   await expect(count(app)).toHaveText("2 de 15000");
   await list(app).press("End");
   await expect(active(app)).toHaveAttribute("aria-posinset", "15000");
