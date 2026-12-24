@@ -1,6 +1,6 @@
 # Violeta PDF
 
-Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arquivos que vêm dentro do PDF: faturas XML de PDF/A-3, planilhas, imagens, outros PDFs.
+Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arquivos que vêm dentro do PDF: documentos de texto, imagens, outros PDFs.
 
 ## O que ele faz
 
@@ -9,7 +9,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Busca** no texto com destaque de todas as ocorrências, contador, maiúsculas e palavras inteiras.
 - **Leitor padrão só se a pessoa quiser**: instalado, o Violeta aparece em "Abrir com" e em Configurações > Aplicativos padrão do Windows, sem tomar o lugar de quem já abria os PDFs. Um botão nas Configurações do app leva até lá.
 - **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique e instância única — o segundo arquivo abre numa aba nova, e o que já está aberto volta para a frente. O recente de um pendrive ou servidor fora do ar continua na lista, com o motivo.
-- **Continua de onde parou**: cada documento volta à página, ao zoom e aos modos em que foi deixado, e o app reabre as abas e a janela como estavam. Se ele não fechou direito da última vez, pergunta antes de reabrir. Tudo fica só no computador, pode ser desligado e some com "Limpar recentes".
+- **Continua de onde parou**: cada documento volta à página, ao zoom e aos modos em que foi deixado, e o app reabre as abas e a janela como estavam. Se ele não fechou direito da última vez, pergunta antes de reabrir. Tudo fica só no computador. O que diz respeito aos documentos pode ser desligado nas Configurações, e some com "Limpar", nos recentes, ou "Apagar", nas Configurações.
 - **Links de fora** mostram o destino e só abrem depois de uma pergunta, que avisa quando o texto do link mostra outro endereço. Um site pode ser liberado, e a liberação, desfeita nas Configurações.
 - **Formulários**: preencher e **salvar no próprio arquivo** ou numa cópia. O original só é trocado depois de o novo estar inteiro no disco, e nunca por cima do que outro programa gravou no meio-tempo; fechar a aba ou a janela com alterações pergunta antes.
 - **Assinaturas digitais**: aviso de documento assinado e lista com nome, data, motivo, local e o que cada assinatura abrange — se o documento foi alterado depois dela. A **validade não é conferida**, e o app diz isso.
@@ -26,9 +26,9 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Extrair páginas** para um PDF novo, pelos números do próprio documento, e **juntar PDFs** na ordem escolhida. O original nunca muda; antes de gravar, o app diz o que o arquivo novo perde (assinaturas, sumário, senha), e a restrição do autor é respeitada.
 - **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
 - Propriedades do documento, leitura noturna, tela cheia; tema claro, escuro ou o do Windows.
-- Configurações: tema, zoom, rolagem e painel com que os documentos abrem, aviso de anexos, sites liberados e o que o app guarda sobre a leitura.
+- Configurações: tema; zoom, rolagem, páginas lado a lado, painel e leitura noturna com que os documentos abrem; aviso de anexos; sites liberados; leitor padrão; e o que o app guarda sobre a leitura.
 - **Quando algo dá errado**, a tela Sobre copia um diagnóstico — as versões e o fim do log, sem nomes nem caminhos de arquivo — para a pessoa mandar a quem ajuda. Nada sai do computador sozinho.
-- **Rede**: o app não a usa, com uma exceção, a **atualização automática**, que está pronta e ainda desligada. Quando for ligada, ele pergunta ao GitHub, no máximo uma vez por dia, qual é a versão mais nova, sem mandar nada sobre a pessoa ou os documentos. A versão nova só é instalada com o sim dela, depois de conferida a assinatura e salvo o que estava por salvar, e as abas voltam. A procura pode ser desligada nas Configurações.
+- **Rede**: o app não a usa, com uma exceção, a **atualização automática**, que está pronta e ainda desligada. Quando for ligada, ele pergunta ao GitHub, no máximo uma vez por dia, qual é a versão mais nova, sem mandar nada sobre a pessoa ou os documentos. A versão nova só é instalada com o sim dela, depois de conferida a assinatura e resolvido o que estava por salvar. As abas voltam, menos as dos documentos que o app não pode guardar — todos, com "Lembrar os documentos abertos" desligado —, e a pergunta avisa antes. A procura pode ser desligada nas Configurações.
 
 ## Atalhos
 
