@@ -52,6 +52,8 @@
 }
 
 .pdfViewer {
+  /* Lado a lado, as margens cabem nos 40 px que o ajuste do pdf.js reserva na largura. */
+  --spreadHorizontalWrapped-margin-LR: var(--space-1);
   padding: var(--space-5) 0 var(--space-7);
 }
 
@@ -63,8 +65,17 @@
   box-shadow: var(--shadow-page);
 }
 
-.pdfViewer.removePageBorders .page {
-  margin: var(--space-4) auto;
+.pdfViewer .spread .page {
+  margin-inline: var(--space-1);
+}
+
+/* Em fila horizontal, a página e as margens cabem nos 40 px reservados na altura. */
+.pdfViewer.scrollHorizontal {
+  padding-block: var(--space-2);
+}
+
+.pdfViewer.scrollHorizontal .page {
+  margin-block: var(--space-1);
 }
 
 .viewer-container .textLayer {

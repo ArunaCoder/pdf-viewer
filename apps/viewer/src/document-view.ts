@@ -28,6 +28,7 @@ import {
 } from "./pdfjs";
 import { Sidebar } from "./sidebar";
 import { button, toast } from "./ui";
+import { ViewportFit } from "./viewport-fit";
 
 export type FindStatus = "idle" | "found" | "not_found" | "wrapped" | "pending";
 
@@ -75,6 +76,7 @@ export class DocumentView {
   private readonly linkService: PDFLinkService;
   private readonly findController: PDFFindController;
   private readonly viewer: PDFViewer;
+  private readonly fit: ViewportFit;
   private readonly panel: AttachmentsPanel;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
   private loadingTask: PDFDocumentLoadingTask | null = null;
@@ -136,9 +138,9 @@ export class DocumentView {
       eventBus: this.eventBus,
       linkService: this.linkService,
       findController: this.findController,
-      removePageBorders: true,
     });
     this.linkService.setViewer(this.viewer);
+    this.fit = new ViewportFit(this.container, this.viewer, () => this.state.scaleValue);
     this.wireEvents();
     this.applyLayout();
   }
@@ -230,9 +232,7 @@ export class DocumentView {
 
   private wireEvents(): void {
     const bus = this.eventBus;
-    bus.on("pagesinit", () => {
-      this.viewer.currentScaleValue = this.state.scaleValue;
-    });
+    bus.on("pagesinit", () => this.fit.apply());
     bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => {
       this.state.page = pageNumber;
       this.sidebar?.markCurrent(pageNumber);
@@ -344,7 +344,8 @@ export class DocumentView {
   }
 
   setScale(value: string): void {
-    this.viewer.currentScaleValue = value;
+    this.state.scaleValue = value;
+    this.fit.apply();
   }
 
   rotate(delta: 90 | -90): void {
@@ -419,6 +420,7 @@ export class DocumentView {
   /** Libera o pdf.js (worker, páginas, fontes) e os bytes do lado Rust. */
   async destroy(): Promise<void> {
     this.destroyed = true;
+    this.fit.destroy();
     this.sidebar?.destroy();
     this.viewer.cleanup();
     this.viewer.setDocument(null);
