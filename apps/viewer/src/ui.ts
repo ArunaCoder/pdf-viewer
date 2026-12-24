@@ -220,9 +220,11 @@ export function toast(
 ): () => void {
   const { root, status, alert } = placeToasts();
   const key = options.key ?? `${kind}:${message}`;
-  for (const other of root.querySelectorAll<HTMLElement>(".toast")) {
-    if (other.dataset.key === key) other.remove();
-  }
+  const former = [...root.querySelectorAll<HTMLElement>(".toast")].filter(
+    (other) => other.dataset.key === key,
+  );
+  const held = former.some(holdsFocus);
+  for (const other of former) other.remove();
   const stays = kind === "error" || options.refused !== undefined;
   const item = el("div", {
     class: `toast toast-${kind}`,
@@ -233,19 +235,21 @@ export function toast(
   const dismiss = (): void => {
     shown.abort();
     window.clearTimeout(timer);
-    if (item.contains(document.activeElement)) sendFocusHome();
+    if (holdsFocus(item)) sendFocusHome();
     item.classList.add("leaving");
     window.setTimeout(() => item.remove(), TOAST_LEAVE_MS);
   };
   const start = (): void => {
     window.clearTimeout(timer);
-    if (stays || document.hidden || item.contains(document.activeElement)) return;
+    if (document.hidden || holdsFocus(item)) return;
     timer = window.setTimeout(dismiss, toastTime(message, action !== undefined));
   };
   const pause = (): void => window.clearTimeout(timer);
-  for (const type of ["pointerenter", "focusin"]) item.addEventListener(type, pause);
-  for (const type of ["pointerleave", "focusout"]) item.addEventListener(type, start);
-  document.addEventListener("visibilitychange", start, { signal: shown.signal });
+  if (!stays) {
+    for (const type of ["pointerenter", "focusin"]) item.addEventListener(type, pause);
+    for (const type of ["pointerleave", "focusout"]) item.addEventListener(type, start);
+    document.addEventListener("visibilitychange", start, { signal: shown.signal });
+  }
   item.append(
     el("span", { class: "toast-icon" }, [icon(TOAST_ICONS[kind], 16)]),
     el("span", { class: "toast-text", text: message }),
@@ -275,9 +279,15 @@ export function toast(
     }),
   );
   (kind === "error" ? alert : status).append(item);
+  // Quem estava no aviso que saiu continua no que tomou o lugar dele.
+  if (held) item.querySelector("button")?.focus();
   dropOldest(root);
-  start();
+  if (!stays) start();
   return dismiss;
+}
+
+function holdsFocus(item: HTMLElement): boolean {
+  return item.contains(document.activeElement);
 }
 
 /** Mantém a pilha no limite, tirando primeiro o que passaria sozinho. */
@@ -287,7 +297,8 @@ function dropOldest(root: HTMLElement): void {
   const excess = items.length - MAX_TOASTS;
   if (excess <= 0) return;
   const order = [...passing.slice(0, -1), ...items.filter((item) => !passing.includes(item))];
-  for (const item of order.slice(0, excess)) item.remove();
+  const leaving = order.filter((item) => !holdsFocus(item)).slice(0, excess);
+  for (const item of leaving) item.remove();
 }
 
 /** Um trabalho em andamento, na pilha de avisos. */

@@ -57,6 +57,13 @@ describe("os arquivos que não abriram", () => {
     expect(rows[1]?.querySelector("span")?.textContent).toContain("O Windows não deu permissão");
   });
 
+  it("a falha que chega não tira o foco de quem já estava no aviso", () => {
+    reportFailures([failure("ata.pdf")]);
+    document.querySelector<HTMLButtonElement>(".toast [title='Fechar aviso']")?.focus();
+    reportFailures([failure("lei.pdf")]);
+    expect(document.activeElement?.textContent).toBe("Ver quais");
+  });
+
   it("o mesmo arquivo, pelo mesmo motivo, conta uma vez", () => {
     reportFailures([failure("ata.pdf")]);
     reportFailures([failure("ata.pdf")]);
