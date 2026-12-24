@@ -1,7 +1,7 @@
 import type { ViewerApp } from "./app";
 import { expect, test } from "./app";
 import { type OutlineEntry, textPdf } from "./pdf";
-import { area, goToPage, pageField, settle } from "./view";
+import { area, chooseView, goToPage, pageField, settle } from "./view";
 
 const LONG =
   "Capítulo II - Da contratação das operações de crédito interno e externo, das garantias e das contragarantias";
@@ -127,6 +127,18 @@ test("a última seção fica marcada, embora não chegue ao alto da tela", async
   await expect(marked(app)).toHaveText("Modelo");
   await goToPage(app, 6);
   await expect(marked(app), "sair de lá volta a seguir a leitura").toHaveText("Limites");
+});
+
+test("de uma página por vez, a seção escolhida perde a marca quando a página dela sai", async ({
+  app,
+}) => {
+  await openOutline(app);
+  await chooseView(app, "Uma página por vez");
+  await item(app, "Objeto").click();
+  await expect(marked(app)).toHaveText("Objeto");
+  await settle(app);
+  await goToPage(app, 6);
+  await expect(marked(app)).toHaveText("Limites");
 });
 
 test("num sumário longo, a seção em leitura vem à vista", async ({ app }) => {

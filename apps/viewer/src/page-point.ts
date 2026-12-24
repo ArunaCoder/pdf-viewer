@@ -9,15 +9,16 @@ export interface PagePoint {
   readonly top: number | null;
 }
 
-/** A altura do ponto na área de leitura: 0 no alto dela, 1 embaixo. */
+/** A altura do ponto na área de leitura: 0 no alto dela, 1 embaixo; infinita fora da tela. */
 export function heightInArea(
   container: HTMLElement,
   viewer: PDFViewer,
   { page, left, top }: PagePoint,
 ): number {
   const view = viewer.getPageView(page - 1);
-  if (!view) return Number.POSITIVE_INFINITY;
-  const div: HTMLElement = view.div;
+  const div: HTMLElement | undefined = view?.div;
+  // De uma página por vez, só a que se lê está na tela.
+  if (!div?.isConnected) return Number.POSITIVE_INFINITY;
   const down: number = top === null ? 0 : view.viewport.convertToViewportPoint(left ?? 0, top)[1];
   const area = container.getBoundingClientRect();
   return (div.getBoundingClientRect().top + div.clientTop + down - area.top) / area.height;
