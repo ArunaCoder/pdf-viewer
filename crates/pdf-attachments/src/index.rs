@@ -17,10 +17,11 @@ use crate::date::PdfDate;
 use crate::decode::{DecodeError, Decoded, EncodedFile};
 use crate::error::{ExtractError, OpenError};
 use crate::file_name::{FALLBACK_STEM, SafeFileName, safe_file_name};
-use crate::filespec::{self, Draft};
+use crate::filespec;
 use crate::kind::{self, FileKind, OpenVerdict};
 use crate::load;
-use crate::portfolio::Portfolio;
+use crate::portfolio::{self, Portfolio};
+use crate::reader::Reader;
 
 /// O teto de bytes de cada stream descomprimido durante a abertura.
 ///
@@ -28,6 +29,12 @@ use crate::portfolio::Portfolio;
 /// descomprime antes de devolver o documento: sem teto, um stream de poucos KB esgotaria
 /// a memória antes de qualquer código daqui rodar.
 pub const MAX_OBJECT_STREAM_BYTES: usize = 256 * 1024 * 1024;
+
+/// Quanto o índice pode copiar do PDF, além do tamanho do próprio arquivo.
+///
+/// Os conteúdos dos anexos são pedaços do arquivo e, juntos, cabem no tamanho dele. A folga é
+/// para os textos: numa lista com o máximo de itens, ainda dá mais de 1 KB para cada um.
+pub const INDEX_SLACK_BYTES: usize = 16 * 1024 * 1024;
 
 /// O teto de itens listados, entre anexos e citações que não rendem um. Um PDF real tem
 /// dezenas; o teto existe para o PDF montado com milhões de especificações vazias, cuja
@@ -290,11 +297,12 @@ impl AttachmentIndex {
     /// O índice do documento, e se ele tem referências que não levam aonde deviam.
     fn from_document(document: &Document, source: &[u8]) -> (Self, bool) {
         let survey = survey(document);
+        let reader = Reader::new(document, source.len().saturating_add(INDEX_SLACK_BYTES));
         let mut builder = Builder {
-            document,
+            portfolio: Portfolio::read(&reader),
+            reader,
             // Num documento cifrado, os bytes do arquivo ainda estão cifrados.
             source: (!document.was_encrypted()).then_some(source),
-            portfolio: Portfolio::read(document),
             files: HashMap::new(),
             seen: HashSet::new(),
             seen_unreadable: HashSet::new(),
@@ -307,7 +315,9 @@ impl AttachmentIndex {
             is_suspect: survey.suspect,
         };
         for found in &survey.found {
-            if builder.index.entries.len() + builder.index.unreadable.len() >= MAX_ATTACHMENTS {
+            let listed = builder.index.entries.len() + builder.index.unreadable.len();
+            // O primeiro item entra sempre: uma lista vazia diria que o PDF não tem anexos.
+            if listed >= MAX_ATTACHMENTS || (listed > 0 && builder.reader.is_exhausted()) {
                 builder.index.is_incomplete = true;
                 break;
             }
@@ -383,7 +393,7 @@ impl AttachmentIndex {
 
 /// A montagem do índice, citação por citação.
 struct Builder<'a> {
-    document: &'a Document,
+    reader: Reader<'a>,
     source: Option<&'a [u8]>,
     portfolio: Portfolio,
     files: HashMap<ObjectId, Arc<EncodedFile>>,
@@ -397,7 +407,7 @@ struct Builder<'a> {
 
 impl<'a> Builder<'a> {
     fn add(&mut self, found: &Found<'a>) {
-        let (stream_id, stream) = match filespec::embedded_stream(self.document, found) {
+        let (stream_id, stream) = match filespec::embedded_stream(self.reader.document, found.filespec) {
             Ok(embedded) => embedded,
             Err(reason) => {
                 self.is_suspect |= reason == UnreadableReason::MissingStream;
@@ -405,36 +415,53 @@ impl<'a> Builder<'a> {
                 return;
             }
         };
-        let (folder, key) = match &found.tree_key {
+        let tree_key = self.tree_key(found);
+        let (folder, key) = match &tree_key {
             Some(key) => self.portfolio.split_key(key),
             None => (&[][..], ""),
         };
-        let mut draft = filespec::read(self.document, found, stream);
-        if draft.name.as_ref() == found.tree_key.as_ref() {
-            // O número da pasta que abre a chave não é parte do nome.
-            draft.name = Some(key.to_owned()).filter(|key| !key.is_empty());
-        }
+        // O número da pasta que abre a chave não é parte do nome.
+        let name = filespec::name_of(&self.reader, found.filespec)
+            .filter(|name| tree_key.as_ref() != Some(name))
+            .or_else(|| (!key.is_empty()).then(|| key.to_owned()));
         let is_known_file = self.files.contains_key(&stream_id);
-        if (draft.name.is_none() && is_known_file) || !self.seen.insert((stream_id, draft.name.clone())) {
+        if (name.is_none() && is_known_file) || !self.seen.insert((stream_id, name.clone())) {
             return;
         }
+        self.reader.charge(portfolio::path_bytes(folder));
+        let folder = folder.to_vec();
         let id = AttachmentId(u32::try_from(self.index.entries.len()).unwrap_or(u32::MAX));
-        let is_initial = found.tree_key.is_some() && found.tree_key == self.portfolio.initial_key;
+        let is_initial = tree_key.is_some() && tree_key == self.portfolio.initial_key;
         if is_initial && self.index.presentation.initial.is_none() {
             self.index.presentation.initial = Some(id);
         }
-        let folder = folder.to_vec();
+        let details = filespec::details(&self.reader, found, stream);
         let file = self
             .files
             .entry(stream_id)
-            .or_insert_with(|| Arc::new(EncodedFile::new(self.document, stream, self.source)));
-        let entry = Entry::new(id, found.origin, draft, folder, Arc::clone(file));
-        self.index.entries.push(entry);
+            .or_insert_with(|| Arc::new(EncodedFile::new(&self.reader, stream, self.source)));
+        self.index.entries.push(Entry {
+            attachment: Attachment {
+                id,
+                name: name.unwrap_or_else(|| format!("{FALLBACK_STEM} {}", id.0 + 1)),
+                description: details.description,
+                mime_type: details.mime_type,
+                declared_size: details.declared_size,
+                created: details.created,
+                modified: details.modified,
+                has_checksum: details.checksum.is_some(),
+                relationship: details.relationship,
+                origin: found.origin,
+                folder,
+            },
+            file: Arc::clone(file),
+            checksum: details.checksum,
+        });
     }
 
     fn add_unreadable(&mut self, found: &Found<'a>, reason: UnreadableReason) {
         let item = Unreadable {
-            name: filespec::name_of(self.document, found),
+            name: filespec::name_of(&self.reader, found.filespec).or_else(|| self.tree_key(found)),
             origin: found.origin,
             reason,
         };
@@ -443,29 +470,13 @@ impl<'a> Builder<'a> {
             self.index.unreadable.push(item);
         }
     }
+
+    fn tree_key(&self, found: &Found<'a>) -> Option<String> {
+        self.reader.text(found.tree_key?)
+    }
 }
 
 impl Entry {
-    fn new(id: AttachmentId, origin: Origin, draft: Draft, folder: Vec<String>, file: Arc<EncodedFile>) -> Self {
-        Self {
-            attachment: Attachment {
-                id,
-                name: draft.name.unwrap_or_else(|| format!("{FALLBACK_STEM} {}", id.0 + 1)),
-                description: draft.description,
-                mime_type: draft.mime_type,
-                declared_size: draft.declared_size,
-                created: draft.created,
-                modified: draft.modified,
-                has_checksum: draft.checksum.is_some(),
-                relationship: draft.relationship,
-                origin,
-                folder,
-            },
-            file,
-            checksum: draft.checksum,
-        }
-    }
-
     /// O MD5 decide quando há um: ele cobre todos os bytes, e um tamanho declarado errado ao
     /// lado de um MD5 certo é só um campo mal preenchido.
     fn verify(&self, decoded: &Decoded) -> Integrity {

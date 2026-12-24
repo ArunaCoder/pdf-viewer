@@ -4,13 +4,14 @@
 mod support;
 
 use std::assert_matches;
+use std::fmt::Write as _;
 
-use lopdf::{Dictionary, EncryptionState, EncryptionVersion, Object, Permissions, dictionary};
+use lopdf::{Dictionary, EncryptionState, EncryptionVersion, Object, ObjectId, Permissions, dictionary};
 use md5::{Digest as _, Md5};
 use pdf_attachments::kind::FileKind;
 use pdf_attachments::{
-    AttachmentId, AttachmentIndex, ExtractError, ExtractLimits, Integrity, OpenError, Origin, Presentation,
-    UnreadableReason,
+    AttachmentId, AttachmentIndex, ExtractError, ExtractLimits, INDEX_SLACK_BYTES, Integrity, OpenError, Origin,
+    Presentation, UnreadableReason,
 };
 use support::{FileParams, PdfBuilder, TestResult, literal, save, utf16};
 
@@ -469,6 +470,134 @@ fn repeated_citations_do_not_multiply_the_work() -> TestResult {
     let index = AttachmentIndex::open(&pdf.build()?, None)?;
     assert_eq!(index.unreadable().len(), 1);
     assert!(index.is_incomplete(), "a leitura parou no teto de citações");
+    Ok(())
+}
+
+/// Os bytes de texto que a lista guarda.
+fn listed_text_bytes(index: &AttachmentIndex) -> usize {
+    let of = |text: &Option<String>| text.as_ref().map_or(0, String::len);
+    let attachments = index.attachments().map(|attachment| {
+        attachment.name.len()
+            + of(&attachment.description)
+            + of(&attachment.mime_type)
+            + of(&attachment.relationship)
+            + attachment.folder.iter().map(String::len).sum::<usize>()
+    });
+    attachments.sum::<usize>() + index.unreadable().iter().map(|item| of(&item.name)).sum::<usize>()
+}
+
+/// Um texto citado por referência existe uma vez no arquivo, e na lista cada anexo leva uma
+/// cópia dele.
+#[test]
+fn a_text_cited_by_every_attachment_does_not_multiply_in_memory() -> TestResult {
+    /// Põe no PDF o anexo de número dado, citando o texto de um dos lugares possíveis.
+    type Cite = fn(&mut PdfBuilder, ObjectId, usize);
+    const CITATIONS: usize = 1_000;
+    // O que um anexo só pode ter de texto: ele entra inteiro, mesmo sendo o último que cabe.
+    const ONE_ITEM_BYTES: usize = 256 * 1024;
+
+    let cites: [(&str, Cite); 5] = [
+        ("descrição", |pdf, text, n| {
+            let stream = pdf.embedded_stream(&n.to_be_bytes(), &FileParams::default());
+            let spec = pdf.filespec(dictionary! { "Desc" => text }, Some(stream));
+            pdf.add_to_tree("anexo.txt", spec);
+        }),
+        ("nome", |pdf, text, n| {
+            let stream = pdf.embedded_stream(&n.to_be_bytes(), &FileParams::default());
+            let spec = pdf.filespec(dictionary! { "UF" => text }, Some(stream));
+            pdf.add_to_tree("anexo.txt", spec);
+        }),
+        ("nome de arquivo externo", |pdf, text, n| {
+            let spec = pdf.filespec(dictionary! { "UF" => text }, None);
+            pdf.annotate(n + 1, spec, None);
+        }),
+        ("texto da anotação", |pdf, text, n| {
+            let stream = pdf.embedded_stream(&n.to_be_bytes(), &FileParams::default());
+            let spec = pdf.filespec(Dictionary::new(), Some(stream));
+            pdf.annotate(n + 1, spec, Some(text.into()));
+        }),
+        ("pasta do portfólio", |pdf, text, n| {
+            if n == 0 {
+                let doc = pdf.doc_mut();
+                let folder = doc.add_object(dictionary! { "ID" => 1, "Name" => text });
+                let root = doc.add_object(dictionary! { "ID" => 0, "Child" => folder });
+                pdf.set_catalog("Collection", dictionary! { "Folders" => root });
+            }
+            let stream = pdf.embedded_stream(&n.to_be_bytes(), &FileParams::default());
+            let spec = pdf.filespec(dictionary! { "UF" => literal("anexo.txt") }, Some(stream));
+            pdf.add_to_tree("<1>anexo.txt", spec);
+        }),
+    ];
+    for (place, cite) in cites {
+        let mut pdf = PdfBuilder::with_pages(CITATIONS);
+        let text = pdf.doc_mut().add_object(literal(&"x".repeat(128 * 1024)));
+        for n in 0..CITATIONS {
+            cite(&mut pdf, text, n);
+        }
+        let bytes = pdf.build()?;
+        let index = AttachmentIndex::open(&bytes, None)?;
+
+        let listed = index.attachments().len() + index.unreadable().len();
+        let text_bytes = listed_text_bytes(&index);
+        assert!(
+            text_bytes <= bytes.len() + INDEX_SLACK_BYTES + ONE_ITEM_BYTES,
+            "{place}: {listed} itens com {text_bytes} bytes de texto, num PDF de {}",
+            bytes.len()
+        );
+        assert!(listed > 100, "{place}: o que coube no orçamento continua na lista");
+        assert!(index.is_incomplete(), "{place}: e o que ficou de fora é dito");
+    }
+    Ok(())
+}
+
+/// Sem `/Length`, o conteúdo vai até o `endstream` seguinte: vários streams que dividem o
+/// mesmo fim repetem os bytes uns dos outros.
+#[test]
+fn streams_that_share_an_end_do_not_multiply_in_memory() -> TestResult {
+    const STREAMS: usize = 300;
+    const SHARED_BYTES: usize = 256 * 1024;
+
+    let mut names = String::new();
+    for n in 0..STREAMS {
+        write!(names, "(k{n}) << /F (arquivo {n}.txt) /EF << /F {} 0 R >> >> ", n + 4)?;
+    }
+    let mut objects = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [{names}] >> >> >>\nendobj"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>\nendobj".to_owned(),
+    ];
+    objects.resize(objects.len() + STREAMS, "<< >>\nstream\nx".to_owned());
+    let mut pdf = "%PDF-1.7\n".to_owned();
+    let mut offsets = String::new();
+    for (n, object) in (1..).zip(&objects) {
+        writeln!(offsets, "{:010} 00000 n ", pdf.len())?;
+        writeln!(pdf, "{n} 0 obj\n{object}")?;
+    }
+    writeln!(pdf, "{}\nendstream\nendobj", "z".repeat(SHARED_BYTES))?;
+    let table = pdf.len();
+    let size = objects.len() + 1;
+    writeln!(pdf, "xref\n0 {size}\n0000000000 65535 f \n{offsets}")?;
+    writeln!(
+        pdf,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF"
+    )?;
+    let index = AttachmentIndex::open(pdf.as_bytes(), None)?;
+
+    let mut content_bytes = 0;
+    for attachment in index.attachments() {
+        content_bytes += index.extract(attachment.id, ExtractLimits::default())?.bytes.len();
+    }
+    assert!(
+        content_bytes <= INDEX_SLACK_BYTES + 2 * pdf.len(),
+        "{} anexos com {content_bytes} bytes, num PDF de {}",
+        index.attachments().len(),
+        pdf.len()
+    );
+    assert!(
+        index.attachments().len() > 10,
+        "o que coube no orçamento continua na lista"
+    );
+    assert!(index.is_incomplete(), "e o que ficou de fora é dito");
     Ok(())
 }
 

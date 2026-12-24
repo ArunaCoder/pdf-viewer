@@ -16,6 +16,7 @@ use lopdf::filters::png;
 use lopdf::{DecompressError, Dictionary, Document, Object, Stream, dictionary};
 
 use crate::collect::resolve_array;
+use crate::reader::Reader;
 
 /// O máximo de filtros empilhados num stream. Um anexo real tem um ou dois, e cada camada a
 /// mais é uma descompressão inteira que o autor do PDF pede ao leitor.
@@ -58,45 +59,70 @@ pub struct Decoded {
 /// para decodificá-lo.
 pub struct EncodedFile {
     content: Vec<u8>,
-    layers: Vec<Layer>,
+    /// `None` quando o stream pede mais filtros do que se aceita.
+    layers: Option<Vec<Layer>>,
     /// Se o fim do conteúdo é um palpite, porque o PDF não diz o tamanho dele.
     has_guessed_end: bool,
 }
 
 /// Um filtro e os parâmetros dele, com as referências já seguidas.
 struct Layer {
-    filter: Vec<u8>,
-    params: Dictionary,
+    filter: Filter,
+    params: Params,
+}
+
+/// Os filtros que se desfazem. Os de imagem ficam de fora: um arquivo anexado não os usa.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    Flate,
+    Lzw,
+    Ascii85,
+    AsciiHex,
+    RunLength,
+    Brotli,
+    Unknown,
+}
+
+/// Os parâmetros que mudam a decodificação de algum dos filtros.
+#[derive(Default)]
+struct Params {
+    predictor: Option<i64>,
+    columns: Option<i64>,
+    colors: Option<i64>,
+    bits_per_component: Option<i64>,
+    early_change: Option<i64>,
 }
 
 impl EncodedFile {
     /// O conteúdo de `stream`. `source` são os bytes do PDF, quando dá para voltar a eles:
     /// sem `/Length`, o leitor não sabe onde o conteúdo acaba e entrega o stream vazio.
-    pub fn new(document: &Document, stream: &Stream, source: Option<&[u8]>) -> Self {
+    pub fn new(reader: &Reader<'_>, stream: &Stream, source: Option<&[u8]>) -> Self {
         let recovered = source
-            .filter(|_| stream.content.is_empty() && !has_length(document, &stream.dict))
+            .filter(|_| stream.content.is_empty() && !has_length(reader.document, &stream.dict))
             .zip(stream.start_position)
-            .and_then(|(source, start)| content_until_endstream(source, start));
+            .and_then(|(source, start)| content_until_endstream(reader, source, start));
+        let content = recovered.unwrap_or(&stream.content);
+        reader.charge(content.len());
         Self {
             has_guessed_end: recovered.is_some(),
-            content: recovered.unwrap_or(&stream.content).to_vec(),
-            layers: layers(document, &stream.dict),
+            content: content.to_vec(),
+            layers: layers(reader, &stream.dict),
         }
     }
 
     /// Desfaz os filtros, na ordem em que o PDF os lista, sem deixar nenhuma camada passar
     /// de `max_output` bytes.
     pub fn decode(&self, max_output: usize) -> Result<Decoded, DecodeError> {
-        if self.content.len() > max_output && self.layers.is_empty() {
+        let Some(layers) = &self.layers else {
+            return Err(invalid("too many filters in the stream"));
+        };
+        if self.content.len() > max_output && layers.is_empty() {
             return Err(DecodeError::TooLarge);
         }
-        if self.layers.len() > MAX_FILTERS {
-            return Err(invalid("too many filters in the stream"));
-        }
         // Sem filtro, só o tamanho diria onde o conteúdo acaba.
-        let mut damaged = self.has_guessed_end && self.layers.is_empty();
+        let mut damaged = self.has_guessed_end && layers.is_empty();
         let mut bytes = Cow::Borrowed(self.content.as_slice());
-        for layer in &self.layers {
+        for layer in layers {
             let output = layer.decode(bytes, max_output)?;
             damaged |= output.damaged;
             bytes = Cow::Owned(output.bytes);
@@ -110,8 +136,7 @@ impl EncodedFile {
 
 impl Layer {
     fn decode(&self, input: Cow<'_, [u8]>, max_output: usize) -> Result<Decoded, DecodeError> {
-        let has_predictor = matches!(self.filter.as_slice(), b"FlateDecode" | b"LZWDecode");
-        let output = if self.filter == b"FlateDecode" {
+        let output = if self.filter == Filter::Flate {
             inflate(&input, max_output)?
         } else {
             Decoded {
@@ -119,7 +144,7 @@ impl Layer {
                 damaged: false,
             }
         };
-        if !has_predictor {
+        if !matches!(self.filter, Filter::Flate | Filter::Lzw) {
             return Ok(output);
         }
         Ok(Decoded {
@@ -131,17 +156,58 @@ impl Layer {
     /// Um filtro só, pelo `lopdf`. O preditor fica de fora: ele reservaria a linha que os
     /// parâmetros pedem sem conferir se há dados para ela.
     fn decode_with_lopdf(&self, mut input: Vec<u8>, max_output: usize) -> Result<Vec<u8>, DecodeError> {
-        if self.filter == b"ASCII85Decode"
+        if self.filter == Filter::Ascii85
             && let Some(rest) = input.trim_ascii_start().strip_prefix(b"<~")
         {
             // A marca de início é do Ascii85 fora do PDF, e o PDF não a prevê.
             input = rest.to_vec();
         }
-        let mut dict = dictionary! { "Filter" => Object::Name(self.filter.clone()) };
-        if let Ok(early_change) = self.params.get(b"EarlyChange") {
-            dict.set("DecodeParms", dictionary! { "EarlyChange" => early_change.clone() });
+        let mut dict = dictionary! { "Filter" => Object::Name(self.filter.name().to_vec()) };
+        if let Some(early_change) = self.params.early_change {
+            dict.set("DecodeParms", dictionary! { "EarlyChange" => early_change });
         }
         Ok(Stream::new(dict, input).decompressed_content_with_limit(max_output)?)
+    }
+}
+
+impl Filter {
+    /// O filtro de nome `name`, por extenso ou na abreviação que a especificação só admite em
+    /// imagem embutida no texto da página, e que há produtor que usa em qualquer stream.
+    fn from_name(name: &[u8]) -> Self {
+        match name {
+            b"FlateDecode" | b"Fl" => Self::Flate,
+            b"LZWDecode" | b"LZW" => Self::Lzw,
+            b"ASCII85Decode" | b"A85" => Self::Ascii85,
+            b"ASCIIHexDecode" | b"AHx" => Self::AsciiHex,
+            b"RunLengthDecode" | b"RL" => Self::RunLength,
+            b"BrotliDecode" => Self::Brotli,
+            _ => Self::Unknown,
+        }
+    }
+
+    const fn name(self) -> &'static [u8] {
+        match self {
+            Self::Flate => b"FlateDecode",
+            Self::Lzw => b"LZWDecode",
+            Self::Ascii85 => b"ASCII85Decode",
+            Self::AsciiHex => b"ASCIIHexDecode",
+            Self::RunLength => b"RunLengthDecode",
+            Self::Brotli => b"BrotliDecode",
+            Self::Unknown => b"",
+        }
+    }
+}
+
+impl Params {
+    fn read(reader: &Reader<'_>, dict: &Dictionary) -> Self {
+        let number = |key: &[u8]| reader.value(dict, key)?.as_i64().ok();
+        Self {
+            predictor: number(b"Predictor"),
+            columns: number(b"Columns"),
+            colors: number(b"Colors"),
+            bits_per_component: number(b"BitsPerComponent"),
+            early_change: number(b"EarlyChange"),
+        }
     }
 }
 
@@ -157,68 +223,47 @@ fn has_length(document: &Document, dict: &Dictionary) -> bool {
 
 /// Os bytes de `source` do começo do stream até o `endstream`, sem a quebra de linha que o
 /// antecede. `start` só vale se a palavra `stream` estiver mesmo logo antes dele.
-fn content_until_endstream(source: &[u8], start: usize) -> Option<&[u8]> {
+fn content_until_endstream<'s>(reader: &Reader<'_>, source: &'s [u8], start: usize) -> Option<&'s [u8]> {
     const END: &[u8] = b"endstream";
     let (before, after) = source.split_at_checked(start)?;
     if !before.trim_ascii_end().ends_with(b"stream") {
         return None;
     }
-    let end = after.windows(END.len()).position(|window| window == END)?;
+    let Some(end) = after.windows(END.len()).position(|window| window == END) else {
+        // Nada foi copiado, mas a procura foi até o fim do arquivo.
+        reader.charge(after.len());
+        return None;
+    };
     let content = after.get(..end)?;
     let content = content.strip_suffix(b"\n").unwrap_or(content);
     Some(content.strip_suffix(b"\r").unwrap_or(content))
 }
 
-/// Os filtros do stream na ordem de decodificação, com nome por extenso e parâmetros sem
-/// referência. O `/Crypt` não entra: ele descreve a cifra, e o documento já está decifrado.
-fn layers(document: &Document, dict: &Dictionary) -> Vec<Layer> {
-    let params = resolve(document, dict.get(b"DecodeParms").ok());
-    let filter = dict.get(b"Filter").ok();
-    let filters = resolve_array(document, filter)
-        .or_else(|| resolve(document, filter).map(std::slice::from_ref))
+/// Os filtros do stream na ordem de decodificação, ou `None` se passam de [`MAX_FILTERS`].
+/// O `/Crypt` não entra: ele descreve a cifra, e o documento já está decifrado.
+fn layers(reader: &Reader<'_>, dict: &Dictionary) -> Option<Vec<Layer>> {
+    let params = reader.value(dict, b"DecodeParms");
+    let filters = resolve_array(reader.document, dict.get(b"Filter").ok())
+        .or_else(|| reader.value(dict, b"Filter").map(std::slice::from_ref))
         .unwrap_or_default();
-    filters
-        .iter()
-        .enumerate()
-        .map(|(index, filter)| Layer {
-            filter: resolve(document, Some(filter))
-                .and_then(|filter| filter.as_name().ok())
-                .map(full_filter_name)
-                .unwrap_or_default()
-                .to_vec(),
-            params: match params {
-                Some(Object::Array(params)) => resolve(document, params.get(index)),
-                shared => shared,
-            }
-            .and_then(|params| params.as_dict().ok())
-            .map(|params| without_references(document, params))
-            .unwrap_or_default(),
-        })
-        .filter(|layer| layer.filter != b"Crypt")
-        .collect()
-}
-
-fn resolve<'a>(document: &'a Document, object: Option<&'a Object>) -> Option<&'a Object> {
-    Some(document.dereference(object?).ok()?.1)
-}
-
-fn without_references(document: &Document, dict: &Dictionary) -> Dictionary {
-    dict.iter()
-        .filter_map(|(key, value)| Some((key.clone(), resolve(document, Some(value))?.clone())))
-        .collect()
-}
-
-/// O nome por extenso das abreviações que a especificação só admite em imagem embutida no
-/// texto da página, e que há produtor que usa em qualquer stream.
-fn full_filter_name(name: &[u8]) -> &[u8] {
-    match name {
-        b"Fl" => b"FlateDecode",
-        b"LZW" => b"LZWDecode",
-        b"A85" => b"ASCII85Decode",
-        b"AHx" => b"ASCIIHexDecode",
-        b"RL" => b"RunLengthDecode",
-        other => other,
+    if filters.len() > MAX_FILTERS {
+        return None;
     }
+    let layers = filters.iter().enumerate().filter_map(|(index, filter)| {
+        let name = reader.resolve(filter).and_then(|filter| filter.as_name().ok());
+        let params = match params {
+            Some(Object::Array(params)) => params.get(index).and_then(|params| reader.resolve(params)),
+            shared => shared,
+        };
+        (name != Some(b"Crypt")).then(|| Layer {
+            filter: Filter::from_name(name.unwrap_or_default()),
+            params: params
+                .and_then(|params| params.as_dict().ok())
+                .map(|params| Params::read(reader, params))
+                .unwrap_or_default(),
+        })
+    });
+    Some(layers.collect())
 }
 
 /// O que uma leitura do Flate produziu e até onde ela foi.
@@ -312,20 +357,15 @@ fn inflate_pass(input: &[u8], has_envelope: bool, max_output: usize) -> Result<I
 ///
 /// O tamanho da linha vem do PDF e é só um número: maior que os dados, ele não descreve
 /// nada, e reservá-lo esgotaria a memória.
-fn undo_predictor(data: Vec<u8>, params: &Dictionary) -> Result<Vec<u8>, DecodeError> {
-    let number = |key: &[u8], default: usize| {
-        params
-            .get(key)
-            .and_then(Object::as_i64)
-            .map_or(Some(default), |value| usize::try_from(value).ok())
-    };
-    let predictor = number(b"Predictor", 1).unwrap_or(1);
+fn undo_predictor(data: Vec<u8>, params: &Params) -> Result<Vec<u8>, DecodeError> {
+    let number = |value: Option<i64>, default: usize| value.map_or(Some(default), |value| usize::try_from(value).ok());
+    let predictor = number(params.predictor, 1).unwrap_or(1);
     if predictor <= 1 || data.is_empty() {
         return Ok(data);
     }
-    let sizes = number(b"Columns", 1)
-        .zip(number(b"Colors", 1))
-        .zip(number(b"BitsPerComponent", 8));
+    let sizes = number(params.columns, 1)
+        .zip(number(params.colors, 1))
+        .zip(number(params.bits_per_component, 8));
     let row = sizes.and_then(|((columns, colors), bits)| {
         let pixel_bits = colors.checked_mul(bits)?;
         let row_bytes = columns.checked_mul(pixel_bits)?.div_ceil(8);
@@ -385,7 +425,7 @@ mod tests {
     use flate2::write::ZlibEncoder;
     use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 
-    use super::{DecodeError, Decoded, EncodedFile, MAX_FILTERS};
+    use super::{DecodeError, Decoded, EncodedFile, MAX_FILTERS, Reader};
 
     const LIMIT: usize = 1 << 20;
 
@@ -396,7 +436,9 @@ mod tests {
     }
 
     fn decode(dict: Dictionary, content: Vec<u8>) -> Result<Decoded, DecodeError> {
-        EncodedFile::new(&Document::new(), &Stream::new(dict, content), None).decode(LIMIT)
+        let document = Document::new();
+        let reader = Reader::new(&document, LIMIT);
+        EncodedFile::new(&reader, &Stream::new(dict, content), None).decode(LIMIT)
     }
 
     fn inflate(content: Vec<u8>) -> Option<(Vec<u8>, bool)> {
