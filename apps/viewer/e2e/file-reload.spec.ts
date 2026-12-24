@@ -218,6 +218,19 @@ test("a tela cheia passa à versão nova, sem abrir os painéis", async ({ app }
   );
 });
 
+test("a tela cheia pedida enquanto a versão nova se abre também vale para ela", async ({ app }) => {
+  await app.launch({
+    documents: [{ name: "a.pdf", bytes: first }],
+    delays: { document_bytes: 1_000 },
+  });
+  await change(app, "a.pdf", second);
+  await expect.poll(async () => (await app.calls("document_bytes")).length).toBe(2);
+  await app.page.keyboard.press("F11");
+  await expect(text(app, "Primeira, página 1"), "a versão nova ainda não chegou").toBeVisible();
+  await expect(text(app, "Segunda, página 1")).toBeVisible();
+  await expect(app.workspace).not.toHaveClass(/sidebar-open/);
+});
+
 test("quem apresenta não vê a tela mudar: o aviso espera na aba", async ({ app }) => {
   await app.launch({ documents: [{ name: "a.pdf", bytes: first }] });
   await app.page.keyboard.press("Control+l");
