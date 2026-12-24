@@ -90,6 +90,12 @@ pub enum IpcErrorCode {
     EditMismatch,
     /// O item da lista de recentes não existe mais.
     UnknownRecent,
+    /// Não deu para saber se há versão nova.
+    UpdateCheckFailed,
+    /// A versão nova não foi baixada, ou o que veio não confere.
+    UpdateDownloadFailed,
+    /// O instalador da versão nova não começou.
+    UpdateInstallFailed,
     /// Falha interna do app — trava envenenada, tarefa que não terminou.
     Internal,
 }

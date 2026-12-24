@@ -44,6 +44,9 @@
     "allow-open-default-apps",
     "allow-about",
     "allow-recent-log",
-    "allow-show-log-folder"
+    "allow-show-log-folder",
+    "allow-check-update",
+    "allow-download-update",
+    "allow-install-update"
   ]
 }

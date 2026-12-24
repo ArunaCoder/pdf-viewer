@@ -41,6 +41,7 @@ mod session;
 mod settings;
 mod state;
 mod stored_json;
+mod updates;
 mod window;
 
 use std::ffi::OsString;
@@ -53,6 +54,7 @@ use tauri::{App, AppHandle, DragDropEvent, Manager as _, RunEvent, Runtime, Webv
 
 use crate::settings::Settings;
 use crate::state::AppState;
+use crate::updates::Updates;
 
 /// Monta e roda o app; só volta quando ele fecha.
 pub fn run() {
@@ -82,9 +84,7 @@ pub fn run() {
     match built {
         Ok(app) => app.run(|app, event| {
             if matches!(event, RunEvent::Exit) {
-                let state = app.state::<AppState>();
-                state.finish();
-                state.opened_copies.clean(&state.opened_copies.settled_receipts());
+                app.state::<AppState>().leave();
                 fs_ops::discard_unfinished();
             }
         }),
@@ -113,7 +113,9 @@ fn state_plugin<R: Runtime>() -> TauriPlugin<R> {
             let fallback = || std::env::temp_dir().join(&app.config().identifier);
             let config_dir = paths.app_config_dir().unwrap_or_else(|_| fallback());
             let cache_dir = paths.app_cache_dir().unwrap_or_else(|_| fallback());
-            app.manage(AppState::new(&config_dir, cache_dir.join("opened")));
+            let mut state = AppState::new(&config_dir, cache_dir.join("opened"));
+            state.updates = Arc::new(Updates::new(&config_dir, updates::is_available(app.config())));
+            app.manage(state);
             Ok(())
         })
         .build()
@@ -121,6 +123,9 @@ fn state_plugin<R: Runtime>() -> TauriPlugin<R> {
 
 fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     logger::log_versions(app.handle());
+    if let Err(error) = updates::set_up(app.handle()) {
+        log::warn!("could not set up the updates: {error}");
+    }
     let state = app.state::<AppState>().inner().clone();
     clean_leftovers(&state);
     // Antes dos arquivos pedidos agora, que ficam depois das abas da última vez.

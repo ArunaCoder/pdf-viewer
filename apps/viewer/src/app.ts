@@ -17,6 +17,7 @@ import {
   clearRecent,
   closeDocument,
   type DocumentInfo,
+  installUpdate,
   type OpenFailure,
   type OpenOutcome,
   onCloseRequested,
@@ -60,6 +61,7 @@ import {
   showMenu,
   toast,
 } from "./ui";
+import { Updates } from "./updates";
 
 const APP_NAME = "Violeta PDF";
 
@@ -96,6 +98,8 @@ export class App {
     () => this.active,
     (view) => this.activate(view),
   );
+  /** `null` no app que não se atualiza. */
+  private updates: Updates | null = null;
   /** Quantas vezes o Rust já entregou cada documento, o que ele confere ao fechar um. */
   private readonly deliveries = new Map<number, number>();
   private windowTitle = "";
@@ -202,6 +206,13 @@ export class App {
     }
     this.activateOr(session.tabs.active, this.views.at(-1));
     if (session.interrupted > 0) this.offerTabs(session.interrupted);
+    if (session.updates) {
+      this.updates = new Updates({
+        losesTabs: () => this.views.some((view) => view.info.path === null),
+        install: () => this.closer.run(installUpdate),
+      });
+      void this.updates.checkQuietly();
+    }
   }
 
   /**
@@ -474,7 +485,7 @@ export class App {
   }
 
   private showSettings(): void {
-    showSettings(() => this.historyErased());
+    showSettings(() => this.historyErased(), this.updates);
   }
 
   private toggleTheme(): void {

@@ -38,6 +38,10 @@ export interface Settings {
     /** Os sites que abrem sem perguntar. Daqui só se tira: quem põe é a pergunta do Rust. */
     trustedSites: string[];
   };
+  updates: {
+    /** Se procura uma versão nova do app sem ninguém pedir. */
+    check: boolean;
+  };
 }
 
 /** O que muda, por grupo; o resto fica como está. */
@@ -90,5 +94,6 @@ export function merged(settings: Settings, change: SettingsChange): Settings {
     attachments: { ...settings.attachments, ...change.attachments },
     privacy: { ...settings.privacy, ...change.privacy },
     links: { ...settings.links, ...change.links },
+    updates: { ...settings.updates, ...change.updates },
   };
 }

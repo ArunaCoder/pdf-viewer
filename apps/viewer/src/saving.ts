@@ -424,7 +424,8 @@ export class WindowCloser<View extends ClosableView> {
     private readonly activate: (view: View) => void,
   ) {}
 
-  async run(): Promise<void> {
+  /** `finish` é o que fecha: a janela, ou o app inteiro, para se atualizar. */
+  async run(finish = closeWindow): Promise<void> {
     // Antes de qualquer pergunta: é o que diz ao Rust que o webview está atendendo.
     await acknowledgeClose();
     if (this.closing) {
@@ -437,7 +438,9 @@ export class WindowCloser<View extends ClosableView> {
     const decided = new Map<View, number>();
     try {
       let again = true;
-      while (again) again = (await this.resolveUnsaved(decided)) && (await this.closeOrWait());
+      while (again) {
+        again = (await this.resolveUnsaved(decided)) && (await this.closeOrWait(finish));
+      }
     } catch (error) {
       toast("error", toFailure(error).message);
     } finally {
@@ -458,18 +461,18 @@ export class WindowCloser<View extends ClosableView> {
   }
 
   /**
-   * Fecha a janela. Devolve se é preciso tentar de novo: com algo sendo gravado, o Rust espera
-   * um pouco e diz como ficou, e nesse meio-tempo a pessoa pode ter alterado um documento.
+   * Fecha com `finish`. Devolve se é preciso tentar de novo: com algo sendo gravado, o Rust
+   * espera um pouco e diz como ficou, e nesse meio-tempo a pessoa pode ter alterado um documento.
    */
-  private async closeOrWait(): Promise<boolean> {
-    const outcome = await closeWindow(false);
+  private async closeOrWait(finish: typeof closeWindow): Promise<boolean> {
+    const outcome = await finish(false);
     if (outcome.state === "retry") return true;
     if (outcome.state !== "writing") return false;
     if (this.waiting && !this.insisted) return true;
     this.insisted = false;
     this.waiting?.end();
     const answer = await this.askAboutWriting(outcome.names);
-    if (answer === "interrupt") await closeWindow(true);
+    if (answer === "interrupt") await finish(true);
     if (answer !== "wait") return false;
     this.waiting = showProgress(
       `Gravando ${outcome.names.join(", ")}. A janela fecha quando terminar.`,

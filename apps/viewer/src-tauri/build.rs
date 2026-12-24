@@ -46,6 +46,9 @@ const COMMANDS: &[&str] = &[
     "about",
     "recent_log",
     "show_log_folder",
+    "check_update",
+    "download_update",
+    "install_update",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

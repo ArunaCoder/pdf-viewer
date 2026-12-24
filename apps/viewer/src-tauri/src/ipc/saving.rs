@@ -11,7 +11,7 @@ use tauri::{AppHandle, Runtime};
 use super::documents::pick_copy_path;
 use super::dto::{CloseOutcome, SavedFile};
 use super::{blocking, state_of};
-use crate::closing::Writes;
+use crate::closing::{Closing, Writes};
 use crate::documents::{DocumentId, display_name};
 use crate::error::IpcError;
 use crate::saving;
@@ -135,13 +135,8 @@ pub async fn acknowledge_close<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcE
 #[tauri::command]
 pub async fn close_window<R: Runtime>(interrupt: bool, app: AppHandle<R>) -> Result<CloseOutcome, IpcError> {
     blocking(move || {
-        if !interrupt {
-            match state_of(&app).closing.settle_writes() {
-                Writes::None => {}
-                Writes::Finished => return Ok(CloseOutcome::Retry),
-                Writes::Failed => return Ok(CloseOutcome::Failed),
-                Writes::Running(names) => return Ok(CloseOutcome::Writing { names }),
-            }
+        if let Some(outcome) = held_by_writes(&state_of(&app).closing, interrupt) {
+            return Ok(outcome);
         }
         if let Some(window) = crate::window::main(&app) {
             window
@@ -151,6 +146,19 @@ pub async fn close_window<R: Runtime>(interrupt: bool, app: AppHandle<R>) -> Res
         Ok(CloseOutcome::Closed)
     })
     .await
+}
+
+/// Por que o app não pode fechar agora, se o que está sendo gravado o segura.
+pub(super) fn held_by_writes(closing: &Closing, interrupt: bool) -> Option<CloseOutcome> {
+    if interrupt {
+        return None;
+    }
+    match closing.settle_writes() {
+        Writes::None => None,
+        Writes::Finished => Some(CloseOutcome::Retry),
+        Writes::Failed => Some(CloseOutcome::Failed),
+        Writes::Running(names) => Some(CloseOutcome::Writing { names }),
+    }
 }
 
 #[cfg(test)]

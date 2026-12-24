@@ -5,6 +5,7 @@ import { el, replaceChildren } from "./dom";
 import { clearRecent, openDefaultApps, toFailure } from "./ipc";
 import { changeSettings, type Settings, settings } from "./settings";
 import { button, modal, toast } from "./ui";
+import type { Updates } from "./updates";
 
 type Group = keyof Settings;
 type Name<G extends Group> = keyof Settings[G] & string;
@@ -20,8 +21,14 @@ const LINKS_NOTE = "O Violeta mostra o destino e pergunta antes de abrir um link
 
 let rowCount = 0;
 
-/** `historyErased` é chamado quando o que o app lembrava da leitura deixou de existir. */
-export function showSettings(historyErased: () => void): void {
+const UPDATES_NOTE =
+  "É a única vez em que o Violeta usa a internet sozinho: ele pergunta ao GitHub, onde as versões são publicadas, qual é a mais nova. Nada sobre você ou os seus documentos é enviado.";
+
+/**
+ * `historyErased` é chamado quando o que o app lembrava da leitura deixou de existir;
+ * `updates` é `null` no app que não se atualiza.
+ */
+export function showSettings(historyErased: () => void, updates: Updates | null): void {
   const { body, footer, close } = modal({ title: "Configurações", icon: "settings" });
   body.append(
     section("Aparência", null, [
@@ -61,6 +68,7 @@ export function showSettings(historyErased: () => void): void {
     defaultReaderSection(),
     privacySection(body, historyErased),
   );
+  if (updates) body.append(updatesSection(updates));
   footer.append(button({ label: "Fechar", variant: "primary", onClick: close }));
 }
 
@@ -163,6 +171,23 @@ function privacySection(body: HTMLElement, historyErased: () => void): HTMLEleme
         size: "sm",
         attrs: { "aria-label": "Apagar o histórico de leitura" },
         onClick: () => eraseHistory(historyErased),
+      }),
+    ]),
+  ]);
+}
+
+function updatesSection(updates: Updates): HTMLElement {
+  return section("Atualizações", UPDATES_NOTE, [
+    toggle("updates", "check", "Procurar versões novas", {
+      hint: "Uma vez por dia, ao abrir o programa. Só instala se você aceitar.",
+    }),
+    el("div", { class: "settings-row" }, [
+      el("span", { class: "settings-text" }, [el("span", { text: "Versão mais nova" })]),
+      button({
+        label: "Procurar agora",
+        variant: "soft",
+        size: "sm",
+        onClick: () => updates.checkNow(),
       }),
     ]),
   ]);

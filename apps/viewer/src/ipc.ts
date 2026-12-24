@@ -67,6 +67,8 @@ export interface Session {
   tabs: SavedTabs;
   /** Quantas abas ficaram de uma sessão que não terminou bem, para oferecer. */
   interrupted: number;
+  /** Se este app tem como se atualizar. */
+  updates: boolean;
 }
 
 /** As abas que a pessoa aceitou reabrir. */
@@ -400,6 +402,12 @@ export function errorMessage(code: IpcErrorCode): string {
       return "As alterações não correspondem ao documento que foi aberto; nada foi gravado.";
     case "unknown_recent":
       return "Este item não está mais na lista de recentes.";
+    case "update_check_failed":
+      return "Não foi possível procurar a atualização. Confira a conexão com a internet e tente de novo.";
+    case "update_download_failed":
+      return "A atualização não chegou inteira ou não passou na conferência, e nada mudou no programa. Confira a conexão e tente de novo.";
+    case "update_install_failed":
+      return "A atualização não pôde ser instalada, e o programa continua como estava. Tente de novo mais tarde.";
     case "internal":
       return "Ocorreu um erro interno no visualizador. Tente de novo; se continuar, feche e abra o programa.";
     default:
@@ -495,6 +503,23 @@ export type CloseOutcome =
 /** Fecha a janela; o que estiver sendo gravado só é interrompido com `interrupt`. */
 export const closeWindow = (interrupt: boolean): Promise<CloseOutcome> =>
   call("close_window", { interrupt });
+
+/** Uma versão mais nova do app, com o que mudou nela, uma linha por item. */
+export interface UpdateInfo {
+  version: string;
+  notes: string[];
+}
+
+/** Procura uma versão nova; `automatic` é a procura que ninguém pediu. */
+export const checkUpdate = (automatic: boolean): Promise<UpdateInfo | null> =>
+  call("check_update", { automatic });
+
+/** Baixa e confere a versão encontrada. */
+export const downloadUpdate = (): Promise<void> => call("download_update");
+
+/** Fecha o app para instalar a versão baixada, nas condições de `closeWindow`. */
+export const installUpdate = (interrupt: boolean): Promise<CloseOutcome> =>
+  call("install_update", { interrupt });
 
 export const showInFolder = (documentId: number): Promise<void> =>
   call("show_in_folder", { documentId });
