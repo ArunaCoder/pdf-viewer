@@ -15,6 +15,7 @@ import {
   openExternalLink,
   toFailure,
 } from "./ipc";
+import { linkEventBus, Navigation } from "./navigation";
 import {
   ASSET_OPTIONS,
   type EventBus,
@@ -36,6 +37,8 @@ export interface ViewState {
   loaded: boolean;
   page: number;
   pages: number;
+  canGoBack: boolean;
+  canGoForward: boolean;
   scale: number;
   scaleValue: string;
   rotation: number;
@@ -76,6 +79,7 @@ export class DocumentView {
   private readonly linkService: PDFLinkService;
   private readonly findController: PDFFindController;
   private readonly viewer: PDFViewer;
+  private readonly navigation: Navigation;
   private readonly fit: ViewportFit;
   private readonly panel: AttachmentsPanel;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
@@ -94,6 +98,8 @@ export class DocumentView {
       loaded: false,
       page: 1,
       pages: 0,
+      canGoBack: false,
+      canGoForward: false,
       scale: 1,
       scaleValue: "auto",
       rotation: 0,
@@ -124,7 +130,7 @@ export class DocumentView {
 
     this.eventBus = new viewerLib.EventBus();
     this.linkService = new viewerLib.PDFLinkService({
-      eventBus: this.eventBus,
+      eventBus: linkEventBus(this.eventBus),
       externalLinkTarget: viewerLib.LinkTarget.NONE,
     });
     this.findController = new viewerLib.PDFFindController({
@@ -141,6 +147,11 @@ export class DocumentView {
     });
     this.linkService.setViewer(this.viewer);
     this.fit = new ViewportFit(this.container, this.viewer, () => this.state.scaleValue);
+    this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
+      this.state.canGoBack = this.navigation.canGoBack;
+      this.state.canGoForward = this.navigation.canGoForward;
+      this.host.changed(this);
+    });
     this.wireEvents();
     this.applyLayout();
   }
@@ -322,9 +333,19 @@ export class DocumentView {
   // ── Comandos da barra ─────────────────────────────────────────────────────
 
   goToPage(page: number): void {
-    if (!this.state.loaded) return;
+    if (!this.state.loaded || !Number.isFinite(page)) return;
     const clamped = Math.min(Math.max(1, Math.round(page)), this.state.pages);
+    if (clamped !== this.state.page) this.navigation.leave();
     this.viewer.currentPageNumber = clamped;
+  }
+
+  /** Volta ao ponto de leitura de antes do último salto: link, sumário, página ou busca. */
+  goBack(): void {
+    this.navigation.back();
+  }
+
+  goForward(): void {
+    this.navigation.forward();
   }
 
   nextPage(): void {

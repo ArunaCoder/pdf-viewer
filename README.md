@@ -21,7 +21,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 
 ## Atalhos
 
-`Ctrl+O` abrir · `Ctrl+W` fechar aba · `Ctrl+Tab` próxima aba · `Ctrl+F` / `F3` buscar · `Ctrl +`/`Ctrl −`/`Ctrl+0` zoom · `Ctrl+R` / `Ctrl+Shift+R` girar · `Ctrl+Shift+A` anexos · `F4` painel lateral · `Ctrl+S` salvar cópia · `Ctrl+D` propriedades · `F11` tela cheia.
+`Ctrl+O` abrir · `Ctrl+W` fechar aba · `Ctrl+Tab` próxima aba · `Ctrl+F` / `F3` buscar · `Ctrl +`/`Ctrl −`/`Ctrl+0` zoom · `Alt+←` / `Alt+→` (ou os botões laterais do mouse) voltar e avançar depois de um salto · `Ctrl+R` / `Ctrl+Shift+R` girar · `Ctrl+Shift+A` anexos · `F4` painel lateral · `Ctrl+S` salvar cópia · `Ctrl+D` propriedades · `F11` tela cheia.
 
 ## Estrutura
 

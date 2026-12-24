@@ -101,6 +101,7 @@ export class App {
     );
     this.stage.append(this.welcome);
     window.addEventListener("keydown", (event) => this.onKey(event));
+    window.addEventListener("mouseup", (event) => this.onMouseUp(event));
     await this.listenForDrops();
     await onDocumentsOpened((outcome) => this.receive(outcome));
     this.receive(await takePendingDocuments());
@@ -365,6 +366,8 @@ export class App {
     "ctrl+d": (view) => void view.properties(),
     "ctrl+shift+a": (view) => view.setDrawer(!view.state.drawerOpen),
     f4: (view) => view.setSidebar(!view.state.sidebarOpen),
+    "alt+arrowleft": (view) => view.goBack(),
+    "alt+arrowright": (view) => view.goForward(),
   };
 
   /** Os atalhos de navegação, que não valem enquanto se digita num campo. */
@@ -390,6 +393,15 @@ export class App {
     if (global) global(event);
     else if (view && forDocument) forDocument(view, event);
     else if (view && forNavigation) forNavigation(view);
+  }
+
+  /** Os botões laterais do mouse, que no navegador voltam e avançam. */
+  private onMouseUp(event: MouseEvent): void {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    if (event.target instanceof Element && event.target.closest("dialog")) return;
+    if (event.button === 3) this.active?.goBack();
+    else this.active?.goForward();
   }
 
   private cycle(delta: number): void {
