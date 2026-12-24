@@ -356,14 +356,20 @@ fn inflate(input: &[u8], max_output: usize) -> Result<Output, DecodeError> {
             extent: Extent::Proven,
         });
     }
+    // Cada leitura pode ter o tamanho máximo de um anexo, e só uma fica na memória por vez: a
+    // que recuperou mais se refaz no fim.
+    let (strict_size, is_starved) = (strict.bytes.len(), strict.starved);
+    drop(strict);
     let after_header = input.get(ZLIB_HEADER_BYTES..).unwrap_or_default();
     let unwrapped = inflate_pass(after_header, false, max_output)?;
-    if unwrapped.finished && strict.starved {
+    if unwrapped.finished && is_starved {
         return Ok(Output {
             bytes: unwrapped.bytes,
             extent: Extent::Whole,
         });
     }
+    let unwrapped_size = unwrapped.bytes.len();
+    drop(unwrapped);
     let raw = inflate_pass(input, false, max_output)?;
     // Dado qualquer pode, por acaso, terminar cedo como se fosse um bloco; só vale como
     // stream sem envelope o que usou a entrada toda.
@@ -373,16 +379,19 @@ fn inflate(input: &[u8], max_output: usize) -> Result<Output, DecodeError> {
             extent: Extent::Whole,
         });
     }
-    [strict, unwrapped]
-        .into_iter()
-        .map(|pass| pass.bytes)
-        .max_by_key(Vec::len)
-        .filter(|bytes| !bytes.is_empty())
-        .map(|bytes| Output {
-            bytes,
-            extent: Extent::Cut,
-        })
-        .ok_or_else(|| invalid("corrupt deflate stream"))
+    drop(raw);
+    if strict_size.max(unwrapped_size) == 0 {
+        return Err(invalid("corrupt deflate stream"));
+    }
+    let best = if strict_size > unwrapped_size {
+        inflate_pass(input, true, max_output)?
+    } else {
+        inflate_pass(after_header, false, max_output)?
+    };
+    Ok(Output {
+        bytes: best.bytes,
+        extent: Extent::Cut,
+    })
 }
 
 fn inflate_pass(input: &[u8], has_envelope: bool, max_output: usize) -> Result<Inflated, DecodeError> {
