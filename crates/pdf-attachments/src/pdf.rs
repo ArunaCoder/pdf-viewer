@@ -18,7 +18,7 @@ use memchr::memmem;
 
 use crate::budget::{Budget, Exhausted};
 use crate::cipher::{Cipher, StreamCipher};
-use crate::decode::decode_structure;
+use crate::decode::{Decoded, decode_structure};
 use crate::syntax::{Indirect, Parser, Unparsable};
 use crate::xref::{Place, Table};
 
@@ -261,8 +261,9 @@ impl<'a> Pdf<'a> {
         Some(start + content.len())
     }
 
-    /// Os bytes de um stream que descreve o próprio PDF, sem os filtros dele.
-    fn structure(&self, found: &Indirect) -> Result<Vec<u8>, Lost> {
+    /// Os bytes de um stream que descreve o próprio PDF, sem os filtros dele. O que saiu
+    /// danificado vale pelo que se recuperou.
+    fn structure(&self, found: &Indirect) -> Result<Decoded, Lost> {
         let dict = found.object.as_dict().map_err(|_| Lost)?;
         let content = self.content(found.id, dict, found.stream_start.ok_or(Lost)?);
         let raw = self.bytes.get(content.range).ok_or(Lost)?;
@@ -282,15 +283,17 @@ impl<'a> Pdf<'a> {
                 filters.set(key, value.into_owned());
             }
         }
-        let worst = MAX_STRUCTURE_BYTES.min(raw.len().saturating_mul(MAX_EXPANSION));
-        let decoded = decode_structure(&filters, raw, MAX_STRUCTURE_BYTES);
-        // O que falhou, ou passou por mais de um filtro, trabalhou mais do que rendeu.
-        let is_simple = filters
+        // O que falhou pode ter trabalhado o máximo em cada filtro.
+        let filter_count = filters
             .get(b"Filter")
             .and_then(Object::as_array)
-            .map_or(true, |filters| filters.len() <= 1);
-        let work = decoded.as_ref().ok().filter(|_| is_simple).map(Vec::len);
-        self.budget.spend(work.unwrap_or(worst))?;
+            .map_or(1, |filters| filters.len().max(1));
+        let worst = MAX_STRUCTURE_BYTES
+            .min(raw.len().saturating_mul(MAX_EXPANSION))
+            .saturating_mul(filter_count);
+        let decoded = decode_structure(&filters, raw, MAX_STRUCTURE_BYTES);
+        self.budget
+            .spend(decoded.as_ref().map_or(worst, |decoded| decoded.work))?;
         decoded.map_err(|error| {
             if error.is_too_large() {
                 self.budget.refuse();
@@ -307,7 +310,7 @@ impl<'a> Pdf<'a> {
         }
         let rows = self.structure(&found)?;
         match found.object {
-            Object::Dictionary(dict) => Ok((dict, rows)),
+            Object::Dictionary(dict) => Ok((dict, rows.bytes)),
             _ => Err(Lost),
         }
     }
@@ -348,7 +351,7 @@ impl<'a> Pdf<'a> {
         if count > MAX_MEMBERS {
             self.budget.refuse();
         }
-        let bytes = self.structure(&found)?;
+        let Decoded { bytes, .. } = self.structure(&found)?;
         let header = bytes.get(..first).ok_or(Lost)?;
         let mut members = self.parse(header, 0, |parser| {
             let member = |parser: &mut Parser<'_>| Some((parser.number().ok()?, parser.number().ok()?));

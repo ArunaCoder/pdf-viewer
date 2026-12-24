@@ -6,7 +6,10 @@
 
 use std::error::Error;
 use std::fmt::Write as _;
+use std::io::Write as _;
 
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
 use pdf_attachments::AttachmentIndex;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -85,6 +88,14 @@ fn filespec(number: u32, name: &str) -> String {
     format!("<</Type/Filespec/F({name})/EF<</F {} 0 R>>>>", number + 1)
 }
 
+fn deflated(dict: &str, content: &[u8]) -> Result<Vec<u8>, std::io::Error> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(content)?;
+    let packed = encoder.finish()?;
+    let head = format!("<<{dict}/Filter/FlateDecode/Length {}>>stream\n", packed.len());
+    Ok([head.as_bytes(), &packed, b"\nendstream"].concat())
+}
+
 /// Os nomes listados e se a lista se diz incompleta.
 fn listing(bytes: &[u8]) -> Result<(Vec<String>, bool), Box<dyn Error>> {
     let index = AttachmentIndex::open(bytes, None)?;
@@ -151,5 +162,52 @@ fn an_annotation_may_cite_its_subtype() -> TestResult {
     pdf.object(4, "/FileAttachment");
     pdf.attachment(10, "a.txt");
     assert_eq!(listing(&pdf.closed()?)?, listed(&["a.txt"]));
+    Ok(())
+}
+
+/// O custo de um stream de objetos é o que os filtros dele produzem, e não o pior caso.
+#[test]
+fn object_streams_with_two_filters_are_all_read() -> TestResult {
+    const COUNT: u32 = 60;
+    let mut cited = String::new();
+    let mut rows = Vec::new();
+    for number in 0..COUNT {
+        write!(cited, "{} 0 R ", 200 + number)?;
+        rows.extend_from_slice(&[2, u8::try_from(100 + number)?, 0]);
+    }
+    let mut pdf = Written::document(&format!("/AF[{cited}]"), "");
+    pdf.object(11, "<</Length 2>>stream\noi\nendstream");
+    // Um enchimento que não se comprime, como o que há num stream de objetos de verdade.
+    let mut state = 1_u32;
+    let filler: String = std::iter::repeat_with(|| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        format!("{state:08x}")
+    })
+    .take(4_000)
+    .collect();
+    for number in 0..COUNT {
+        let name = format!("{number}.txt");
+        let member = format!("{} 0 {}%{filler}\n", 200 + number, filespec(10, &name));
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(member.as_bytes())?;
+        let mut hexadecimal = String::new();
+        for byte in encoder.finish()? {
+            write!(hexadecimal, "{byte:02x}")?;
+        }
+        let head = "<</Type/ObjStm/N 1/First 6/Filter[/ASCIIHexDecode/FlateDecode]";
+        let length = hexadecimal.len() + 1;
+        pdf.object(
+            100 + number,
+            format!("{head}/Length {length}>>stream\n{hexadecimal}>\nendstream"),
+        );
+    }
+    let table = pdf.bytes.len();
+    pdf.bytes.extend_from_slice(b"90 0 obj\n");
+    pdf.bytes
+        .extend_from_slice(&deflated("/Type/XRef/W[1 1 1]/Index[200 60]/Size 999", &rows)?);
+    pdf.bytes.extend_from_slice(b"\nendobj\n");
+    pdf.close("", &format!("/XRefStm {table}"))?;
+    let (names, is_incomplete) = listing(&pdf.bytes)?;
+    assert_eq!((names.len(), is_incomplete), (60, false));
     Ok(())
 }
