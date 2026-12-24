@@ -49,12 +49,17 @@ test("o arquivo fechado abre de novo se for pedido de novo", async ({ app }) => 
   await app.launch({ documents: [doc("um.pdf"), doc("dois.pdf")] });
   await app.page.keyboard.press("Control+w");
   await expect(app.page.locator(".tab")).toHaveCount(1);
-  expect(await app.calls("close_document")).toEqual([
-    { command: "close_document", args: { documentId: 2 } },
-  ]);
+  const closed = async () => (await app.calls("close_document")).map(({ args }) => args);
+  expect(await closed()).toEqual([{ documentId: 2, seen: 1 }]);
   await app.deliver("dois.pdf");
   await expect(activeTab(app.page)).toHaveText("dois.pdf");
   await app.waitForPage();
+  await app.page.keyboard.press("Control+w");
+  await expect(app.page.locator(".tab")).toHaveCount(1);
+  expect(await closed(), "a conta das entregas é a que o Rust confere").toEqual([
+    { documentId: 2, seen: 1 },
+    { documentId: 2, seen: 2 },
+  ]);
 });
 
 test("o arquivo lento é anunciado, e o rápido não pisca na tela", async ({ app }) => {

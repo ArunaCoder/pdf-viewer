@@ -7,15 +7,6 @@
     --drawer-w: 320px;
   }
 
-  /* A gaveta toma o lugar da barra lateral, que sai também do Tab. */
-  .workspace.sidebar-open.drawer-open {
-    grid-template-columns: 0 1fr var(--drawer-w);
-  }
-
-  .workspace.sidebar-open.drawer-open > .sidebar-slot {
-    visibility: hidden;
-  }
-
   /* Na gaveta mais estreita, o clipe do título tiraria o lugar da contagem. */
   .drawer-title-icon {
     display: none;

@@ -35,6 +35,10 @@
 //!   enquanto ele é descomprimido e a cada filtro.
 //! - **Ciclos.** A árvore de nomes é um grafo de referências, e nada impede um nó de apontar
 //!   para o próprio ancestral: a travessia guarda os nós visitados e tem profundidade máxima.
+//! - **Citações repetidas.** O mesmo texto pode ser citado por milhares de anexos, e na lista
+//!   cada um leva uma cópia. Cada texto é cortado ao ser lido, e tudo o que o índice copia
+//!   sai de um orçamento só, proporcional ao arquivo ([`INDEX_SLACK_BYTES`]); quando ele
+//!   acaba, a lista fica com o que já tem e se declara incompleta.
 //! - **Nome de arquivo.** O nome do anexo é texto livre do autor do PDF — `..\..\x.exe`,
 //!   `CON`, caracteres de controle. Ele é exibido limpo e, antes de virar caminho em disco,
 //!   passa por [`file_name::safe_file_name`].
@@ -63,12 +67,13 @@ mod index;
 mod load;
 mod pdf;
 mod portfolio;
+mod reader;
 mod syntax;
 mod text;
 mod xref;
 
 pub use error::{ExtractError, OpenError};
 pub use index::{
-    Attachment, AttachmentId, AttachmentIndex, ExtractLimits, Extracted, Integrity, Origin, Presentation, Unreadable,
-    UnreadableReason,
+    Attachment, AttachmentId, AttachmentIndex, ExtractLimits, Extracted, INDEX_SLACK_BYTES, Integrity, Origin,
+    Presentation, Unreadable, UnreadableReason,
 };

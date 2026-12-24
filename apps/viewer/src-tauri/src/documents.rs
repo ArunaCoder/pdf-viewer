@@ -21,6 +21,7 @@ use pdf_attachments::{AttachmentId, AttachmentIndex, ExtractError, ExtractLimits
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::file_version::FileVersion;
+use crate::saving::is_same_file;
 
 /// O maior PDF que o visualizador carrega. Os bytes ficam na memória do processo e
 /// atravessam o IPC uma vez para o pdf.js; acima disso o custo deixa de ser razoável.
@@ -146,11 +147,26 @@ fn byte_count(bytes: &[u8]) -> u64 {
     u64::try_from(bytes.len()).unwrap_or(u64::MAX)
 }
 
+/// Um documento aberto, e o quanto a página sabe dele.
+struct Entry {
+    document: Arc<OpenDocument>,
+    /// Quantas vezes ele foi entregue à página. O arquivo pedido de novo entrega o documento que
+    /// já existe, e a entrega pode estar a caminho quando a página pede para fechá-lo.
+    deliveries: u32,
+}
+
+impl Entry {
+    fn deliver(&mut self) -> Arc<OpenDocument> {
+        self.deliveries += 1;
+        Arc::clone(&self.document)
+    }
+}
+
 /// O registro dos documentos abertos.
 pub struct Documents {
     next_id: AtomicU64,
     /// Na ordem dos ids, que é a ordem em que os documentos foram pedidos.
-    open: Mutex<BTreeMap<DocumentId, Arc<OpenDocument>>>,
+    open: Mutex<BTreeMap<DocumentId, Entry>>,
     /// Os bytes dos que ainda estão sendo lidos. Vários se leem ao mesmo tempo, e cada um
     /// só veria os que já terminaram.
     reading: AtomicU64,
@@ -203,9 +219,9 @@ impl Documents {
             return Err(too_large(path));
         }
         let room = {
-            let open = self.lock()?;
-            if let Some(existing) = find_file(&open, path, &version) {
-                return Ok(existing);
+            let mut open = self.lock()?;
+            if let Some(existing) = find_file(&mut open, path, &version) {
+                return Ok(existing.deliver());
             }
             self.room_for(&open, version.size)?
         };
@@ -242,9 +258,9 @@ impl Documents {
     ) -> Result<Arc<OpenDocument>, IpcError> {
         let source = Source::Attachment { parent, attachment };
         let room = {
-            let open = self.lock()?;
-            if let Some(existing) = find_source(&open, &source) {
-                return Ok(existing);
+            let mut open = self.lock()?;
+            if let Some(existing) = find_source(&mut open, &source) {
+                return Ok(existing.deliver());
             }
             self.room_for(&open, byte_count(&bytes))?
         };
@@ -262,13 +278,13 @@ impl Documents {
     }
 
     /// Reserva lugar para mais `bytes` ao lado do que já está em `open`.
-    fn room_for(&self, open: &BTreeMap<DocumentId, Arc<OpenDocument>>, bytes: u64) -> Result<Room<'_>, IpcError> {
+    fn room_for(&self, open: &BTreeMap<DocumentId, Entry>, bytes: u64) -> Result<Room<'_>, IpcError> {
         let reading = self.reading.fetch_add(bytes, Ordering::Relaxed);
         let room = Room {
             reading: &self.reading,
             bytes,
         };
-        let held: u64 = open.values().map(|document| document.size()).sum();
+        let held: u64 = open.values().map(|entry| entry.document.size()).sum();
         if held.saturating_add(reading).saturating_add(bytes) <= self.max_open_bytes {
             return Ok(room);
         }
@@ -293,27 +309,53 @@ impl Documents {
         }
         let mut open = self.lock()?;
         let existing = match (&document.source, &document.version) {
-            (Source::File(path), Some(version)) => find_file(&open, path, version),
-            (source, _) => find_source(&open, source),
+            (Source::File(path), Some(version)) => find_file(&mut open, path, version),
+            (source, _) => find_source(&mut open, source),
         };
         if let Some(existing) = existing {
-            return Ok(existing);
+            return Ok(existing.deliver());
         }
-        let document = Arc::new(document);
-        open.insert(document.id, Arc::clone(&document));
+        let id = document.id;
+        let mut entry = Entry {
+            document: Arc::new(document),
+            deliveries: 0,
+        };
+        let document = entry.deliver();
+        open.insert(id, entry);
         // Ainda sob a trava: ninguém pode somar o documento e o lugar dele.
         drop(room);
         drop(open);
         Ok(document)
     }
 
-    /// Os documentos abertos, na ordem em que foram pedidos.
+    /// Os documentos abertos, na ordem em que foram pedidos, para a página que acabou de subir:
+    /// das entregas feitas à anterior, nenhuma vale.
     ///
     /// # Errors
     ///
     /// Trava envenenada.
-    pub fn all(&self) -> Result<Vec<Arc<OpenDocument>>, IpcError> {
-        Ok(self.lock()?.values().cloned().collect())
+    pub fn deliver_all(&self) -> Result<Vec<Arc<OpenDocument>>, IpcError> {
+        let deliver = |entry: &mut Entry| {
+            entry.deliveries = 0;
+            entry.deliver()
+        };
+        Ok(self.lock()?.values_mut().map(deliver).collect())
+    }
+
+    /// Se algum documento aberto é o arquivo em `path`.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn has_file(&self, path: &Path) -> Result<bool, IpcError> {
+        let sources: Vec<Source> = self
+            .lock()?
+            .values()
+            .map(|entry| entry.document.source.clone())
+            .collect();
+        Ok(sources
+            .iter()
+            .any(|source| matches!(source, Source::File(open) if is_same_file(open, path))))
     }
 
     /// O documento `id`.
@@ -322,7 +364,10 @@ impl Documents {
     ///
     /// [`IpcErrorCode::UnknownDocument`] se ele não está aberto.
     pub fn get(&self, id: DocumentId) -> Result<Arc<OpenDocument>, IpcError> {
-        self.lock()?.get(&id).cloned().ok_or_else(|| not_open(id))
+        let open = self.lock()?;
+        let document = open.get(&id).map(|entry| Arc::clone(&entry.document));
+        drop(open);
+        document.ok_or_else(|| not_open(id))
     }
 
     /// Troca os bytes do documento pelos que acabaram de ser gravados no arquivo dele, que é
@@ -344,7 +389,7 @@ impl Documents {
         let bytes = bytes.into();
         // Sob uma trava só: o documento fechado no meio-tempo não pode voltar a existir.
         let mut open = self.lock()?;
-        let document = open.get_mut(&id).ok_or_else(|| not_open(id))?;
+        let document = &mut open.get_mut(&id).ok_or_else(|| not_open(id))?.document;
         *document = Arc::new(OpenDocument {
             id,
             name: document.name.clone(),
@@ -360,16 +405,21 @@ impl Documents {
     }
 
     /// Fecha o documento `id`; os bytes são liberados quando o último comando em curso
-    /// sobre ele termina. Devolve se ele estava aberto.
+    /// sobre ele termina. Devolve se ele foi fechado.
+    ///
+    /// `seen` é quantas entregas dele a página já recebeu. Com uma a caminho, ele fica: quem
+    /// pediu o arquivo de novo no instante em que a aba fechava vai recebê-lo por este id.
     ///
     /// # Errors
     ///
     /// Trava envenenada.
-    pub fn close(&self, id: DocumentId) -> Result<bool, IpcError> {
-        Ok(self.lock()?.remove(&id).is_some())
+    pub fn close(&self, id: DocumentId, seen: u32) -> Result<bool, IpcError> {
+        let mut open = self.lock()?;
+        let is_on_its_way = open.get(&id).is_some_and(|entry| entry.deliveries > seen);
+        Ok(!is_on_its_way && open.remove(&id).is_some())
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, BTreeMap<DocumentId, Arc<OpenDocument>>>, IpcError> {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, BTreeMap<DocumentId, Entry>>, IpcError> {
         self.open
             .lock()
             .map_err(|_| IpcError::internal("the document registry lock is poisoned"))
@@ -381,22 +431,21 @@ fn not_open(id: DocumentId) -> IpcError {
 }
 
 /// O documento já aberto de `source`, quando ela o identifica sozinha.
-fn find_source(open: &BTreeMap<DocumentId, Arc<OpenDocument>>, source: &Source) -> Option<Arc<OpenDocument>> {
-    open.values().find(|document| document.source == *source).cloned()
+fn find_source<'o>(open: &'o mut BTreeMap<DocumentId, Entry>, source: &Source) -> Option<&'o mut Entry> {
+    open.values_mut().find(|entry| entry.document.source == *source)
 }
 
 /// O documento já aberto do arquivo `path` na versão `version`.
-fn find_file(
-    open: &BTreeMap<DocumentId, Arc<OpenDocument>>,
+fn find_file<'o>(
+    open: &'o mut BTreeMap<DocumentId, Entry>,
     path: &Path,
     version: &FileVersion,
-) -> Option<Arc<OpenDocument>> {
-    open.values()
-        .find(|document| match (&document.source, &document.version) {
+) -> Option<&'o mut Entry> {
+    open.values_mut()
+        .find(|entry| match (&entry.document.source, &entry.document.version) {
             (Source::File(open_path), Some(open_version)) => open_version.is_same(open_path, version, path),
             _ => false,
         })
-        .cloned()
 }
 
 fn too_large(path: &Path) -> IpcError {
@@ -462,7 +511,7 @@ mod tests {
         assert_eq!(document.source, Source::File(path));
         assert_eq!(documents.get(document.id)?.size(), 14);
 
-        assert!(documents.close(document.id)?);
+        assert!(documents.close(document.id, 1)?);
         assert_matches!(documents.get(document.id), Err(error) if error.code == IpcErrorCode::UnknownDocument);
         Ok(())
     }
@@ -502,11 +551,36 @@ mod tests {
         fs::write(&path, b"%PDF-1.7 dois, maior")?;
         let newer = documents.open_file(documents.reserve(), &path)?;
         assert_ne!(newer.id, first.id);
-        assert_eq!(documents.all()?.len(), 2);
+        assert_eq!(documents.deliver_all()?.len(), 2);
 
-        documents.close(newer.id)?;
+        documents.close(newer.id, 1)?;
         let reopened = documents.open_file(documents.reserve(), &path)?;
         assert_ne!(reopened.id, newer.id, "o documento fechado não volta");
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_asked_for_while_its_tab_closes_stays_open() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("contrato.pdf");
+        fs::write(&path, b"%PDF-1.7")?;
+        let documents = Documents::default();
+        let first = documents.open_file(documents.reserve(), &path)?.id;
+        // A página fecha a aba sem ter recebido ainda a resposta ao segundo pedido.
+        assert_eq!(documents.open_file(documents.reserve(), &path)?.id, first);
+        assert!(!documents.close(first, 1)?);
+        assert_eq!(
+            documents.get(first)?.name,
+            "contrato.pdf",
+            "a aba que vai nascer o acha"
+        );
+        assert!(documents.close(first, 2)?, "fechada de novo, ele sai");
+
+        // A página que recarrega recebe tudo de uma vez, e conta daí.
+        let second = documents.open_file(documents.reserve(), &path)?.id;
+        documents.open_file(documents.reserve(), &path)?;
+        documents.deliver_all()?;
+        assert!(documents.close(second, 1)?);
         Ok(())
     }
 
@@ -521,7 +595,7 @@ mod tests {
                 scope.spawn(|| documents.open_file(documents.reserve(), &path));
             }
         });
-        assert_eq!(documents.all()?.len(), 1);
+        assert_eq!(documents.deliver_all()?.len(), 1);
         Ok(())
     }
 
@@ -551,7 +625,11 @@ mod tests {
             fs::write(&path, b"%PDF-1.7")?;
             documents.open_file(id, &path)?;
         }
-        let names: Vec<String> = documents.all()?.iter().map(|document| document.name.clone()).collect();
+        let names: Vec<String> = documents
+            .deliver_all()?
+            .iter()
+            .map(|document| document.name.clone())
+            .collect();
         assert_eq!(names, ["lento.pdf", "rapido.pdf"]);
         Ok(())
     }
@@ -570,7 +648,7 @@ mod tests {
                 "o começo continua o do arquivo como foi aberto"
             );
         }
-        documents.close(opened.id)?;
+        documents.close(opened.id, 1)?;
         assert_matches!(
             documents.replace_content(opened.id, b"%PDF-1.4".to_vec(), None),
             Err(error) if error.code == IpcErrorCode::UnknownDocument
@@ -599,7 +677,7 @@ mod tests {
         assert_matches!(from_attachment, Err(error) if error.code == IpcErrorCode::TooMuchOpen);
 
         assert_eq!(open("um.pdf")??.id, first.id, "o que já está aberto não pede lugar");
-        documents.close(first.id)?;
+        assert!(documents.close(first.id, 2)?);
         open("tres.pdf")??;
         assert_eq!(documents.reading.load(Ordering::Relaxed), 0, "todo lugar foi devolvido");
         Ok(())
@@ -627,7 +705,7 @@ mod tests {
     fn ids_are_never_reused_within_a_session() -> TestResult {
         let documents = Documents::default();
         let first = documents.open_attachment("a.pdf".to_owned(), 0, AttachmentId::new(0), b"%PDF-1.4".to_vec())?;
-        documents.close(first.id)?;
+        documents.close(first.id, 1)?;
         let second = documents.open_attachment("b.pdf".to_owned(), 0, AttachmentId::new(0), b"%PDF-1.4".to_vec())?;
         assert_ne!(
             first.id, second.id,

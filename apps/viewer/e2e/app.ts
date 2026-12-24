@@ -133,9 +133,10 @@ function installFakeRust(setup: MockSetup): void {
     list_attachments: ({ documentId }) => setup.listings[Number(documentId)] ?? setup.emptyListing,
     attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
     verify_attachment: () => ({ status: "not_declared" }),
-    save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
-    save_document: () => ({ path: "C:\\Documentos\\original.pdf" }),
-    save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
+    save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
+    save_document: () => ({ path: "C:\\Documentos\\original.pdf", original: true }),
+    save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
+    close_window: () => ({ state: "closed" }),
     list_signatures: ({ documentId }) => setup.signatures[Number(documentId)] ?? [],
     save_attachment: () => ({
       path: "C:\\Documentos\\anexo.xml",

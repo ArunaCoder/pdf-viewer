@@ -14,6 +14,9 @@
 //! O recibo é gravado antes da cópia e apagado depois da pasta dela. Assim a limpeza que
 //! uma queda do app interrompe se completa na próxima partida, e nenhum arquivo sem recibo
 //! passa por cópia.
+//!
+//! Na saída, a cópia aberta há pouco também fica ([`OpenedCopies::settled_receipts`]): o
+//! programa que vai lê-la pode ainda estar iniciando. Ela sai na próxima partida.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -21,13 +24,14 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use pdf_attachments::file_name::{SafeFileName, safe_file_name};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::documents::DocumentId;
-use crate::fs_ops::{remove_internet_mark, write_new};
+use crate::fs_ops::{discard_leftovers, remove_internet_mark, write_new};
 
 /// A extensão do recibo: a cópia da pasta `7` tem o recibo `7.json` ao lado da pasta.
 const RECEIPT_EXTENSION: &str = "json";
@@ -35,6 +39,10 @@ const RECEIPT_EXTENSION: &str = "json";
 /// Quantos números de pasta tentar. Só as pastas que guardam trabalho da pessoa, ou que
 /// outro programa segura, ocupam número de uma sessão para a outra.
 const MAX_SLOTS: u32 = 100_000;
+
+/// Quanto um programa pode levar para abrir o arquivo que recebeu: o Office que inicia do zero,
+/// num disco lento, passa de um minuto.
+const OPENING_TIME: Duration = Duration::from_mins(3);
 
 /// O que o app gravou numa pasta de cópia.
 #[derive(Debug, Serialize, Deserialize)]
@@ -47,11 +55,17 @@ struct Receipt {
 /// O anexo, pelo documento e pela posição nele.
 pub type AttachmentKey = (DocumentId, u32);
 
+/// Uma cópia desta sessão.
+struct Copy {
+    path: PathBuf,
+    /// Quando ela foi pedida pela última vez.
+    asked: Instant,
+}
+
 /// As cópias abertas em outros programas.
 pub struct OpenedCopies {
     dir: PathBuf,
-    /// As cópias desta sessão.
-    current: Mutex<HashMap<AttachmentKey, PathBuf>>,
+    current: Mutex<HashMap<AttachmentKey, Copy>>,
 }
 
 impl OpenedCopies {
@@ -75,8 +89,9 @@ impl OpenedCopies {
     /// A falha de gravar.
     pub fn place(&self, key: AttachmentKey, name: &SafeFileName, bytes: &[u8]) -> io::Result<Option<PathBuf>> {
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(path) = current.get(&key).filter(|path| path.is_file()) {
-            return Ok(Some(path.clone()));
+        if let Some(copy) = current.get_mut(&key).filter(|copy| copy.path.is_file()) {
+            copy.asked = Instant::now();
+            return Ok(Some(copy.path.clone()));
         }
         fs::create_dir_all(&self.dir)?;
         let receipt = Receipt {
@@ -90,7 +105,9 @@ impl OpenedCopies {
             return Ok(None);
         }
         set_read_only(&copy.path)?;
-        current.insert(key, copy.path.clone());
+        let asked = Instant::now();
+        let path = copy.path.clone();
+        current.insert(key, Copy { path, asked });
         drop(current);
         Ok(Some(copy.path))
     }
@@ -144,6 +161,26 @@ impl OpenedCopies {
             .collect()
     }
 
+    /// Os recibos das cópias que a saída do app pode apagar: todas, menos as que ainda podem
+    /// estar abrindo em outro programa.
+    pub fn settled_receipts(&self) -> Vec<PathBuf> {
+        self.receipts_settled_for(OPENING_TIME)
+    }
+
+    fn receipts_settled_for(&self, time: Duration) -> Vec<PathBuf> {
+        let opening: HashSet<PathBuf> = self
+            .current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|copy| copy.asked.elapsed() < time)
+            .filter_map(|copy| Some(copy.path.parent()?.with_extension(RECEIPT_EXTENSION)))
+            .collect();
+        let mut receipts = self.receipts();
+        receipts.retain(|receipt| !opening.contains(receipt));
+        receipts
+    }
+
     /// Apaga as cópias dos recibos dados que continuam como o app as gravou. O arquivo
     /// ainda aberto em outro programa fica para a próxima vez.
     pub fn clean(&self, receipts: &[PathBuf]) {
@@ -177,6 +214,7 @@ fn discard(receipt_path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
+    discard_leftovers(&folder);
     match fs::remove_dir(&folder) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -231,11 +269,11 @@ mod tests {
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     use pdf_attachments::file_name::safe_file_name;
 
-    use super::{AttachmentKey, OpenedCopies};
-    use crate::fs_ops::write_replacing;
+    use super::{AttachmentKey, OpenedCopies, remove_internet_mark};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -253,9 +291,23 @@ mod tests {
         copies.clean(&copies.receipts());
     }
 
-    /// Salva por cima da cópia como fazem o Word e o Excel: grava ao lado e troca.
+    /// Muda a cópia como o programa que insiste em salvar nela: o Windows não deixa trocar um
+    /// arquivo somente leitura, e ele o apaga para gravar outro no lugar.
     fn edit(path: &Path, bytes: &[u8]) -> io::Result<()> {
-        write_replacing(path, bytes)
+        fs::remove_file(path)?;
+        fs::write(path, bytes)
+    }
+
+    /// O programa comum, que grava ao lado e troca, não passa pela cópia. Fora do Windows quem
+    /// manda na troca é a permissão da pasta, e não a do arquivo.
+    #[cfg(windows)]
+    #[test]
+    fn the_copy_cannot_be_replaced_by_the_editor() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = place(&copies_in(dir.path()), (1, 0), "contrato.docx", b"original")?;
+        assert!(crate::fs_ops::write_replacing(&path, b"trabalho").is_err());
+        assert_eq!(fs::read(&path)?, b"original");
+        Ok(())
     }
 
     #[test]
@@ -273,6 +325,33 @@ mod tests {
         let copies = copies_in(dir.path());
         place(&copies, (1, 0), "contrato.docx", b"original")?;
         place(&copies, (1, 1), "planilha.xlsx", b"dados")?;
+        clean_all(&copies);
+        assert_eq!(fs::read_dir(dir.path())?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn the_copy_just_opened_survives_the_exit_and_goes_on_the_next_start() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let copies = copies_in(dir.path());
+        let opening = place(&copies, (1, 0), "contrato.docx", b"original")?;
+        copies.clean(&copies.settled_receipts());
+        assert_eq!(fs::read(&opening)?, b"original", "o Word ainda pode estar iniciando");
+
+        assert_eq!(copies.receipts_settled_for(Duration::ZERO), copies.receipts());
+        clean_all(&copies_in(dir.path()));
+        assert_eq!(fs::read_dir(dir.path())?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_copy_that_was_being_written_when_the_app_died_goes_too() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let copies = copies_in(dir.path());
+        let path = place(&copies, (1, 0), "contrato.docx", b"original")?;
+        fs::remove_file(&path)?;
+        remove_internet_mark(&path);
+        fs::write(path.with_file_name(".violeta-1a2b-0.tmp"), b"orig")?;
         clean_all(&copies);
         assert_eq!(fs::read_dir(dir.path())?.count(), 0);
         Ok(())

@@ -12,6 +12,7 @@ use super::saving::binary_body;
 use super::{blocking, file_dialog, state_of};
 use crate::assembly::{FileId, NewFile, Origin, check_content, size_of};
 use crate::error::IpcError;
+use crate::state::display_name;
 
 /// O cabeçalho com as origens das páginas: `document:<id>` e `file:<id>`, separadas por vírgula.
 const ORIGINS_HEADER: HeaderName = HeaderName::from_static("origins");
@@ -72,7 +73,7 @@ pub async fn pick_files_to_join<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Cho
             .into_iter()
             .filter_map(|path| path.into_path().ok())
             .map(|path| {
-                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let name = display_name(&path);
                 let size = size_of(&path);
                 let id = files.add(path)?;
                 Ok(ChosenFile { id, name, size })
@@ -111,7 +112,9 @@ pub async fn save_new_file<R: Runtime>(
         let Some(path) = picked.and_then(|path| path.into_path().ok()) else {
             return Ok(None);
         };
+        let writing = state.closing.writing(display_name(&path));
         new.write(&state.documents, &path, &bytes)?;
+        writing.done();
         log::info!("wrote a new file from {} sources", origins.len());
         Ok(Some(NewFileDto {
             path: path.display().to_string(),

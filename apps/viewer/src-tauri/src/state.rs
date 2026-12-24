@@ -196,7 +196,7 @@ impl AppState {
         // A lista de documentos é lida com a caixa na mão: o que abrir depois dela já sai
         // como aviso, e nenhum documento escapa entre as duas formas.
         let mut inbox = self.inbox();
-        let documents = self.documents.all()?;
+        let documents = self.documents.deliver_all()?;
         let (failed, opening) = inbox.page_arrived();
         drop(inbox);
         Ok(Session {
@@ -235,7 +235,8 @@ fn next(queue: &Mutex<VecDeque<Request>>) -> Option<Request> {
     queue.lock().unwrap_or_else(PoisonError::into_inner).pop_front()
 }
 
-fn display_name(path: &Path) -> String {
+/// O nome do arquivo ou da pasta, para a pessoa reconhecer.
+pub fn display_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),

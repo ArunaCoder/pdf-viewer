@@ -23,6 +23,7 @@ use crate::error::{IpcError, IpcErrorCode};
 use crate::file_version::FileVersion;
 use crate::fs_ops::{carry_internet_mark, mark_from_internet, replace_with};
 use crate::saving::{check_size, is_same_file};
+use crate::state::display_name;
 
 /// O maior trecho de páginas que entra no nome sugerido; acima disso ele não diz mais nada.
 const MAX_PAGES_IN_NAME: usize = 40;
@@ -143,8 +144,7 @@ impl NewFile {
                 }
                 Origin::File(id) => {
                     let path = files.path(*id)?;
-                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    (name, Source::File(path))
+                    (display_name(&path), Source::File(path))
                 }
             };
             first.get_or_insert(name);
@@ -170,15 +170,15 @@ impl NewFile {
     /// de origem ou de um documento aberto; e a falha do disco.
     pub fn write(&self, documents: &Documents, path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
         check_content(bytes)?;
-        let open = documents.all()?;
-        let in_use = self.sources.iter().chain(open.iter().map(|document| &document.source));
-        for source in in_use {
-            if matches!(source, Source::File(original) if is_same_file(original, path)) {
-                return Err(IpcError::new(
-                    IpcErrorCode::OverwritesSource,
-                    format!("{} is one of the files in use", path.display()),
-                ));
-            }
+        let is_source = self
+            .sources
+            .iter()
+            .any(|source| matches!(source, Source::File(original) if is_same_file(original, path)));
+        if is_source || documents.has_file(path)? {
+            return Err(IpcError::new(
+                IpcErrorCode::OverwritesSource,
+                format!("{} is one of the files in use", path.display()),
+            ));
         }
         replace_with(path, bytes, |temporary| -> io::Result<()> {
             for source in &self.sources {
@@ -351,7 +351,7 @@ mod tests {
             );
             assert_eq!(fs::read(path)?, b"%PDF-1.7 original", "{name} ficou como estava");
         }
-        bench.documents.close(open)?;
+        assert!(bench.documents.close(open, 1)?);
         new.write(&bench.documents, &bench.dir.path().join("aberto.pdf"), PDF)?;
         Ok(())
     }

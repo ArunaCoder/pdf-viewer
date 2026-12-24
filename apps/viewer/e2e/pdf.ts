@@ -26,8 +26,8 @@ export interface PageSpec {
   lines?: string[];
   links?: PageLink[];
   fields?: FormField[];
-  /** Comentários (nota adesiva) ancorados na página. */
-  notes?: Array<{ rect: Rect; text: string }>;
+  /** Comentários (nota adesiva) ancorados na página; `icon` e `date` como o PDF os escreve. */
+  notes?: Array<{ rect: Rect; text: string; icon?: string; date?: string }>;
   /** Clipes de arquivo desenhados na página. */
   clips?: Array<{ rect: Rect; name: string }>;
   /** A árvore cita a página, mas ela não está no arquivo: ninguém consegue lê-la. */
@@ -221,7 +221,7 @@ export function buildPdf(spec: PdfSpec): Buffer {
       ...(page.clips ?? []).map((clip) => table.add(clipBody(table, clip))),
       ...(page.notes ?? []).map((note) =>
         table.add(
-          `<< /Type /Annot /Subtype /Text /Name /Note /T (Ana) /M (D:20260302100000-03'00') /Rect ${rectangle(note.rect)} /Contents ${literal(note.text)} >>`,
+          `<< /Type /Annot /Subtype /Text /Name /${note.icon ?? "Note"} /T (Ana) /M (${note.date ?? "D:20260302100000-03'00'"}) /Rect ${rectangle(note.rect)} /Contents ${literal(note.text)} >>`,
         ),
       ),
     ];

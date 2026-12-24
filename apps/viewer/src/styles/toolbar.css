@@ -5,14 +5,25 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  height: var(--toolbar-h);
-  padding: 0 var(--space-3);
+  height: calc(var(--toolbar-h) + var(--note-row) + var(--search-row));
+  padding: 0 var(--space-3) calc(var(--note-row) + var(--search-row));
   background: var(--surface-1);
   border-bottom: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
   position: relative;
   z-index: 3;
   min-width: 0;
+  /* As linhas que a barra ganha embaixo, para o recado de um campo e para a busca. */
+  --note-row: 0px;
+  --search-row: 0px;
+}
+
+.toolbar.with-note {
+  --note-row: 30px;
+}
+
+.toolbar.with-search {
+  --search-row: 50px;
 }
 
 .toolbar-group {
@@ -73,30 +84,15 @@
   box-shadow: 0 0 0 1px var(--danger);
 }
 
-/* O recado de um campo da barra: página que não existe, busca sem resultado. */
+/* O recado de um campo da barra: página que não existe, busca sem resultado. Vazio, ele
+ * continua na página: o leitor de tela só anuncia o que entra numa região que já conhecia. */
 .toolbar-note {
   position: absolute;
   top: calc(100% + 10px);
-  z-index: 1;
-  width: max-content;
-  max-width: min(320px, calc(100vw - 32px));
-  padding: 8px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  box-shadow: var(--shadow-md);
   color: var(--text-1);
   font-size: var(--text-sm);
-  line-height: 1.4;
-}
-
-/* Vazio, o recado some da vista e continua na página: o leitor de tela só anuncia o que
- * entra numa região que ele já conhecia. */
-.toolbar-note:empty {
-  padding: 0;
-  border: 0;
-  background: none;
-  box-shadow: none;
+  line-height: 20px;
+  white-space: nowrap;
 }
 
 .page-field .toolbar-note {
@@ -105,6 +101,16 @@
 
 .search-box .toolbar-note {
   right: 0;
+}
+
+.search-box.floating .toolbar-note {
+  position: static;
+  margin-right: 6px;
+}
+
+/* Na linha própria, o recado fica ao lado do que se digitou, antes da contagem. */
+.search-box.floating > :is(.search-count, .btn) {
+  order: 1;
 }
 
 .page-total {
@@ -145,22 +151,14 @@
   border-color: var(--danger);
 }
 
-/* Sem lugar na barra, a busca abre logo abaixo dela, à direita, como nos navegadores. */
+/* Sem lugar na barra, a busca abre numa linha só dela, à direita, como nos navegadores. */
 .search-box.floating {
   position: absolute;
-  top: calc(100% + 8px);
+  bottom: 9px;
   right: var(--space-3);
-  width: min(420px, calc(100% - var(--space-5)));
-  height: 42px;
+  width: min(640px, calc(100% - 2 * var(--space-3)));
+  height: 38px;
   padding: 0 7px 0 14px;
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-}
-
-.search-box.floating:has(.search-input:focus) {
-  box-shadow:
-    0 0 0 1px var(--accent-ring),
-    var(--shadow-md);
 }
 
 .search-input {

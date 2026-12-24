@@ -1,4 +1,4 @@
-//! O fechamento da janela com alterações por salvar.
+//! O fechamento da janela com alterações por salvar, ou com um arquivo sendo gravado.
 //!
 //! Quem sabe salvar é o webview, que tem o formulário preenchido; quem fecha a janela é o
 //! Rust, porque um webview travado não pode prender o app aberto. O acordo entre os dois:
@@ -11,9 +11,15 @@
 //!    `close_window`;
 //! 3. sem resposta em [`ANSWER_TIMEOUT`], o webview não está atendendo, e a pergunta é feita
 //!    por um diálogo do sistema, que não depende dele.
+//!
+//! O arquivo que está sendo gravado segura a janela do mesmo jeito: o processo que sai leva
+//! junto a gravação, seja ela a do documento, a de uma cópia ou a dos anexos. Todo comando que
+//! grava um arquivo da pessoa o declara com [`Closing::writing`]. A gravação curta só atrasa um
+//! instante o fechamento; a longa vira uma pergunta, que diz o que está sendo gravado; e a que
+//! falha nesse meio-tempo deixa a janela aberta, para o aviso dela ser lido.
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tauri::{CloseRequestApi, Emitter as _, Manager as _, Runtime, Window};
@@ -29,13 +35,30 @@ pub const CLOSE_REQUESTED_EVENT: &str = "close-requested";
 /// qualquer outra coisa, então só um travamento, ou uma página muito pesada, leva tanto.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// O que está por salvar e a pergunta em aberto. Clonar é barato, e os clones são o mesmo.
+/// Quanto o fechamento espera calado pelo que está sendo gravado antes de perguntar.
+const WRITING_PATIENCE: Duration = Duration::from_millis(1500);
+
+/// O que está por salvar, o que está sendo gravado e a pergunta em aberto. Clonar é barato, e
+/// os clones são o mesmo.
 #[derive(Debug, Clone, Default)]
-pub struct Closing(Arc<Mutex<Gate>>);
+pub struct Closing(Arc<Shared>);
+
+#[derive(Debug, Default)]
+struct Shared {
+    gate: Mutex<Gate>,
+    /// Uma gravação terminou.
+    write_ended: Condvar,
+}
 
 #[derive(Debug, Default)]
 struct Gate {
     unsaved: HashSet<DocumentId>,
+    /// O que está sendo gravado, pelo nome que a pessoa reconhece.
+    writing: BTreeMap<u64, String>,
+    /// Quantas gravações já começaram: a conta dá o número de cada uma.
+    writes: u64,
+    /// Quantas não terminaram bem.
+    failures: u64,
     /// A pergunta que o webview ainda não disse ter recebido.
     unanswered: Option<u64>,
     asked: u64,
@@ -52,7 +75,90 @@ enum Decision {
     Wait,
 }
 
+/// Um arquivo sendo gravado, do começo ao fim da gravação. O que é descartado sem
+/// [`Writing::done`] conta como falha.
+#[derive(Debug)]
+pub struct Writing {
+    closing: Closing,
+    number: u64,
+    is_done: bool,
+}
+
+impl Writing {
+    /// Está tudo no disco.
+    pub fn done(mut self) {
+        self.is_done = true;
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let mut gate = self.closing.gate();
+        gate.writing.remove(&self.number);
+        gate.failures += u64::from(!self.is_done);
+        drop(gate);
+        self.closing.0.write_ended.notify_all();
+    }
+}
+
+/// O que o fechamento encontra do que estava sendo gravado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Writes {
+    /// Não há nada sendo gravado.
+    None,
+    /// O que havia terminou enquanto se esperava.
+    Finished,
+    /// O que havia terminou, e nem tudo foi gravado.
+    Failed,
+    /// Isto ainda está sendo gravado.
+    Running(Vec<String>),
+}
+
 impl Closing {
+    /// Registra que `what` está sendo gravado, até o que é devolvido ser descartado.
+    pub fn writing(&self, what: impl Into<String>) -> Writing {
+        let mut gate = self.gate();
+        gate.writes += 1;
+        let number = gate.writes;
+        gate.writing.insert(number, what.into());
+        drop(gate);
+        Writing {
+            closing: self.clone(),
+            number,
+            is_done: false,
+        }
+    }
+
+    /// Espera um instante pelo que está sendo gravado, e diz como ficou.
+    pub fn settle_writes(&self) -> Writes {
+        self.wait_for_writes(WRITING_PATIENCE)
+    }
+
+    fn wait_for_writes(&self, patience: Duration) -> Writes {
+        let failures = {
+            let gate = self.gate();
+            if gate.writing.is_empty() {
+                return Writes::None;
+            }
+            gate.failures
+        };
+        let (gate, _) = self
+            .0
+            .write_ended
+            .wait_timeout_while(self.gate(), patience, |gate| !gate.writing.is_empty())
+            .unwrap_or_else(PoisonError::into_inner);
+        let running: Vec<String> = gate.writing.values().cloned().collect();
+        let has_failed = gate.failures > failures;
+        drop(gate);
+        if !running.is_empty() {
+            Writes::Running(running)
+        } else if has_failed {
+            Writes::Failed
+        } else {
+            Writes::Finished
+        }
+    }
+
     /// Registra se o documento `id` tem alteração por salvar.
     pub fn set_unsaved(&self, id: DocumentId, unsaved: bool) {
         let mut gate = self.gate();
@@ -61,6 +167,11 @@ impl Closing {
         } else {
             gate.unsaved.remove(&id);
         }
+    }
+
+    /// Se algum documento tem alteração por salvar.
+    pub fn has_unsaved(&self) -> bool {
+        !self.gate().unsaved.is_empty()
     }
 
     /// Uma página acabou de subir, com os documentos como estão em arquivo. As alterações
@@ -79,7 +190,7 @@ impl Closing {
 
     fn request(&self) -> Decision {
         let mut gate = self.gate();
-        if gate.unsaved.is_empty() {
+        if gate.has_nothing_to_lose() {
             return Decision::Close;
         }
         if gate.unanswered.is_some() {
@@ -94,10 +205,37 @@ impl Closing {
         self.gate().unanswered == Some(question)
     }
 
-    /// Os dados são um conjunto e dois números, coerentes a cada instrução: a trava
-    /// envenenada não os estraga, e recusar aqui prenderia a janela aberta.
+    /// Os dados são conjuntos e números, coerentes a cada instrução: a trava envenenada não os
+    /// estraga, e recusar aqui prenderia a janela aberta.
     fn gate(&self) -> MutexGuard<'_, Gate> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.gate.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Gate {
+    fn has_nothing_to_lose(&self) -> bool {
+        self.unsaved.is_empty() && self.writing.is_empty()
+    }
+
+    /// A pergunta do sistema, quando o webview não responde à dele; `None` se não há mais o que
+    /// perguntar.
+    fn native_question(&self) -> Option<String> {
+        if self.has_nothing_to_lose() {
+            return None;
+        }
+        let mut lost = Vec::new();
+        if !self.unsaved.is_empty() {
+            lost.push("Há alterações que ainda não foram salvas.".to_owned());
+        }
+        if !self.writing.is_empty() {
+            let names: Vec<&str> = self.writing.values().map(String::as_str).collect();
+            lost.push(format!("Ainda está sendo gravado: {}.", names.join(", ")));
+        }
+        Some(format!(
+            "O Violeta PDF não está respondendo.\n\n{}\n\n\
+             Você pode esperar mais um pouco ou fechar agora e perder o que falta.",
+            lost.join("\n")
+        ))
     }
 }
 
@@ -131,7 +269,9 @@ fn watch<R: Runtime>(window: Window<R>, closing: &Closing, question: u64) {
                 return;
             }
             log::warn!("the webview did not answer the close request");
-            if ask_natively(&window) {
+            // Numa instrução própria: a trava não pode ficar presa enquanto a pessoa decide.
+            let question = waiting.gate().native_question();
+            if question.is_none_or(|question| ask_natively(&window, question)) {
                 if let Err(error) = window.destroy() {
                     log::error!("could not close the window: {error}");
                 }
@@ -146,13 +286,10 @@ fn watch<R: Runtime>(window: Window<R>, closing: &Closing, question: u64) {
     }
 }
 
-fn ask_natively<R: Runtime>(window: &Window<R>) -> bool {
+fn ask_natively<R: Runtime>(window: &Window<R>, question: String) -> bool {
     window
         .dialog()
-        .message(
-            "O Violeta PDF não está respondendo, e há alterações que ainda não foram salvas.\n\n\
-             Você pode esperar mais um pouco ou fechar agora e perder essas alterações.",
-        )
+        .message(question)
         .title("Fechar sem salvar?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
@@ -165,9 +302,11 @@ fn ask_natively<R: Runtime>(window: &Window<R>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::error::Error;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
-    use super::{Closing, Decision};
+    use super::{Closing, Decision, Writes};
+    use crate::error::IpcError;
     use crate::state::AppState;
 
     #[test]
@@ -199,9 +338,54 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_reloads_leaves_nothing_to_ask_about() -> Result<(), Box<dyn Error>> {
-        let dir = tempfile::tempdir()?;
-        let state = AppState::new(dir.path(), dir.path().join("opened"));
+    fn a_file_being_written_holds_the_window_and_is_named() {
+        let closing = Closing::default();
+        let writing = closing.writing("contrato.pdf");
+        assert_eq!(
+            closing.request(),
+            Decision::Ask(1),
+            "nada por salvar, mas algo a perder"
+        );
+        assert_eq!(
+            closing.wait_for_writes(Duration::ZERO),
+            Writes::Running(vec!["contrato.pdf".to_owned()])
+        );
+        let question = closing.gate().native_question();
+        assert!(question.is_some_and(|text| text.contains("contrato.pdf")));
+        // Recarregar a página não interrompe o que o Rust está gravando.
+        closing.page_arrived();
+        assert_eq!(closing.request(), Decision::Ask(2));
+
+        writing.done();
+        assert_eq!(closing.wait_for_writes(Duration::ZERO), Writes::None);
+        assert_eq!(closing.gate().native_question(), None);
+    }
+
+    #[test]
+    fn closing_waits_for_the_write_and_knows_how_it_ended() {
+        let closing = Closing::default();
+        for (is_done, expected) in [(true, Writes::Finished), (false, Writes::Failed)] {
+            let writing = closing.writing("contrato.pdf");
+            let ended = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(20));
+                    if is_done {
+                        writing.done();
+                    } else {
+                        drop(writing);
+                    }
+                });
+                closing.wait_for_writes(Duration::from_secs(20))
+            });
+            assert_eq!(ended, expected);
+            assert_eq!(closing.wait_for_writes(Duration::ZERO), Writes::None);
+        }
+    }
+
+    #[test]
+    fn a_page_that_reloads_leaves_nothing_to_ask_about() -> Result<(), IpcError> {
+        // Nada disto vai ao disco.
+        let state = AppState::new(Path::new("config"), PathBuf::from("opened"));
         let closing = state.closing.clone();
         closing.set_unsaved(1, true);
         assert_eq!(closing.request(), Decision::Ask(1));

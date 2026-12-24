@@ -30,6 +30,10 @@ const FIND_STATUS: Record<number, FindStatus> = {
   [viewerLib.FindState.PENDING]: "pending",
 };
 
+function isFound(status: FindStatus): boolean {
+  return status === "found" || status === "wrapped";
+}
+
 export class DocumentFind {
   readonly controller: PDFFindController;
   readonly state: FindState = { query: "", status: "idle", current: 0, total: 0 };
@@ -37,15 +41,17 @@ export class DocumentFind {
   /** O termo que o pdf.js está procurando; vazio quando não há busca. */
   private term = "";
   private matched = false;
+  /** O resultado chegou com a aba oculta, onde o documento não rola até ele. */
+  private unseen = false;
 
   /**
    * `changed` a cada mudança do estado; `firstMatch` quando uma busca nova acha o primeiro
-   * resultado, antes de o documento rolar até ele.
+   * resultado, antes de o documento rolar até ele; `visible` diz se a aba está à vista.
    */
   constructor(
     private readonly eventBus: EventBus,
     linkService: PDFLinkService,
-    private readonly host: { changed(): void; firstMatch(): void },
+    private readonly host: { changed(): void; firstMatch(): void; visible(): boolean },
   ) {
     this.controller = new viewerLib.PDFFindController({
       eventBus,
@@ -60,6 +66,7 @@ export class DocumentFind {
       "updatefindcontrolstate",
       ({ state, matchesCount }: { state: number; matchesCount: MatchesCount }) => {
         const status = FIND_STATUS[state] ?? "idle";
+        this.unseen = this.term !== "" && isFound(status) && !this.host.visible();
         this.update({ status }, status === "pending" ? {} : matchesCount);
       },
     );
@@ -90,6 +97,13 @@ export class DocumentFind {
     });
   }
 
+  /** A aba voltou à frente: o resultado que ninguém viu é procurado de novo, e aparece. */
+  resume(): void {
+    if (!this.unseen) return;
+    this.unseen = false;
+    this.run(this.state.query, { again: false, previous: false });
+  }
+
   clear(): void {
     this.term = "";
     Object.assign(this.state, { query: "", status: "idle", current: 0, total: 0 });
@@ -104,8 +118,7 @@ export class DocumentFind {
   private update(status: Partial<FindState>, count: Partial<MatchesCount>): void {
     if (this.term === "") return;
     Object.assign(this.state, status, count);
-    const { status: now } = this.state;
-    if (!this.matched && (now === "found" || now === "wrapped")) {
+    if (!this.matched && !this.unseen && isFound(this.state.status)) {
       this.matched = true;
       this.host.firstMatch();
     }

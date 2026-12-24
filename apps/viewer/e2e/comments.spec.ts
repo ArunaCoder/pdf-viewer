@@ -27,6 +27,34 @@ test("o comentário mostra o ícone, a data daqui e textos em português", async
   await expect(popup.locator(".popupDate")).toHaveText("02/03/2026, 10:00");
 });
 
+test("a data sem fuso é a que o arquivo diz, e a mesma das propriedades", async ({ app }) => {
+  const bytes = buildPdf({ pages: [{ notes: [{ ...NOTE, date: "D:20260302" }] }] });
+  await app.launch({ documents: [{ name: "minuta.pdf", bytes }] });
+  await pageAt(app, 1).locator(".textAnnotation img").click();
+  await expect(pageAt(app, 1).locator(".popupDate")).toHaveText("02/03/2026, 00:00");
+});
+
+test("o comentário com um ícone fora do formato aparece como nota", async ({ app }) => {
+  const names = ["Star", "Checkmark", "Circle", "CrossHairs", "RightArrow", "UpArrow"];
+  const notes = names.map((icon, index) => ({
+    rect: { x: 60 + index * 40, y: 640, width: 24, height: 24 },
+    text: icon,
+    icon,
+  }));
+  await app.launch({
+    documents: [{ name: "minuta.pdf", bytes: buildPdf({ pages: [{ notes }] }) }],
+  });
+  const icons = pageAt(app, 1).locator(".textAnnotation img");
+  await expect(icons).toHaveCount(names.length);
+  for (const icon of await icons.all()) {
+    await expect
+      .poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBeGreaterThan(0);
+  }
+  await expect(icons.first()).toHaveAttribute("alt", "Nota");
+  await expect(icons.nth(1)).toHaveAttribute("alt", "Marca de conferido");
+});
+
 test("o balão do comentário é legível nos dois temas e com o documento reduzido", async ({
   app,
 }) => {

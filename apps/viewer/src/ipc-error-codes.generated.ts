@@ -31,6 +31,7 @@ export type IpcErrorCode =
   | "not_on_disk"
   | "file_changed"
   | "read_only_file"
+  | "original_set_aside"
   | "edit_mismatch"
   | "overwrites_source"
   | "unknown_recent"

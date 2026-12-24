@@ -6,7 +6,7 @@
 
 use crate::index::AttachmentId;
 
-/// Por que o PDF não abriu para a leitura dos anexos.
+/// Por que o PDF não abriu para a leitura dos anexos ou das assinaturas.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
     /// O PDF é cifrado com senha de usuário, e nenhuma senha foi dada.
@@ -23,6 +23,10 @@ pub enum OpenError {
     /// sabe dos anexos, nem que não há nenhum.
     #[error("the PDF has no document catalog")]
     MissingCatalog,
+    /// O arquivo tem dados de assinatura, e nem todos os campos do formulário se leem: não dá
+    /// para mostrar assinatura nenhuma, nem para dizer que não há.
+    #[error("the PDF has signature data that could not be reached")]
+    UnreadableSignatures,
     /// O arquivo não é um PDF que o leitor consiga interpretar.
     #[error("no PDF object could be found in the file")]
     Malformed,

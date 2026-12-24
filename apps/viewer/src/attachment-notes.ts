@@ -90,6 +90,11 @@ const RISKS: Record<OpenRisk, { type: string; reason: string }> = {
     reason:
       "Ele pode trazer macros, que são pequenos programas dentro do documento. Se o Office perguntar, não habilite o conteúdo sem ter certeza da origem.",
   },
+  windows_feature: {
+    type: "Convite de assistência remota ou cartão de contato",
+    reason:
+      "O convite deixa outra pessoa ver ou controlar este computador, e o cartão pode ter um link que abre um programa.",
+  },
 };
 
 /** O tipo e o motivo da pergunta que se faz antes de abrir. */

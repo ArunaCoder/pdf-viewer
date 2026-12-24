@@ -10,6 +10,9 @@
 //! Os campos do formulário são uma árvore de referências do autor do PDF. A travessia tem
 //! profundidade máxima, não repete nó e para num total de visitas — a mesma lista de filhos
 //! pode ser citada por milhares de campos, e o custo cresceria com o produto dos dois.
+//!
+//! Onde ela não chegou pode haver uma assinatura, e "não assinado" é uma afirmação: sem ter
+//! percorrido tudo e sem ter achado nenhuma, o resultado é [`OpenError::UnreadableSignatures`].
 
 use std::collections::HashSet;
 
@@ -17,10 +20,10 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use memchr::memmem;
 
 use crate::budget::Budget;
-use crate::collect::{resolve_array, resolve_dict};
+use crate::collect::resolve_array;
 use crate::date::PdfDate;
 use crate::error::OpenError;
-use crate::load::{Scope, load};
+use crate::load::{Scope, load, load_scanning};
 use crate::syntax::is_whitespace;
 use crate::text::display_text;
 
@@ -90,34 +93,75 @@ pub enum Coverage {
 /// `/ByteRange` descreve posições do arquivo e por isso é gravado sempre às claras, e a
 /// ausência dele nos bytes basta.
 ///
+/// Se a tabela de referências não leva a todos os campos, o arquivo é relido por varredura, e
+/// vale a leitura que achar mais.
+///
 /// # Errors
 ///
-/// Os de [`crate::AttachmentIndex::open`]: senha que falta ou não serve, e PDF que não se
-/// interpreta.
+/// Os de [`crate::AttachmentIndex::open`] — senha que falta ou não serve, e PDF que não se
+/// interpreta —, e [`OpenError::UnreadableSignatures`].
 pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Vec<Signature>, OpenError> {
     if memmem::find(bytes, b"/ByteRange").is_none() {
         return Ok(Vec::new());
     }
     let budget = Budget::for_file(bytes.len());
-    let document = load(bytes, password, Scope::Signatures, &budget)?.document;
+    let loaded = load(bytes, password, Scope::Signatures, &budget)?;
+    let first = Reading::of(&loaded.document, bytes);
+    let second = if first.has_gap && !loaded.was_scanned && !budget.was_exceeded() {
+        load_scanning(bytes, password, Scope::Signatures, &budget)
+            .ok()
+            .map(|loaded| Reading::of(&loaded.document, bytes))
+    } else {
+        None
+    };
     // A lista pela metade esconderia uma assinatura, e isso não se cala.
     if budget.was_exceeded() {
         return Err(OpenError::TooCostly);
     }
-    let mut found: Vec<(Option<usize>, &Dictionary)> = signature_dictionaries(&document)
-        .into_iter()
-        .map(|dict| (covered_end(&document, dict, bytes), dict))
-        .collect();
-    // Cada assinatura nova abrange as anteriores, então a ordem do fim é a de quem assinou
-    // primeiro; a que não se situa no arquivo vai por último.
-    found.sort_by_key(|(end, _)| end.unwrap_or(usize::MAX));
+    let best = match second {
+        Some(second) if second.score() > first.score() => second,
+        _ => first,
+    };
+    if best.has_gap && best.signatures.is_empty() {
+        return Err(OpenError::UnreadableSignatures);
+    }
+    Ok(best.signatures)
+}
 
-    let content_end = content_end(bytes);
-    let last_end = found.iter().filter_map(|(end, _)| *end).max();
-    Ok(found
-        .into_iter()
-        .map(|(end, dict)| describe(&document, dict, coverage(end, last_end, content_end)))
-        .collect())
+/// O que uma leitura do documento achou.
+struct Reading {
+    signatures: Vec<Signature>,
+    /// Se há campo a que ela não chegou.
+    has_gap: bool,
+}
+
+impl Reading {
+    fn of(document: &Document, bytes: &[u8]) -> Self {
+        let (dictionaries, has_gap) = signature_dictionaries(document);
+        let mut found: Vec<(Option<usize>, &Dictionary)> = dictionaries
+            .into_iter()
+            .map(|dict| (covered_end(document, dict, bytes), dict))
+            .collect();
+        // Cada assinatura nova abrange as anteriores, então a ordem do fim é a de quem assinou
+        // primeiro; a que não se situa no arquivo vai por último.
+        found.sort_by_key(|(end, _)| end.unwrap_or(usize::MAX));
+
+        let content_end = content_end(bytes);
+        let last_end = found.iter().filter_map(|(end, _)| *end).max();
+        Self {
+            signatures: found
+                .into_iter()
+                .map(|(end, dict)| describe(document, dict, coverage(end, last_end, content_end)))
+                .collect(),
+            has_gap,
+        }
+    }
+
+    /// Entre duas leituras do mesmo arquivo vale a que achou mais e, com o mesmo tanto, a que
+    /// chegou a tudo.
+    const fn score(&self) -> (usize, bool) {
+        (self.signatures.len(), !self.has_gap)
+    }
 }
 
 fn coverage(end: Option<usize>, last_end: Option<usize>, content_end: usize) -> Coverage {
@@ -209,22 +253,22 @@ fn content_end(bytes: &[u8]) -> usize {
 
 // ── Travessia ───────────────────────────────────────────────────────────────
 
-/// Os dicionários de assinatura dos campos do formulário, cada um uma vez.
-fn signature_dictionaries(document: &Document) -> Vec<&Dictionary> {
+/// Os dicionários de assinatura dos campos do formulário, cada um uma vez, e se há campo a que
+/// a travessia não chegou.
+fn signature_dictionaries(document: &Document) -> (Vec<&Dictionary>, bool) {
     let mut walk = FieldWalk {
         document,
         visited: HashSet::new(),
         visits_left: MAX_FIELD_VISITS,
         found: Vec::new(),
+        has_gap: false,
     };
-    let form = document
-        .catalog()
-        .ok()
-        .and_then(|catalog| resolve_dict(document, catalog.get(b"AcroForm").ok()));
-    if let Some(form) = form {
+    if let Ok(catalog) = document.catalog()
+        && let Some(form) = walk.dict(catalog, b"AcroForm")
+    {
         walk.children(form, b"Fields", false, 0);
     }
-    walk.found
+    (walk.found, walk.has_gap)
 }
 
 struct FieldWalk<'a> {
@@ -232,15 +276,21 @@ struct FieldWalk<'a> {
     visited: HashSet<ObjectId>,
     visits_left: usize,
     found: Vec<&'a Dictionary>,
+    has_gap: bool,
 }
 
 impl<'a> FieldWalk<'a> {
     fn children(&mut self, parent: &'a Dictionary, key: &[u8], signature: bool, depth: usize) {
-        if depth > MAX_FIELD_DEPTH {
+        let Some((_, children)) = self.entry(parent, key) else {
             return;
-        }
-        for child in resolve_array(self.document, parent.get(key).ok()).unwrap_or_default() {
-            if self.visits_left == 0 || self.found.len() >= MAX_SIGNATURES {
+        };
+        let Ok(children) = children.as_array() else {
+            self.has_gap = true;
+            return;
+        };
+        for child in children {
+            if depth > MAX_FIELD_DEPTH || self.visits_left == 0 || self.found.len() >= MAX_SIGNATURES {
+                self.has_gap = true;
                 return;
             }
             self.visits_left -= 1;
@@ -268,10 +318,35 @@ impl<'a> FieldWalk<'a> {
 
     /// O dicionário de `object`, se ainda não passou por aqui.
     fn first_visit(&mut self, object: &'a Object) -> Option<&'a Dictionary> {
-        let (id, object) = self.document.dereference(object).ok()?;
+        let (id, object) = self.resolve(object)?;
         if id.is_some_and(|id| !self.visited.insert(id)) {
             return None;
         }
-        object.as_dict().ok()
+        let dict = object.as_dict().ok();
+        self.has_gap |= dict.is_none();
+        dict
+    }
+
+    fn dict(&mut self, parent: &'a Dictionary, key: &[u8]) -> Option<&'a Dictionary> {
+        let dict = self.entry(parent, key)?.1.as_dict().ok();
+        self.has_gap |= dict.is_none();
+        dict
+    }
+
+    fn entry(&mut self, parent: &'a Dictionary, key: &[u8]) -> Option<(Option<ObjectId>, &'a Object)> {
+        self.resolve(parent.get(key).ok()?)
+    }
+
+    /// O objeto que `object` é, ou para o qual aponta. O `null` não é nada, e a referência que
+    /// não leva a lugar nenhum pode ser qualquer coisa.
+    fn resolve(&mut self, object: &'a Object) -> Option<(Option<ObjectId>, &'a Object)> {
+        match self.document.dereference(object) {
+            Ok((_, Object::Null)) => None,
+            Ok(resolved) => Some(resolved),
+            Err(_) => {
+                self.has_gap = true;
+                None
+            }
+        }
     }
 }

@@ -1,4 +1,4 @@
-import { cpSync, readFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -30,7 +30,37 @@ function copyPdfjsAssets(): void {
   }
 }
 
+/// Ao contar as páginas de um arquivo danificado, o pdf.js para na primeira que não consegue
+/// ler, e as seguintes somem do documento. Aqui a contagem segue adiante: a página ruim fica
+/// com o erro dela, e as outras, no lugar certo. Um filho da árvore é visitado uma vez só, com
+/// erro ou sem, e a contagem continua a acabar.
+const COUNTING_FIX: Array<{ from: string; to: string }> = [
+  { from: "const o=r[s];let l;", to: "const o=r[s];e.posInKids++;let l;" },
+  {
+    from: 'contains circular reference."));break}n.put(o);try{l=await i.fetchAsync(o)}catch(e){addPageError(e);break}}else l=o;',
+    to: 'contains circular reference."));continue}n.put(o);try{l=await i.fetchAsync(o)}catch(e){addPageError(e);continue}}else l=o;',
+  },
+  {
+    from: 'points to wrong type of object."));break}let f=l.getRaw("Type");if(f instanceof Ref)try{f=await i.fetchAsync(f)}catch(e){addPageError(e);break}',
+    to: 'points to wrong type of object."));continue}let f=l.getRaw("Type");if(f instanceof Ref)try{f=await i.fetchAsync(f)}catch(e){addPageError(e);continue}',
+  },
+  { from: "posInKids:0});e.posInKids++}return r}", to: "posInKids:0})}return r}" },
+];
+
+function writePdfjsWorker(): void {
+  const name = "pdf.worker.min.mjs";
+  const source = new URL(`node_modules/pdfjs-dist/build/${name}`, import.meta.url);
+  let code = readFileSync(source, "utf8");
+  for (const { from, to } of COUNTING_FIX) {
+    // Uma versão nova do pdf.js muda o texto: melhor parar aqui do que entregar sem a correção.
+    if (code.split(from).length !== 2) throw new Error(`pdf.js worker changed: ${from}`);
+    code = code.replace(from, () => to);
+  }
+  writeFileSync(new URL(`public/pdfjs/${name}`, import.meta.url), code);
+}
+
 copyPdfjsAssets();
+writePdfjsWorker();
 
 /// A CSP de produção, lida de onde o Tauri a lê: o `vite preview`, que serve o build aos
 /// testes de interface, roda sob a mesma régua do app instalado.
