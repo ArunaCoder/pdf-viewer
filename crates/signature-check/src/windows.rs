@@ -25,7 +25,7 @@ use windows_collections::IIterable;
 
 use crate::algorithm::{Curve, Digest, Scheme};
 use crate::moment::Moment;
-use crate::platform::{Chain, ChainRequest, ChainStatus, Platform, Unavailable};
+use crate::platform::{Chain, ChainRequest, ChainStatus, Platform, Roots, Unavailable};
 
 /// De 1601, onde o Windows começa a contar, até 1970, em segundos.
 const SECONDS_FROM_1601: i64 = 11_644_473_600;
@@ -73,11 +73,25 @@ impl Platform for Windows {
         parameters.SetCurrentTimeValidationEnabled(false)?;
         parameters.SetValidationTimestamp(date_time(request.at))?;
         parameters.EnhancedKeyUsages()?.Append(&HSTRING::from(request.usage))?;
+        match request.roots {
+            #[cfg(test)]
+            Roots::System => {
+                for root in &self.roots {
+                    parameters.ExclusiveTrustRoots()?.Append(&self::certificate(root)?)?;
+                }
+            }
+            #[cfg(not(test))]
+            Roots::System => {}
+            // Para o Windows, a lista vazia são as raízes do computador, o contrário do pedido.
+            Roots::Only([]) => return Err(Unavailable::Failed("there is no root to accept".to_owned())),
+            Roots::Only(roots) => {
+                for root in roots {
+                    parameters.ExclusiveTrustRoots()?.Append(&self::certificate(root)?)?;
+                }
+            }
+        }
         #[cfg(test)]
         {
-            for root in &self.roots {
-                parameters.ExclusiveTrustRoots()?.Append(&self::certificate(root)?)?;
-            }
             parameters.SetNetworkRetrievalEnabled(self.is_online)?;
             parameters.SetAuthorityInformationAccessEnabled(self.is_online)?;
         }

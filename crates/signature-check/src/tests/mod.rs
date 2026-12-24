@@ -3,6 +3,7 @@
 
 mod book;
 mod hostile;
+mod roots;
 mod verdicts;
 #[cfg(windows)]
 mod windows;

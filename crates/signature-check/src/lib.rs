@@ -4,7 +4,7 @@
 //!
 //! 1. **O conteúdo** ([`Content`]): o que está no arquivo é o que foi assinado?
 //! 2. **O certificado** ([`CertificateCheck`]): de quem ele é, quem o emitiu, se está no prazo e
-//!    se chega a um emissor em que o Windows confia.
+//!    se chega a um emissor em que se confia.
 //! 3. **As alterações posteriores** ([`Changes`]): há algo no arquivo que veio depois?
 //!
 //! [`Verdict`] as resume numa frase, a do problema mais grave.
@@ -20,8 +20,12 @@
 //! - tudo o mais é [`Verdict::Unchecked`], com o motivo ([`Reason`]).
 //!
 //! O nome de quem assinou sai do certificado, e nunca do que o arquivo declara. Ainda assim ele
-//! só está confirmado quando a confiança é [`Trust::Trusted`]: qualquer um faz um certificado com
-//! o nome que quiser.
+//! só está confirmado quando [`Trust::is_confirmed`]: qualquer um faz um certificado com o nome
+//! que quiser.
+//!
+//! Quem diz se o emissor merece confiança é o Windows, com as raízes dele. Só do emissor que ele
+//! **não conhece** é que se pergunta se chega a uma das raízes brasileiras que o app traz. O
+//! certificado que o Windows recusa, por revogado, defeito ou uso errado, continua recusado.
 //!
 //! # O que não se confere
 //!
@@ -35,6 +39,7 @@
 //! duas interpretações, e o trabalho tem prazo.
 
 mod algorithm;
+mod anchors;
 mod certificate;
 mod cms;
 mod der;
@@ -52,8 +57,9 @@ use std::time::Instant;
 use pdf_attachments::signatures::{Coverage, Detached, Seal, Signature};
 
 pub use algorithm::{Curve, Digest, Scheme};
+pub use anchors::Authority;
 pub use moment::Moment;
-pub use platform::{Chain, ChainRequest, ChainStatus, Platform, Unavailable};
+pub use platform::{Chain, ChainRequest, ChainStatus, Platform, Roots, Unavailable};
 
 use algorithm::Key;
 use certificate::Certificate;
@@ -96,8 +102,7 @@ pub enum Changes {
 /// A resposta numa frase: a do problema mais grave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
-    /// O arquivo é o que foi assinado, inteiro, e o Windows confia no certificado, que está no
-    /// prazo.
+    /// O arquivo é o que foi assinado, inteiro, e o certificado é de confiança e está no prazo.
     Valid,
     /// Confere, e depois o documento recebeu acréscimos que outra assinatura diz abranger.
     LaterAdditions,
@@ -194,7 +199,7 @@ impl From<Unavailable> for Reason {
 /// O certificado de quem assinou.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertificateCheck {
-    /// O nome do titular, que só está confirmado se `trust` for [`Trust::Trusted`].
+    /// O nome do titular, que só está confirmado se [`Trust::is_confirmed`].
     pub subject: Option<String>,
     /// Quem o emitiu, segundo ele.
     pub issuer: Option<String>,
@@ -206,8 +211,10 @@ pub struct CertificateCheck {
     pub period: Period,
     /// Onde a data que o arquivo declara cai no prazo, quando ele declara uma.
     pub declared_date: Option<DeclaredDate>,
-    /// Se o Windows confia nele para assinar.
+    /// Se se confia nele para assinar, e quem confia.
     pub trust: Trust,
+    /// A cadeia brasileira de que ele faz parte, se está confirmado e é de uma delas.
+    pub authority: Option<Authority>,
 }
 
 impl CertificateCheck {
@@ -239,12 +246,15 @@ pub enum DeclaredDate {
     InFuture,
 }
 
-/// Se o Windows confia no certificado para assinar um documento.
+/// Se se confia no certificado para assinar um documento.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trust {
-    /// Confia.
+    /// O Windows confia.
     Trusted,
-    /// Não conhece quem o emitiu.
+    /// O Windows não conhece quem o emitiu, e o app conhece: ele chega a uma das raízes
+    /// brasileiras que vêm junto.
+    Recognized,
+    /// Nem o Windows nem o app conhecem quem o emitiu.
     UnknownIssuer,
     /// O próprio titular o emitiu.
     SelfSigned,
@@ -258,6 +268,14 @@ pub enum Trust {
     Rejected,
     /// O Windows não respondeu.
     Unchecked,
+}
+
+impl Trust {
+    /// Se o nome no certificado é mesmo o de quem assinou.
+    #[must_use]
+    pub const fn is_confirmed(self) -> bool {
+        matches!(self, Self::Trusted | Self::Recognized)
+    }
 }
 
 /// O relógio da conferência.
@@ -328,7 +346,7 @@ fn verdict(content: Content, certificate: Option<&CertificateCheck>, changes: Ch
         Verdict::Unchecked
     } else if changes == Changes::Uncovered {
         Verdict::ChangedAfter
-    } else if certificate.trust != Trust::Trusted {
+    } else if !certificate.trust.is_confirmed() {
         Verdict::UnconfirmedSigner
     } else if !certificate.is_in_period() {
         Verdict::OutOfDate
@@ -409,12 +427,21 @@ fn examine_certificate(
             DeclaredDate::OutOfPeriod
         }
     });
-    // O prazo se diz à parte; a confiança é perguntada num dia em que o certificado valia.
+    // O certificado em vigor tem de chegar à raiz hoje: a data declarada é escolha de quem
+    // assinou, e traria de volta um emissor que já venceu. Do que está fora do prazo, que se diz
+    // à parte, a pergunta é por um dia em que ele valia.
     let at = declared
-        .filter(|_| declared_date == Some(DeclaredDate::InPeriod))
+        .filter(|_| declared_date == Some(DeclaredDate::InPeriod) && !holder.covers(clock.now))
         .unwrap_or(clock.now)
         .max(holder.not_before)
         .min(holder.not_after);
+    let inquiry = Inquiry {
+        signed,
+        at,
+        platform,
+        deadline: clock.deadline,
+    };
+    let Answer { trust, authority } = inquiry.answer();
     CertificateCheck {
         subject: holder.subject_name(),
         issuer: holder.issuer_name(),
@@ -428,65 +455,131 @@ fn examine_certificate(
             Period::Current
         },
         declared_date,
-        trust: trust(signed, at, platform, clock),
+        trust,
+        authority,
     }
 }
 
-/// Se o Windows confia no certificado para algum dos usos que servem para assinar.
-fn trust(signed: &Signed<'_>, at: Moment, platform: &impl Platform, clock: Clock) -> Trust {
-    let holder = &signed.signer;
-    let mut answer = Trust::NotForSigning;
-    for usage in holder.signing_usages() {
+/// O que se conclui da confiança num certificado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Answer {
+    trust: Trust,
+    authority: Option<Authority>,
+}
+
+impl From<Trust> for Answer {
+    fn from(trust: Trust) -> Self {
+        Self { trust, authority: None }
+    }
+}
+
+/// A pergunta sobre o certificado de uma assinatura: se algum dos usos dele que servem para
+/// assinar chega a uma raiz.
+struct Inquiry<'a, P> {
+    signed: &'a Signed<'a>,
+    /// O dia em que a cadeia tem de valer.
+    at: Moment,
+    platform: &'a P,
+    deadline: Instant,
+}
+
+impl<P: Platform> Inquiry<'_, P> {
+    /// O Windows responde primeiro, com as raízes dele. As do app só entram onde ele diz que não
+    /// conhece o emissor, e assim nunca desfazem uma recusa.
+    fn answer(&self) -> Answer {
+        let usages = self.signed.signer.signing_usages();
+        let (answer, unknown) = self.ask(&usages, Roots::System);
+        if answer.trust != Trust::UnknownIssuer {
+            return answer;
+        }
+        self.ask(&unknown, Roots::Only(&anchors::ROOTS)).0
+    }
+
+    /// Pergunta por um uso de cada vez, até um servir. Devolve também os usos em que não se
+    /// conhece o emissor.
+    fn ask(&self, usages: &[&'static str], roots: Roots<'_>) -> (Answer, Vec<&'static str>) {
+        let mut worst = Trust::NotForSigning;
+        let mut unknown = Vec::new();
+        for &usage in usages {
+            let answer = self.ask_one(usage, roots);
+            match answer.trust {
+                // Outro uso do mesmo certificado ainda pode servir.
+                Trust::NotForSigning => {}
+                Trust::UnknownIssuer => {
+                    unknown.push(usage);
+                    if worst == Trust::NotForSigning {
+                        worst = Trust::UnknownIssuer;
+                    }
+                }
+                Trust::SelfSigned | Trust::Rejected => worst = answer.trust,
+                Trust::Trusted | Trust::Recognized | Trust::WeakAlgorithm | Trust::Blocked | Trust::Unchecked => {
+                    return (answer, unknown);
+                }
+            }
+        }
+        (worst.into(), unknown)
+    }
+
+    fn ask_one(&self, usage: &str, roots: Roots<'_>) -> Answer {
+        let holder = &self.signed.signer;
+        let mut others = self.signed.others.clone();
+        if matches!(roots, Roots::Only(_)) {
+            others.extend(anchors::HELPERS);
+        }
         let request = ChainRequest {
             certificate: holder.raw,
-            others: &signed.others,
-            at,
+            others: &others,
+            at: self.at,
             usage,
-            deadline: clock.deadline,
+            roots,
+            deadline: self.deadline,
         };
-        let chain = match platform.chain(request) {
+        let chain = match self.platform.chain(request) {
             Ok(chain) => chain,
             Err(error) => {
                 log::warn!("a certificate chain could not be checked: {error}");
-                return Trust::Unchecked;
+                return Trust::Unchecked.into();
             }
         };
-        let found = match chain.status {
-            ChainStatus::Trusted => return trust_of_links(holder, &chain),
-            ChainStatus::Blocked => return Trust::Blocked,
+        match chain.status {
+            ChainStatus::Trusted => return self.answer_of_links(&chain, roots),
+            ChainStatus::Blocked => Trust::Blocked,
             ChainStatus::WrongUsage => Trust::NotForSigning,
             ChainStatus::Unknown if holder.is_self_issued() => Trust::SelfSigned,
             ChainStatus::Unknown => Trust::UnknownIssuer,
             ChainStatus::Expired | ChainStatus::Broken => Trust::Rejected,
-        };
-        // Outro uso do mesmo certificado ainda pode servir; se nenhum servir, vale o defeito que
-        // não é o do uso.
-        if answer == Trust::NotForSigning {
-            answer = found;
         }
+        .into()
     }
-    answer
-}
 
-/// A cadeia em que o Windows confia ainda pode ter um elo que não prova nada. A raiz não conta:
-/// a confiança nela não vem de quem a assinou.
-fn trust_of_links(holder: &Certificate<'_>, chain: &Chain) -> Trust {
-    let has_holder = chain.certificates.iter().any(|link| link == holder.raw);
-    if !has_holder {
-        return Trust::Unchecked;
-    }
-    let links: Result<Vec<_>, _> = chain.certificates.iter().map(|link| Certificate::read(link)).collect();
-    let Ok(links) = links else {
-        return Trust::Unchecked;
-    };
-    let has_one_root = links.iter().filter(|link| link.is_self_issued()).count() == 1;
-    for link in links {
-        if link.is_self_issued() && has_one_root {
-            continue;
+    /// A cadeia em que se confia ainda pode ter um elo que não prova nada.
+    fn answer_of_links(&self, chain: &Chain, roots: Roots<'_>) -> Answer {
+        let links: Result<Vec<_>, _> = chain.certificates.iter().map(|link| Certificate::read(link)).collect();
+        let Ok(links) = links else {
+            return Trust::Unchecked.into();
+        };
+        if !links.iter().any(|link| link.raw == self.signed.signer.raw) {
+            return Trust::Unchecked.into();
         }
-        if link.signed_with.is_broken() || link.key().is_ok_and(Key::is_weak) {
-            return Trust::WeakAlgorithm;
+        if !links.iter().all(|link| link.covers(self.at)) {
+            return Trust::Rejected.into();
         }
+        let has_one_root = links.iter().filter(|link| link.is_self_issued()).count() == 1;
+        let is_weak = |link: &Certificate<'_>| {
+            // A confiança na raiz não vem de quem a assinou.
+            let is_root = link.is_self_issued() && has_one_root;
+            !is_root && (link.signed_with.is_broken() || link.key().is_ok_and(Key::is_weak))
+        };
+        if links.iter().any(is_weak) {
+            return Trust::WeakAlgorithm.into();
+        }
+        let authority = links.iter().find_map(|link| anchors::authority_of(link.raw));
+        let trust = match (roots, authority) {
+            (Roots::System, _) => Trust::Trusted,
+            (Roots::Only(_), Some(_)) => Trust::Recognized,
+            // Diz que chegou a uma das raízes do app, e ela não está na cadeia.
+            (Roots::Only(_), None) => Trust::Unchecked,
+        };
+        Answer { trust, authority }
     }
-    Trust::Trusted
 }

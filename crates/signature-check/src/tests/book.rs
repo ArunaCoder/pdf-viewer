@@ -9,17 +9,29 @@ use crate::algorithm::{Digest, Scheme};
 use crate::certificate::Certificate;
 use crate::der::{BIT_STRING, INTEGER, Malformed, Reader, SEQUENCE};
 use crate::moment::Moment;
-use crate::platform::{Chain, ChainRequest, ChainStatus, Platform, Unavailable};
+use crate::platform::{Chain, ChainRequest, ChainStatus, Platform, Roots, Unavailable};
+
+/// O que se responde da cadeia, para cada uso.
+pub type Answers = fn(&str) -> ChainStatus;
+
+/// Uma resposta pronta, em vez de a cadeia se seguir: a de cada uso, e o último certificado dela.
+pub type Told = (Answers, &'static [u8]);
 
 pub struct Book {
     /// O que se responde, para cada uso, da cadeia que chega à raiz.
-    status: fn(&str) -> ChainStatus,
+    status: Answers,
     /// A raiz de teste.
     root: Vec<u8>,
     /// Se a cadeia traz o certificado perguntado.
     pub has_signer: bool,
-    /// O que se perguntou: o uso e o dia.
+    /// A resposta pronta das raízes do sistema.
+    pub system: Option<Told>,
+    /// A das raízes do app.
+    pub ours: Option<Told>,
+    /// O que se perguntou às raízes do sistema: o uso e o dia.
     pub asked: RefCell<Vec<(String, Moment)>>,
+    /// O mesmo, do que se perguntou às do app.
+    pub asked_ours: RefCell<Vec<(String, Moment)>>,
     /// Os métodos que chegaram à conta.
     pub schemes: RefCell<Vec<(Scheme, usize)>>,
     /// As contas já feitas: a mesma assinatura se confere milhares de vezes.
@@ -27,12 +39,15 @@ pub struct Book {
 }
 
 impl Book {
-    pub fn new(status: fn(&str) -> ChainStatus) -> Result<Self, Box<dyn Error>> {
+    pub fn new(status: Answers) -> Result<Self, Box<dyn Error>> {
         Ok(Self {
             status,
             root: super::sample("root.cer")?,
             has_signer: true,
+            system: None,
+            ours: None,
             asked: RefCell::default(),
+            asked_ours: RefCell::default(),
             schemes: RefCell::default(),
             known: RefCell::default(),
         })
@@ -52,15 +67,21 @@ impl Book {
         Ok(answer)
     }
 
-    /// Os emissores de `certificate`, e se a cadeia chega à raiz sem um elo que não bata.
-    fn links(&self, certificate: &[u8], others: &[&[u8]]) -> Result<(Vec<Vec<u8>>, Option<ChainStatus>), Malformed> {
+    /// Os emissores de `certificate`, e se a cadeia chega a uma das `roots` sem um elo que não
+    /// bata.
+    fn links(
+        &self,
+        certificate: &[u8],
+        others: &[&[u8]],
+        roots: &[&[u8]],
+    ) -> Result<(Vec<Vec<u8>>, Option<ChainStatus>), Malformed> {
         let mut links = Vec::new();
         let mut link = Certificate::read(certificate)?;
         while !link.is_self_issued() {
             let issuer = others
                 .iter()
+                .chain(roots)
                 .copied()
-                .chain([&self.root[..]])
                 .filter_map(|other| Certificate::read(other).ok())
                 .find(|other| other.subject.raw == link.issuer.raw);
             let Some(issuer) = issuer else {
@@ -77,7 +98,7 @@ impl Book {
             links.push(issuer.raw.to_vec());
             link = issuer;
         }
-        let is_known = link.raw == self.root;
+        let is_known = roots.contains(&link.raw);
         Ok((links, (!is_known).then_some(ChainStatus::Unknown)))
     }
 }
@@ -93,11 +114,23 @@ impl Platform for Book {
     }
 
     fn chain(&self, request: ChainRequest<'_>) -> Result<Chain, Unavailable> {
-        self.asked.borrow_mut().push((request.usage.to_owned(), request.at));
-        let (links, defect) = self
-            .links(request.certificate, request.others)
-            .map_err(|Malformed| Unavailable::Failed("not a certificate".to_owned()))?;
+        let question = (request.usage.to_owned(), request.at);
         let signer = self.has_signer.then(|| request.certificate.to_vec());
+        let system = [&self.root[..]];
+        let (roots, told, asked) = match request.roots {
+            Roots::System => (&system[..], self.system, &self.asked),
+            Roots::Only(roots) => (roots, self.ours, &self.asked_ours),
+        };
+        asked.borrow_mut().push(question);
+        if let Some((status, last)) = told {
+            return Ok(Chain {
+                status: status(request.usage),
+                certificates: signer.into_iter().chain([last.to_vec()]).collect(),
+            });
+        }
+        let (links, defect) = self
+            .links(request.certificate, request.others, roots)
+            .map_err(|Malformed| Unavailable::Failed("not a certificate".to_owned()))?;
         Ok(Chain {
             status: defect.unwrap_or_else(|| (self.status)(request.usage)),
             certificates: signer.into_iter().chain(links).collect(),
@@ -106,7 +139,7 @@ impl Platform for Book {
 }
 
 /// RSASSA-PKCS1-v1_5 (RFC 8017 §8.2.2).
-fn verifies(digest: Digest, key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, Malformed> {
+pub fn verifies(digest: Digest, key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, Malformed> {
     let mut info = Reader::new(key).read(SEQUENCE)?.inside();
     info.read(SEQUENCE)?;
     let key = info.read(BIT_STRING)?.content.strip_prefix(&[0]).ok_or(Malformed)?;

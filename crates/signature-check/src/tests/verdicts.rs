@@ -245,7 +245,8 @@ fn the_certificate_must_be_meant_for_signing() -> TestResult {
     Ok(())
 }
 
-/// O prazo se confere hoje e na data declarada, e a confiança, na data em que ele valia.
+/// O prazo se confere hoje e na data declarada. A confiança se pergunta por hoje, e só pela data
+/// declarada se o certificado já venceu.
 #[test]
 fn the_certificate_must_be_in_its_period_today_and_when_it_signed() -> TestResult {
     let signed_in_2026 = Moment(1_772_457_300);
@@ -256,7 +257,7 @@ fn the_certificate_must_be_in_its_period_today_and_when_it_signed() -> TestResul
     let (inside, outside) = (DeclaredDate::InPeriod, DeclaredDate::OutOfPeriod);
     let two_days_before = Moment(signed_in_2026.0 - 2 * day);
     for (name, now, period, declared, asked) in [
-        ("pkcs7-rsa.pdf", NOW, Period::Current, inside, signed_in_2026),
+        ("pkcs7-rsa.pdf", NOW, Period::Current, inside, NOW),
         ("expired.pdf", NOW, Period::Expired, inside, signed_in_2023),
         ("dated-before.pdf", NOW, Period::Current, outside, NOW),
         // O relógio de hoje, antes da data declarada: um dia se tolera, dois não.
@@ -265,7 +266,7 @@ fn the_certificate_must_be_in_its_period_today_and_when_it_signed() -> TestResul
             Moment(signed_in_2026.0 - day),
             Period::Current,
             inside,
-            signed_in_2026,
+            Moment(signed_in_2026.0 - day),
         ),
         (
             "pkcs7-rsa.pdf",

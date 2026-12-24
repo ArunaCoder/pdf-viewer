@@ -18,7 +18,7 @@ pub trait Platform {
     /// [`Unavailable`] quando a conta não foi feita, o que não é o mesmo que "não bate".
     fn verifies(&self, scheme: Scheme, key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, Unavailable>;
 
-    /// A cadeia do certificado de `request` até uma raiz do sistema.
+    /// A cadeia do certificado de `request` até uma das raízes que ele aceita.
     ///
     /// # Errors
     ///
@@ -37,8 +37,19 @@ pub struct ChainRequest<'a> {
     pub at: Moment,
     /// O uso que ela tem de permitir, pelo identificador com pontos.
     pub usage: &'a str,
+    /// As raízes em que ela pode terminar.
+    pub roots: Roots<'a>,
     /// Até quando esperar a resposta.
     pub deadline: Instant,
+}
+
+/// As raízes em que uma cadeia pode terminar.
+#[derive(Debug, Clone, Copy)]
+pub enum Roots<'a> {
+    /// As do sistema.
+    System,
+    /// Só estas; as do sistema não contam.
+    Only(&'a [&'a [u8]]),
 }
 
 /// A cadeia que o sistema montou.
@@ -53,9 +64,9 @@ pub struct Chain {
 /// O veredito do sistema sobre uma cadeia de certificados.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChainStatus {
-    /// Chega a uma raiz em que ele confia, sem defeito.
+    /// Chega a uma das raízes aceitas, sem defeito.
     Trusted,
-    /// Não chega: a raiz não é das dele, ou falta um certificado no caminho.
+    /// Não chega: a raiz é outra, ou falta um certificado no caminho.
     Unknown,
     /// Um certificado foi revogado ou está na lista dos que ele recusa.
     Blocked,

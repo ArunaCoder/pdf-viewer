@@ -6,7 +6,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use pdf_attachments::signatures::{self, Coverage, Signature, SignatureKind, Signatures};
 use serde::Serialize;
 use signature_check::{
-    CertificateCheck, Changes, Check, Clock, Content, DeclaredDate, Level, Moment, Period, Reason, Trust, Verdict,
+    Authority, CertificateCheck, Changes, Check, Clock, Content, DeclaredDate, Level, Moment, Period, Reason, Trust,
+    Verdict,
 };
 use tauri::{AppHandle, Runtime};
 
@@ -142,6 +143,8 @@ pub struct CertificateDto {
     pub period: PeriodDto,
     pub declared_date: Option<DeclaredDateDto>,
     pub trust: TrustDto,
+    /// A cadeia brasileira de que ele faz parte, se está confirmado e é de uma delas.
+    pub authority: Option<AuthorityDto>,
 }
 
 /// A forma do fio de um enum do núcleo: os mesmos nomes, em `snake_case`.
@@ -195,6 +198,7 @@ wire_enum!(PeriodDto from Period { Current, Expired, NotYetValid });
 wire_enum!(DeclaredDateDto from DeclaredDate { InPeriod, OutOfPeriod, InFuture });
 wire_enum!(TrustDto from Trust {
     Trusted,
+    Recognized,
     UnknownIssuer,
     SelfSigned,
     NotForSigning,
@@ -203,6 +207,8 @@ wire_enum!(TrustDto from Trust {
     Rejected,
     Unchecked,
 });
+
+wire_enum!(AuthorityDto from Authority { IcpBrasil, GovBr });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -242,6 +248,7 @@ impl From<CertificateCheck> for CertificateDto {
             period: certificate.period.into(),
             declared_date: certificate.declared_date.map(DeclaredDateDto::from),
             trust: certificate.trust.into(),
+            authority: certificate.authority.map(AuthorityDto::from),
         }
     }
 }
@@ -312,10 +319,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use signature_check::{
-        CertificateCheck, Changes, Check, Content, DeclaredDate, Moment, Period, Reason, Trust, Verdict,
+        Authority, CertificateCheck, Changes, Check, Content, DeclaredDate, Moment, Period, Reason, Trust, Verdict,
     };
 
-    use super::{CheckDto, CoverageDto, SignatureListing, VerifiedListing};
+    use super::{CertificateDto, CheckDto, CoverageDto, SignatureListing, VerifiedListing};
 
     fn signature() -> Signature {
         Signature {
@@ -354,18 +361,20 @@ mod tests {
 
     #[test]
     fn check_wire_form() -> Result<(), Box<dyn Error>> {
+        let certificate = CertificateCheck {
+            subject: Some("Ana Lima".to_owned()),
+            issuer: None,
+            not_before: Moment(1_735_689_600),
+            not_after: Moment(2_051_222_400),
+            period: Period::NotYetValid,
+            declared_date: Some(DeclaredDate::InFuture),
+            trust: Trust::UnknownIssuer,
+            authority: None,
+        };
         let check = Check {
             verdict: Verdict::UnconfirmedSigner,
             content: Content::Intact,
-            certificate: Some(CertificateCheck {
-                subject: Some("Ana Lima".to_owned()),
-                issuer: None,
-                not_before: Moment(1_735_689_600),
-                not_after: Moment(2_051_222_400),
-                period: Period::NotYetValid,
-                declared_date: Some(DeclaredDate::InFuture),
-                trust: Trust::UnknownIssuer,
-            }),
+            certificate: Some(certificate.clone()),
             changes: Changes::CoveredByLater,
         };
         let listing = Signatures {
@@ -378,13 +387,25 @@ mod tests {
                 "check":{"verdict":"unconfirmed_signer","level":"caution","content":"intact","reason":null,
                 "changes":"covered_by_later","certificate":{"subject":"Ana Lima","issuer":null,
                 "notBefore":"2025-01-01T00:00:00Z","notAfter":"2035-01-01T00:00:00Z",
-                "period":"not_yet_valid","declaredDate":"in_future","trust":"unknown_issuer"}}}],
+                "period":"not_yet_valid","declaredDate":"in_future","trust":"unknown_issuer","authority":null}}}],
                 "incomplete":false}"#,
         )?;
         assert_eq!(
             serde_json::to_value(VerifiedListing::of(listing, vec![check]))?,
             expected
         );
+
+        for (authority, name) in [(Authority::IcpBrasil, "icp_brasil"), (Authority::GovBr, "gov_br")] {
+            let recognized = serde_json::to_value(CertificateDto::from(CertificateCheck {
+                trust: Trust::Recognized,
+                authority: Some(authority),
+                ..certificate.clone()
+            }))?;
+            assert_eq!(
+                (&recognized["trust"], &recognized["authority"]),
+                (&json!("recognized"), &json!(name))
+            );
+        }
 
         let unchecked = CheckDto::from(Check {
             verdict: Verdict::Unchecked,

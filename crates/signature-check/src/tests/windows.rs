@@ -9,10 +9,11 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use super::{NOW, TestResult, check_one, checks, replace, sample, summary, value, with_addition, with_value};
+use crate::anchors::{HELPERS, ROOTS};
 use crate::certificate::Certificate;
-use crate::platform::{ChainRequest, ChainStatus, Platform};
+use crate::platform::{Chain, ChainRequest, ChainStatus, Platform, Roots, Unavailable};
 use crate::windows::Windows;
-use crate::{Content, DeclaredDate, Period, System, Trust, Verdict};
+use crate::{Content, DeclaredDate, Moment, Period, System, Trust, Verdict};
 
 /// O endereço escrito em `network.pdf` pelo gerador.
 const LISTENER: &str = "127.0.0.1:47123";
@@ -141,10 +142,73 @@ fn this_computer_trusts_its_own_roots() -> TestResult {
         others: &[],
         at: NOW,
         usage: "1.3.6.1.5.5.7.3.4",
+        roots: Roots::System,
         deadline: Instant::now() + Duration::from_mins(1),
     })?;
     assert_eq!(chain.status, ChainStatus::Trusted);
     assert!(chain.certificates.contains(&bytes.to_vec()));
+    Ok(())
+}
+
+/// O que o Windows diz da cadeia de `certificate` que só pode terminar em `roots`, no dia `at`.
+fn chain_to(certificate: &[u8], others: &[&[u8]], roots: &[&[u8]], at: Moment) -> Result<Chain, Unavailable> {
+    System::default().chain(ChainRequest {
+        certificate,
+        others,
+        at,
+        usage: "1.3.6.1.5.5.7.3.4",
+        roots: Roots::Only(roots),
+        deadline: Instant::now() + Duration::from_mins(1),
+    })
+}
+
+/// Cada raiz do app, sozinha e com as outras, vale enquanto está no prazo. Nenhuma se instala.
+#[test]
+fn each_of_our_roots_is_accepted_when_it_is_the_only_one() -> TestResult {
+    for root in ROOTS {
+        let own = Certificate::read(root).map_err(|_| "a raiz")?;
+        let name = own.subject_name().unwrap_or_default();
+        for roots in [&[root][..], &ROOTS] {
+            let chain = chain_to(root, &[], roots, NOW)?;
+            assert_eq!(chain.status, ChainStatus::Trusted, "{name}");
+            assert_eq!(chain.certificates, [root.to_vec()], "{name}");
+        }
+        for other in ROOTS.into_iter().filter(|&other| other != root) {
+            let chain = chain_to(root, &[], &[other], NOW)?;
+            assert_ne!(chain.status, ChainStatus::Trusted, "{name}, com outra no lugar");
+        }
+        let late = chain_to(root, &[], &ROOTS, Moment(own.not_after.0 + 24 * 60 * 60))?;
+        assert_ne!(late.status, ChainStatus::Trusted, "{name}, vencida");
+    }
+    Ok(())
+}
+
+/// O emissor final do gov.br chega à raiz dele pelo intermediário que vem no app.
+#[test]
+fn our_helpers_lead_to_the_root_of_gov_br() -> TestResult {
+    let [intermediate, last] = HELPERS;
+    let root = ROOTS[2];
+    let chain = chain_to(last, &HELPERS, &ROOTS, NOW)?;
+    assert_eq!(chain.status, ChainStatus::Trusted);
+    assert_eq!(chain.certificates, [last, intermediate, root].map(<[u8]>::to_vec));
+    Ok(())
+}
+
+/// A raiz de teste não passa pelas do app, e a lista vazia não vira a do computador.
+#[test]
+fn only_our_roots_are_accepted_as_ours() -> TestResult {
+    let test_root = sample("root.cer")?;
+    let microsoft = include_bytes!("microsoft-root.cer");
+    for foreign in [&test_root[..], microsoft] {
+        let chain = chain_to(foreign, &[], &ROOTS, NOW)?;
+        assert_eq!(chain.status, ChainStatus::Unknown);
+        assert!(chain_to(foreign, &[], &[], NOW).is_err());
+    }
+    let signed = value(&sample("pkcs7-rsa.pdf")?)?;
+    let signed = crate::cms::read(&signed, pdf_attachments::signatures::Profile::Pkcs7)
+        .map_err(|reason| format!("{reason:?}"))?;
+    let chain = chain_to(signed.signer.raw, &signed.others, &ROOTS, NOW)?;
+    assert_eq!(chain.status, ChainStatus::Unknown);
     Ok(())
 }
 
@@ -192,6 +256,7 @@ fn nothing_is_fetched_from_the_network() -> TestResult {
         others: &[],
         at: NOW,
         usage: "1.3.6.1.5.5.7.3.4",
+        roots: Roots::System,
         deadline: Instant::now() + Duration::from_secs(1),
     }));
     assert!(
