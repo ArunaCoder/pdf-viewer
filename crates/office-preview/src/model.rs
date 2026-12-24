@@ -1,5 +1,7 @@
 //! A prévia montada: blocos com tipo, sem nada do arquivo que precise ser interpretado.
 
+use std::collections::BTreeMap;
+
 /// O formato de onde a prévia saiu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -14,12 +16,58 @@ pub enum Format {
 pub struct Preview {
     /// O formato reconhecido pelo conteúdo.
     pub format: Format,
+    /// Os cabeçalhos de página que o documento usa, sem repetição.
+    pub headers: Vec<PageRegion>,
     /// O corpo do documento, em ordem.
     pub blocks: Vec<Block>,
+    /// Os rodapés de página que o documento usa, sem repetição.
+    pub footers: Vec<PageRegion>,
+    /// As notas de rodapé e de fim, na ordem das chamadas ([`Inline::Note`]).
+    pub footnotes: Vec<Footnote>,
     /// As imagens que os blocos citam por posição ([`Inline::Image`]).
     pub images: Vec<Image>,
     /// O que ficou de fora ou merece aviso.
     pub notes: Notes,
+}
+
+/// Um cabeçalho ou rodapé de página.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageRegion {
+    /// Em que páginas ele aparece.
+    pub scope: PageScope,
+    /// O conteúdo.
+    pub blocks: Vec<Block>,
+}
+
+/// As páginas em que um cabeçalho ou rodapé aparece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PageScope {
+    /// Todas as que não têm um próprio.
+    All,
+    /// A primeira da seção.
+    First,
+    /// As pares.
+    Even,
+}
+
+/// Uma nota de rodapé ou de fim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Footnote {
+    /// Onde o documento a imprime.
+    pub kind: FootnoteKind,
+    /// O número ou símbolo da chamada; `None` quando não dá para calculá-lo com certeza.
+    pub label: Option<String>,
+    /// O texto da nota; vazio quando ele não pôde ser lido.
+    pub blocks: Vec<Block>,
+}
+
+/// O lugar da nota no documento impresso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FootnoteKind {
+    /// No pé da página.
+    Footnote,
+    /// No fim do documento ou da seção.
+    Endnote,
 }
 
 /// Um bloco do corpo.
@@ -29,6 +77,8 @@ pub enum Block {
     Paragraph(Paragraph),
     /// Uma tabela.
     Table(Table),
+    /// Uma caixa de texto, posta logo depois do parágrafo que a ancora.
+    TextBox(Vec<Self>),
 }
 
 /// Um parágrafo e o papel dele no documento.
@@ -36,12 +86,39 @@ pub enum Block {
 pub struct Paragraph {
     /// Corpo, título ou item de lista.
     pub role: Role,
-    /// O marcador já formatado (`1.`, `a)`, `•`) do item de lista ou do título numerado.
-    pub marker: Option<String>,
+    /// O marcador do item de lista ou do título numerado.
+    pub marker: Option<Marker>,
     /// O alinhamento declarado no próprio parágrafo ou no estilo dele.
     pub align: Align,
     /// O conteúdo.
     pub inlines: Vec<Inline>,
+}
+
+/// O que vem antes do texto de um item numerado ou marcado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Marker {
+    /// O marcador já formatado (`1.`, `a)`, `•`).
+    Label {
+        /// O marcador.
+        text: String,
+        /// O que o separa do texto.
+        gap: MarkerGap,
+    },
+    /// O autor numerou o parágrafo, mas o número não pôde ser calculado com certeza. Quem
+    /// desenha diz isso no lugar dele: um número inventado seria citado como verdadeiro.
+    Unknown,
+}
+
+/// O que separa o marcador do texto.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MarkerGap {
+    /// Uma tabulação: o texto começa num recuo próprio.
+    #[default]
+    Tab,
+    /// Um espaço.
+    Space,
+    /// Nada: `1` seguido de `.1` se lê `1.1`.
+    None,
 }
 
 /// O papel de um parágrafo.
@@ -76,18 +153,58 @@ pub enum Inline {
     Text {
         /// O texto.
         text: String,
-        /// Negrito, itálico, sublinhado, tachado.
+        /// Negrito, itálico, sublinhado, tachado…
         marks: Marks,
     },
     /// Quebra de linha dentro do parágrafo.
     Break,
     /// A imagem de posição dada em [`Preview::images`].
     Image(usize),
+    /// A chamada da nota de posição dada em [`Preview::footnotes`].
+    Note(usize),
+    /// O número da página, num cabeçalho ou rodapé: a prévia não tem páginas.
+    PageNumber,
+    /// O total de páginas, num cabeçalho ou rodapé.
+    PageCount,
+    /// O lugar de algo que a prévia não mostra.
+    Omitted(Omission),
+}
+
+/// O que a prévia pode deixar de fora.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Omission {
+    /// Um número de lista que não pôde ser calculado com certeza.
+    Number,
+    /// Uma imagem: vinculada fora do arquivo, de formato que o navegador não desenha,
+    /// ilegível ou acima do teto.
+    Image,
+    /// Um gráfico, uma forma ou outro desenho sem texto.
+    Drawing,
+    /// Um objeto de outro programa embutido no documento.
+    Object,
+    /// Uma equação.
+    Equation,
+    /// Um símbolo de fonte especial sem equivalente conhecido.
+    Symbol,
+    /// Um campo que o editor calcula ao abrir e que não traz o valor salvo.
+    Field,
+    /// Conteúdo importado de outro arquivo.
+    Import,
+    /// O texto de uma nota que não pôde ser lido.
+    NoteText,
+    /// Um cabeçalho ou rodapé que não pôde ser lido.
+    PageRegion,
+    /// Um comentário de revisão.
+    Comment,
+    /// Texto que o autor ocultou.
+    HiddenText,
+    /// A parte dos estilos: sem ela, título e numeração que vêm de estilo se perdem.
+    Styles,
 }
 
 /// As marcas de um trecho de texto, como conjunto.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct Marks(u8);
+pub struct Marks(u16);
 
 impl Marks {
     /// Negrito.
@@ -98,6 +215,16 @@ impl Marks {
     pub const UNDERLINE: Self = Self(1 << 2);
     /// Tachado.
     pub const STRIKE: Self = Self(1 << 3);
+    /// Sobrescrito.
+    pub const SUPERSCRIPT: Self = Self(1 << 4);
+    /// Subscrito.
+    pub const SUBSCRIPT: Self = Self(1 << 5);
+    /// Exibido em maiúsculas, embora o texto guarde a caixa original.
+    pub const CAPS: Self = Self(1 << 6);
+    /// Incluído numa revisão ainda não aceita.
+    pub const INSERTED: Self = Self(1 << 7);
+    /// Excluído numa revisão ainda não aceita.
+    pub const DELETED: Self = Self(1 << 8);
 
     /// Se todas as marcas de `other` estão aqui.
     #[must_use]
@@ -200,18 +327,17 @@ impl ImageType {
 }
 
 /// O que a prévia deixou de fora, ou o que o usuário precisa saber do arquivo.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Notes {
     /// O documento carrega macros. Elas nunca são executadas aqui, mas o aviso importa a
     /// quem for abrir o arquivo no Word ou no `LibreOffice`.
     pub has_macros: bool,
-    /// Imagens que não entraram: vinculadas fora do arquivo, de formato que o navegador não
-    /// desenha, ilegíveis ou acima do teto.
-    pub skipped_images: u32,
-    /// Objetos que a prévia não desenha: gráfico, forma, caixa de texto, objeto embutido,
-    /// equação.
-    pub skipped_objects: u32,
-    /// O documento passou de um teto de texto, de blocos ou de profundidade, e a prévia
-    /// mostra só o começo.
+    /// O documento tem inclusões ou exclusões de revisão ainda não aceitas. As duas são
+    /// mostradas, com marca; a numeração é a do texto com todas elas aceitas.
+    pub tracked_changes: bool,
+    /// Quantas vezes cada coisa ficou de fora.
+    pub omitted: BTreeMap<Omission, u32>,
+    /// O documento passou de um teto de texto, de blocos ou de profundidade, e parte dele
+    /// não é mostrada.
     pub truncated: bool,
 }
