@@ -124,13 +124,22 @@ test("num documento longo a lista chega aos poucos, e só o que está à vista �
   const lines = Array.from({ length: 30 }, (_, line) => `Linha ${line + 1} do limite de crédito`);
   const pages = Array.from({ length: 500 }, () => ({ lines }));
   await app.launch({ documents: [{ name: "longo.pdf", bytes: buildPdf({ pages }) }] });
+  // Quem anota é a página: olhar daqui, numa máquina rápida, pode já encontrar a busca no fim.
+  const early = await app.workspace.evaluateHandle((workspace) => {
+    const seen: string[] = [];
+    new MutationObserver(() => {
+      const text = workspace.querySelector(".find-summary")?.textContent ?? "";
+      if (text.endsWith("até agora…") && workspace.querySelector("[role=option]")) seen.push(text);
+    }).observe(workspace, { childList: true, characterData: true, subtree: true });
+    return seen;
+  });
   await field(app).fill("limite");
   await expect(rows(app).first()).toBeVisible();
-  await expect(summary(app), "os primeiros aparecem antes do fim").toHaveText(/até agora…$/);
   await rows(app).nth(1).click();
   await expect(count(app)).toHaveText(/^2 de /);
   // Ler 500 páginas é trabalho de processador, e o tempo dele é o da máquina.
   await expect(summary(app)).toHaveText("15.000 ocorrências em 500 páginas", { timeout: 20_000 });
+  expect(await early.jsonValue(), "os primeiros aparecem antes do fim").not.toHaveLength(0);
   await expect(count(app)).toHaveText("2 de 15000");
   await list(app).press("End");
   await expect(active(app)).toHaveAttribute("aria-posinset", "15000");

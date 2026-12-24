@@ -168,13 +168,17 @@ test.describe("clipe na página", () => {
   });
 });
 
-test("o convite para ver os anexos sai quando a gaveta abre ou a aba fecha", async ({ app }) => {
+test("o convite para ver os anexos sai quando a gaveta abre", async ({ app }) => {
   await app.launch(ONE_DOCUMENT);
   const notice = app.page.locator(".toast", { hasText: "contrato.pdf tem 2 anexos." });
   await notice.getByRole("button", { name: "Ver anexos" }).click();
   await expect(app.page.locator(".drawer")).toBeVisible();
   await expect(notice).toHaveCount(0);
+});
+
+test("o convite para ver os anexos sai quando a aba fecha", async ({ app }) => {
   await app.launch(ONE_DOCUMENT);
+  const notice = app.page.locator(".toast", { hasText: "contrato.pdf tem 2 anexos." });
   await expect(notice).toBeVisible();
   await app.page.keyboard.press("Control+W");
   await expect(notice).toHaveCount(0, { timeout: 2000 });
