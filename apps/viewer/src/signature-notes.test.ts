@@ -189,6 +189,17 @@ describe("o veredito em palavras", () => {
     ]);
   });
 
+  it("a assinatura que não bate não acusa só o certificado, nem só o conteúdo", () => {
+    const one = verified({ verdict: "mismatched", level: "bad", content: "mismatched" });
+    expect(verdictNote(one).text).toBe(
+      "Assinatura inválida: ou o conteúdo mudou depois de assinado, ou ela não foi feita com o certificado que a acompanha.",
+    );
+    expect(contentNote(one)).toMatchObject({
+      level: "bad",
+      text: "Nada garante que é o que foi assinado: a assinatura não bate com ele e com o certificado que a acompanha.",
+    });
+  });
+
   it("o que não se conferiu diz por quê", () => {
     const text = (reason: SignatureCheck["reason"], kind: Signature["kind"] = "signature") => {
       const extra = { verdict: "unchecked", level: "unknown", content: "unchecked" } as const;
@@ -266,8 +277,20 @@ describe("o nome de quem assinou", () => {
       name: "Ana Lima",
       source: "Nome conferido no certificado",
     });
-    expect(declaredRows(verified({}, other))).toEqual([["Nome declarado", "Outra Pessoa"]]);
-    expect(declaredRows(verified({}, { signer: "Ana Lima" }))).toEqual([]);
+    const names = (declared: Partial<Signature>) =>
+      declaredRows(verified({}, declared)).filter(([label]) => label === "Nome declarado");
+    expect(names(other)).toEqual([["Nome declarado", "Outra Pessoa"]]);
+    expect(names({ signer: "Ana Lima" })).toEqual([]);
+  });
+
+  it("a data é sempre a declarada, e a que falta não se inventa", () => {
+    const row = (declared: Partial<Signature>) => declaredRows(verified({}, declared));
+    expect(row({ signedAt: "2026-03-02T10:15:00-03:00" })).toEqual([
+      ["Data declarada", expect.stringContaining("02/03/2026")],
+    ]);
+    expect(row({ signedAt: null })).toEqual([["Data declarada", "Não encontrada"]]);
+    expect(row({ signedAt: null, kind: "timestamp" })).toEqual([]);
+    expect(periodNote(certificate({ declaredDate: null })).text).not.toContain("data declarada");
   });
 
   it("só se diz conferido quando o Windows ou o app reconhecem o emissor", () => {

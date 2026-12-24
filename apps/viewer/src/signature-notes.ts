@@ -113,7 +113,8 @@ const VERDICTS: Record<SignatureCheck["verdict"], string> = {
   out_of_date:
     "O conteúdo assinado confere, mas há um problema com o prazo do certificado de quem assinou.",
   altered: "Assinatura inválida: o conteúdo mudou depois de assinado.",
-  mismatched: "Assinatura inválida: ela não corresponde ao certificado que a acompanha.",
+  mismatched:
+    "Assinatura inválida: ou o conteúdo mudou depois de assinado, ou ela não foi feita com o certificado que a acompanha.",
   unchecked: "Não foi possível conferir esta assinatura.",
 };
 
@@ -166,7 +167,7 @@ export function contentNote({ kind, check }: VerifiedSignature): Note {
     case "mismatched":
       return note(
         "bad",
-        "A assinatura não foi feita com o certificado que a acompanha, e não garante nada sobre o conteúdo.",
+        "Nada garante que é o que foi assinado: a assinatura não bate com ele e com o certificado que a acompanha.",
       );
     case "unchecked":
       return note(
@@ -301,9 +302,11 @@ export function declaredRows(
   signature: Signature & { check?: SignatureCheck },
 ): Array<[string, string]> {
   const { name } = signerName(signature);
+  // A falta da data se diz, para ninguém a supor. A do carimbo de tempo está nele, e não se lê.
+  const missingDate = isTimestamp(signature) ? null : "Não encontrada";
   const rows: Array<[string, string | null]> = [
     ["Nome declarado", signature.signer === name ? null : signature.signer],
-    ["Data declarada", formatIsoDate(signature.signedAt)],
+    ["Data declarada", formatIsoDate(signature.signedAt) ?? missingDate],
     ["Motivo declarado", signature.reason],
     ["Local declarado", signature.location],
   ];

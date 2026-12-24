@@ -95,6 +95,10 @@ test("o documento assinado avisa, e a conferência pedida diz o que se apurou de
   await expect(items.nth(1)).toContainText("o documento foi alterado depois desta assinatura");
   await expect(items.nth(1)).toContainText("não quer dizer que a assinatura é falsa");
   await expect(items.nth(1)).not.toContainText("Motivo");
+  const date = items.nth(1).locator("dt", { hasText: "Data declarada" });
+  await expect(date.locator("+ dd"), "a data que falta não se inventa").toHaveText(
+    "Não encontrada",
+  );
 
   await app.page.keyboard.press("Escape");
   await expect(notice).toContainText(summary);
