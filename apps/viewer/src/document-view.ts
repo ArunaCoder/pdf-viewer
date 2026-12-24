@@ -9,6 +9,7 @@ import { askPassword, showProperties } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
 import { hasText } from "./document-text";
 import { el } from "./dom";
+import { type FormArea, formArea } from "./form-isolation";
 import { formatBytes } from "./format";
 import { Gestures } from "./gestures";
 import { icon } from "./icons";
@@ -84,6 +85,7 @@ export class DocumentView {
   readonly findOptions: FindOptions;
   readonly saver: DocumentSaver;
   private readonly container: HTMLDivElement;
+  private readonly area: FormArea;
   private readonly eventBus: EventBus;
   private readonly linkService: PDFLinkService;
   private readonly search: DocumentFind;
@@ -171,12 +173,10 @@ export class DocumentView {
       { documentId: info.id, openDocument: (opened) => host.openDocument(opened) },
       () => this.setDrawer(false),
     );
+    this.area = formArea([this.container, this.loadingNote]);
     this.root = el("section", { class: "workspace", dataset: { doc: String(info.id) } }, [
       this.sidebarSlot,
-      el("div", { class: "viewer-wrap" }, [
-        this.signatureNotice.root,
-        el("div", { class: "viewer-area" }, [this.container, this.loadingNote]),
-      ]),
+      el("div", { class: "viewer-wrap" }, [this.signatureNotice.root, this.area.root]),
       this.panel.root,
     ]);
 
@@ -588,6 +588,7 @@ export class DocumentView {
     this.lifetime.abort();
     this.dismissNotice?.();
     this.root.remove();
+    this.area.destroy();
     this.fit.destroy();
     this.gestures.destroy();
     this.sidebar?.destroy();
