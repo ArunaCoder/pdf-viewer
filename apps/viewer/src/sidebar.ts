@@ -1,29 +1,40 @@
-// A barra lateral do documento: as miniaturas das páginas e o sumário do PDF, e as seções que
-// outras partes do app acrescentam em `sections`.
+// A barra lateral do documento: as miniaturas das páginas, o sumário do PDF e as ocorrências da
+// busca, e as seções que outras partes do app acrescentam em `sections`.
 
 import { el } from "./dom";
+import { FindPanel, type FindPanelHost } from "./find-panel";
 import { Outline, type OutlineHost } from "./outline";
 import type { PDFDocumentProxy } from "./pdfjs";
-import { SidebarSections } from "./sidebar-sections";
+import { MATCHES, SidebarSections } from "./sidebar-sections";
 import { sidebarResizer } from "./sidebar-width";
 import { type ThumbnailHost, ThumbnailList } from "./thumbnails";
 
-export interface SidebarHost extends ThumbnailHost, OutlineHost {}
+export interface SidebarHost extends ThumbnailHost, OutlineHost, FindPanelHost {
+  /** Outra seção ficou à vista. */
+  sectionChanged(id: string | null): void;
+}
 
 export class Sidebar {
-  readonly sections = new SidebarSections();
-  readonly root = el("aside", { class: "sidebar", attrs: { "aria-label": "Navegação" } }, [
-    this.sections.strip,
-    this.sections.panels,
-  ]);
+  readonly sections: SidebarSections;
+  readonly root: HTMLElement;
   private thumbnails: ThumbnailList | null = null;
   private outline: Outline | null = null;
+  private matches: FindPanel | null = null;
+  /** A seção que estava à vista antes de a busca começar. */
+  private beforeSearch: string | null = null;
   private labels: readonly string[] = [];
   private page = 1;
   private rotation = 0;
   private destroyed = false;
 
   constructor(pdf: PDFDocumentProxy, host: SidebarHost) {
+    this.sections = new SidebarSections(() => host.sectionChanged(this.sections.current));
+    this.root = el("aside", { class: "sidebar", attrs: { "aria-label": "Navegação" } }, [
+      this.sections.strip,
+      this.sections.panels,
+    ]);
+    this.root.append(sidebarResizer(this.root));
+    this.root.hidden = true;
     this.sections.add({
       id: "pages",
       label: "Páginas",
@@ -50,8 +61,17 @@ export class Sidebar {
         return outline;
       },
     });
-    this.root.append(sidebarResizer(this.root));
-    this.root.hidden = true;
+    this.sections.add({
+      id: MATCHES,
+      label: "Busca",
+      icon: "search",
+      create: (panel) => {
+        const matches = new FindPanel(host);
+        panel.append(matches.root);
+        this.matches = matches;
+        return matches;
+      },
+    });
     void this.openAsAsked(pdf);
   }
 
@@ -73,6 +93,7 @@ export class Sidebar {
   setLabels(labels: readonly string[]): void {
     this.labels = labels;
     this.thumbnails?.setLabels(labels);
+    this.matches?.renamePages();
   }
 
   markCurrent(page: number): void {
@@ -88,6 +109,34 @@ export class Sidebar {
   setRotation(rotation: number): void {
     this.rotation = rotation;
     this.thumbnails?.setRotation(rotation);
+  }
+
+  // ── Busca ─────────────────────────────────────────────────────────────────
+
+  /** Uma busca começou: as ocorrências tomam o lugar do que estava à vista, até ela acabar. */
+  searchStarted(): void {
+    if (this.sections.current === MATCHES) return;
+    this.beforeSearch = this.sections.current;
+    this.sections.show(MATCHES);
+  }
+
+  /** A busca foi limpa. Quem escolheu outra seção no meio dela fica onde está. */
+  searchCleared(): void {
+    if (this.beforeSearch && this.sections.current === MATCHES) {
+      this.sections.show(this.beforeSearch);
+    }
+    this.beforeSearch = null;
+  }
+
+  /** As ocorrências, ou a que está em destaque, mudaram. */
+  searchChanged(): void {
+    this.matches?.update();
+  }
+
+  /** Leva o foco à lista de ocorrências. */
+  focusMatches(): void {
+    this.sections.show(MATCHES);
+    this.matches?.focus();
   }
 
   destroy(): void {

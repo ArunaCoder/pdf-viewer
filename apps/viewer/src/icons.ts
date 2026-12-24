@@ -14,6 +14,11 @@ const ICONS = {
   "chevron-right": [{ d: "m9 18 6-6-6-6" }],
   "chevron-down": [{ d: "m6 9 6 6 6-6" }],
   "chevron-up": [{ d: "m18 15-6-6-6 6" }],
+  "list-search": [
+    { d: "M3 6h18M3 12h7M3 18h7" },
+    { circle: [16.5, 15.5, 3.5] },
+    { d: "m21 20-2-2" },
+  ],
   "expand-all": [{ d: "m7 15 5 5 5-5M7 9l5-5 5 5" }],
   "collapse-all": [{ d: "m7 20 5-5 5 5M7 4l5 5 5-5" }],
   "arrow-left": [{ d: "M19 12H5m6 6-6-6 6-6" }],

@@ -28,6 +28,16 @@ html [hidden] {
   display: none;
 }
 
+/* O que só o leitor de tela precisa dizer. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 button,
 input,
 select {

@@ -1,11 +1,14 @@
 // A barra de ferramentas: uma só, ligada à aba ativa. Ela não guarda estado do documento —
 // lê o `ViewState` da aba a cada mudança e devolve os gestos à aba.
 
+import type { FindOptions } from "./document-find";
 import type { DocumentView } from "./document-view";
 import { el } from "./dom";
+import { FIND_OPTION_NAMES, NO_TEXT_TO_SEARCH } from "./find-texts";
 import { formatZoom } from "./format";
 import { type IconName, icon } from "./icons";
 import { viewerLib } from "./pdfjs";
+import { MATCHES } from "./sidebar-sections";
 import { button, closeMenu, commandEntry, type MenuEntry, showMenu } from "./ui";
 
 export interface ToolbarActions {
@@ -25,6 +28,7 @@ export type ToolbarView = Pick<
   | "find"
   | "findOptions"
   | "focus"
+  | "focusMatches"
   | "goBack"
   | "goForward"
   | "goToLabel"
@@ -34,6 +38,7 @@ export type ToolbarView = Pick<
   | "properties"
   | "rotate"
   | "setDrawer"
+  | "setFindOption"
   | "setNightMode"
   | "setScale"
   | "setScrollMode"
@@ -41,6 +46,7 @@ export type ToolbarView = Pick<
   | "setSpreadMode"
   | "showSignatures"
   | "state"
+  | "toggleMatches"
   | "zoomIn"
   | "zoomOut"
 >;
@@ -65,6 +71,12 @@ export class Toolbar {
   private readonly searchInput: HTMLInputElement;
   private readonly searchCount = el("span", { class: "search-count" });
   private readonly searchNote = note();
+  /** O que o leitor de tela diz da busca: a contagem à vista muda a cada página procurada. */
+  private readonly searchSpoken = el("div", {
+    class: "visually-hidden",
+    attrs: { role: "status" },
+  });
+  private readonly matchesButton: HTMLButtonElement;
   private readonly searchBox: HTMLElement;
   private readonly searchButton: HTMLButtonElement;
   private readonly sidebarButton: HTMLButtonElement;
@@ -137,6 +149,13 @@ export class Toolbar {
       button({ icon: "rotate-cw", command: "rotateRight", onClick: () => this.view?.rotate(90) }),
     ];
     this.searchInput = this.searchField();
+    this.matchesButton = button({
+      icon: "list-search",
+      title: "Lista de ocorrências",
+      size: "sm",
+      attrs: { "aria-pressed": "false" },
+      onClick: () => this.view?.toggleMatches(),
+    });
     this.searchBox = el("div", { class: "search-box", attrs: { role: "search" } }, [
       icon("search", 16),
       this.searchInput,
@@ -153,6 +172,7 @@ export class Toolbar {
         size: "sm",
         onClick: () => this.findNext(false),
       }),
+      this.matchesButton,
       button({
         icon: "more",
         title: "Opções de busca",
@@ -286,6 +306,7 @@ export class Toolbar {
           this.attachmentsButton,
           this.moreButton,
         ]),
+        this.searchSpoken,
       ],
     );
     this.root.addEventListener("click", (event) => this.returnToDocument(event));
@@ -336,6 +357,9 @@ export class Toolbar {
           if (event.key === "Enter") {
             event.preventDefault();
             this.view?.find(this.searchInput.value, { again: true, previous: event.shiftKey });
+          } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            this.view?.focusMatches();
           } else if (event.key === "Escape") {
             event.preventDefault();
             this.closeSearch();
@@ -465,6 +489,7 @@ export class Toolbar {
       this.zoomButton,
       this.pageInput,
       this.searchButton,
+      this.matchesButton,
       this.sidebarButton,
       this.saveButton,
       this.printButton,
@@ -512,7 +537,10 @@ export class Toolbar {
   }
 
   private renderSearch({ state }: ToolbarView): void {
-    const { status, current, total } = state.find;
+    const { status, current, total, searching: counting } = state.find;
+    const listed = state.sidebarOpen && state.sidebarSection === MATCHES;
+    this.matchesButton.classList.toggle("active", listed);
+    this.matchesButton.setAttribute("aria-pressed", String(listed));
     const searching = this.searchInput.value.trim() !== "";
     const textless = state.hasText === false;
     const missing = searching && !textless && status === "not_found";
@@ -521,12 +549,11 @@ export class Toolbar {
     // O aviso vem antes da tentativa: quem abre a busca num PDF digitalizado já fica sabendo.
     const focused = document.activeElement === this.searchInput;
     const message =
-      textless && (searching || focused)
-        ? "Este PDF é uma imagem: não há texto para buscar."
-        : missing
-          ? "Nenhum resultado."
-          : "";
+      textless && (searching || focused) ? NO_TEXT_TO_SEARCH : missing ? "Nenhum resultado." : "";
     if (this.searchNote.textContent !== message) this.searchNote.textContent = message;
+    const settled = searching && !textless && !counting && current > 0;
+    const spoken = settled ? `Ocorrência ${current} de ${total}` : "";
+    if (this.searchSpoken.textContent !== spoken) this.searchSpoken.textContent = spoken;
   }
 
   private renderAttachments({ state }: ToolbarView): void {
@@ -601,18 +628,18 @@ export class Toolbar {
   private searchMenu(anchor: HTMLElement): void {
     const { view } = this;
     if (!view) return;
-    const toggle = (label: string, option: "caseSensitive" | "entireWord"): MenuEntry => ({
-      label,
+    const toggle = (option: keyof FindOptions): MenuEntry => ({
+      label: FIND_OPTION_NAMES[option],
       kind: "toggle",
       checked: view.findOptions[option],
-      run: () => {
-        view.findOptions[option] = !view.findOptions[option];
-        view.find(this.searchInput.value, { again: false, previous: false });
-      },
+      run: () => view.setFindOption(option, !view.findOptions[option]),
     });
     showMenu(anchor, [
-      toggle("Diferenciar maiúsculas", "caseSensitive"),
-      toggle("Palavras inteiras", "entireWord"),
+      toggle("caseSensitive"),
+      toggle("matchDiacritics"),
+      toggle("entireWord"),
+      { separator: true },
+      toggle("highlightAll"),
     ]);
   }
 

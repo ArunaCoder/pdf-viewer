@@ -44,6 +44,7 @@
   .segment.active,
   .menu-item.checked,
   .outline-item[aria-current],
+  .find-result[aria-selected="true"],
   .sidebar-resizer:focus-visible,
   .thumb.current .thumb-label,
   .attachments-button.active {
@@ -55,6 +56,16 @@
   .tab.active .tab-icon,
   .segment.active > svg {
     color: inherit;
+  }
+
+  .find-result[aria-selected="true"] .find-page {
+    color: inherit;
+  }
+
+  .find-excerpt > mark {
+    forced-color-adjust: none;
+    background: Mark;
+    color: MarkText;
   }
 
   .thumb.current .thumb-frame,

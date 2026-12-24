@@ -41,6 +41,7 @@ import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
 import { settings } from "./settings";
 import { Sidebar } from "./sidebar";
+import { MATCHES } from "./sidebar-sections";
 import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
 import { SCROLL_MODES, SPREAD_MODES } from "./view-modes";
@@ -60,6 +61,8 @@ export interface ViewState {
   scrollMode: number;
   spreadMode: number;
   sidebarOpen: boolean;
+  /** O `id` da seção que a barra lateral mostra, ou mostraria se estivesse aberta. */
+  sidebarSection: string | null;
   drawerOpen: boolean;
   nightMode: boolean;
   attachmentCount: number | null;
@@ -121,11 +124,15 @@ export class DocumentView {
       externalLinkTarget: viewerLib.LinkTarget.NONE,
     });
     this.search = new DocumentFind(this.eventBus, this.linkService, {
-      changed: () => this.host.changed(this),
+      changed: () => {
+        this.sidebar?.searchChanged();
+        this.host.changed(this);
+      },
       firstMatch: () => {
         this.setHasText(true);
         this.navigation.leave();
       },
+      searched: () => this.sidebar?.searchChanged(),
     });
     this.findOptions = this.search.options;
     const { reading } = settings();
@@ -142,6 +149,7 @@ export class DocumentView {
       scrollMode: SCROLL_MODES[reading.scrollMode],
       spreadMode: SPREAD_MODES[reading.spreadMode],
       sidebarOpen: reading.sidebar && window.innerWidth >= 1100,
+      sidebarSection: null,
       drawerOpen: false,
       nightMode: reading.nightMode,
       attachmentCount: null,
@@ -247,11 +255,20 @@ export class DocumentView {
         goToDestination: (dest) => this.linkService.goToDestination(dest as string),
         openLink: (url) => void this.openLink(url),
         heightOf: (point) => heightInArea(this.container, this.viewer, point),
+        search: this.search,
+        hasText: () => this.state.hasText,
+        pageName: (page) => labelOf(this.pageLabels, page) ?? String(page),
+        goToMatch: (index) => this.goToMatch(index),
+        sectionChanged: (id) => {
+          this.state.sidebarSection = id;
+          this.host.changed(this);
+        },
         // O visualizador solta os dados da página, se não a estiver mostrando.
         thumbnailRendered: (pageNumber, pdfPage) =>
           this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
       });
       this.sidebarSlot.append(this.sidebar.root);
+      if (this.search.state.status !== "idle") this.sidebar.searchStarted();
       this.sidebar.setOpen(this.state.sidebarOpen);
       this.host.changed(this);
       void this.loadAttachments();
@@ -292,6 +309,7 @@ export class DocumentView {
   /** O leitor de tela, que não vê a página, fica sabendo que não há texto nela. */
   private setHasText(found: boolean): void {
     this.state.hasText = found;
+    this.sidebar?.searchChanged();
     if (found) this.container.removeAttribute("aria-description");
     else {
       this.container.setAttribute(
@@ -517,11 +535,45 @@ export class DocumentView {
   }
 
   find(query: string, options: { again: boolean; previous: boolean }): void {
-    this.search.run(query, options);
+    this.withSearch(() => this.search.run(query, options));
   }
 
   clearFind(): void {
-    this.search.clear();
+    this.withSearch(() => this.search.clear());
+  }
+
+  setFindOption(name: keyof FindOptions, value: boolean): void {
+    this.search.setOption(name, value);
+  }
+
+  /** Faz `change` na busca, e a barra lateral mostra as ocorrências enquanto houver uma. */
+  private withSearch(change: () => void): void {
+    const before = this.search.state.status === "idle";
+    change();
+    const after = this.search.state.status === "idle";
+    if (after && !before) this.sidebar?.searchCleared();
+    // No documento digitalizado não há o que listar, e a barra diz isso.
+    else if (before && !after && this.state.hasText !== false) this.sidebar?.searchStarted();
+  }
+
+  private goToMatch(index: number): void {
+    const match = this.search.results.at(index);
+    if (match && match.page + 1 !== this.state.page) this.navigation.leave();
+    this.search.goTo(index);
+  }
+
+  /** Abre a barra lateral na lista de ocorrências, ou a fecha, se é a lista que está à vista. */
+  toggleMatches(): void {
+    const shown = this.state.sidebarOpen && this.state.sidebarSection === MATCHES;
+    if (!shown) this.sidebar?.sections.show(MATCHES);
+    this.setSidebar(!shown);
+  }
+
+  /** Leva o foco à lista de ocorrências, se houver alguma. */
+  focusMatches(): void {
+    if (this.search.results.total === 0) return;
+    if (!this.state.sidebarOpen) this.setSidebar(true);
+    this.sidebar?.focusMatches();
   }
 
   /** Copia o texto do documento inteiro, inclusive o das páginas ainda não desenhadas. */

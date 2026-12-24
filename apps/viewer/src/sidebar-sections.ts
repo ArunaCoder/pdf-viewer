@@ -7,6 +7,9 @@
 import { el } from "./dom";
 import { type IconName, icon } from "./icons";
 
+/** O `id` da seção das ocorrências da busca, que a barra de ferramentas também abre. */
+export const MATCHES = "matches";
+
 export interface SidebarContent {
   /** O conteúdo apareceu ou sumiu: outra seção foi escolhida, ou a barra abriu ou fechou. */
   setShown?(shown: boolean): void;
@@ -48,7 +51,8 @@ export class SidebarSections {
   private shown: Entry | null = null;
   private open = false;
 
-  constructor() {
+  /** `changed` quando outra seção fica à vista. */
+  constructor(private readonly changed: () => void = () => undefined) {
     stripCount += 1;
     this.prefix = `sidebar-${stripCount}`;
   }
@@ -108,6 +112,7 @@ export class SidebarSections {
     }
     mark(next, true);
     if (this.open) this.reveal(next);
+    this.changed();
   }
 
   /** Tira a seção da faixa ou a devolve. Se era a que estava à vista, a primeira toma o lugar. */
