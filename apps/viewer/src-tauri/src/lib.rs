@@ -61,7 +61,12 @@ pub fn run() {
         .plugin(logger::plugin())
         .plugin(navigation::guard())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        // Só o Rust abre links: o script que o plugin poria na página para isso não entra.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .setup(|app| {
             if let Err(error) = setup(app) {
                 stop(&error);

@@ -142,16 +142,28 @@ mod tests {
         );
 
         let capability: serde_json::Value = serde_json::from_str(include_str!("../../capabilities/default.json"))?;
-        let allowed: BTreeSet<String> = capability["permissions"]
+        let (commands, others): (Vec<&str>, Vec<&str>) = capability["permissions"]
             .as_array()
             .ok_or("permissions")?
             .iter()
-            .filter_map(|permission| {
-                permission
-                    .as_str()?
-                    .strip_prefix("allow-")
-                    .map(|name| name.replace('-', "_"))
-            })
+            .filter_map(serde_json::Value::as_str)
+            .partition(|permission| permission.starts_with("allow-"));
+        assert_eq!(
+            others,
+            [
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
+                "core:window:allow-set-title",
+                "core:window:allow-set-fullscreen",
+                "core:window:allow-is-fullscreen",
+                "log:allow-log",
+            ],
+            "do Tauri e dos plugins, a página só alcança o que usa"
+        );
+        let allowed: BTreeSet<String> = commands
+            .iter()
+            .filter_map(|permission| permission.strip_prefix("allow-"))
+            .map(|name| name.replace('-', "_"))
             .collect();
         let expected: BTreeSet<String> = registered.iter().map(|&name| name.to_owned()).collect();
         assert_eq!(

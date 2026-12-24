@@ -88,6 +88,8 @@ declare global {
   interface Window {
     /** Só existe nos testes: o que o webview pediu ao Rust, na ordem. */
     ipcCalls: IpcCall[];
+    /** Só existe nos testes: o que a CSP recusou. */
+    cspViolations: string[];
     /** Só existe nos testes: entrega um evento do Rust ao webview. */
     emitFromRust: (event: string, payload: unknown) => void;
     /** Só existe nos testes: o comando que falhava passa a responder. */
@@ -97,6 +99,12 @@ declare global {
 
 /** Roda dentro da página, antes do app: por isso não usa nada de fora de si. */
 function installFakeRust(setup: MockSetup): void {
+  // Como o Tauri faz com o `freezePrototype` do `tauri.conf.json`.
+  Object.freeze(Object.prototype);
+  window.cspViolations = [];
+  document.addEventListener("securitypolicyviolation", (event) => {
+    window.cspViolations.push(`${event.effectiveDirective}: ${event.blockedURI}`);
+  });
   type Callback = (message: unknown) => void;
   const callbacks = new Map<number, Callback>();
   const listeners = new Map<string, number[]>();
@@ -192,6 +200,9 @@ function installFakeRust(setup: MockSetup): void {
       listeners.set(name, [...(listeners.get(name) ?? []), Number(handler)]);
       return handler;
     },
+    "plugin:event|unlisten": () => null,
+    "plugin:log|log": () => null,
+    "plugin:window|set_title": () => null,
     "plugin:window|is_fullscreen": () => fullscreen,
     "plugin:window|set_fullscreen": ({ value }) => {
       fullscreen = value === true;
@@ -220,7 +231,10 @@ function installFakeRust(setup: MockSetup): void {
     const code = setup.failures[command];
     if (code !== undefined) throw { code, message: "simulated failure" };
     if (command in setup.responses) return setup.responses[command];
-    return handlers[command]?.(args) ?? null;
+    const handler = handlers[command];
+    // O Tauri recusa à página o que a capability não concede (`capabilities/default.json`).
+    if (!handler && command.startsWith("plugin:")) throw new Error(`${command} not allowed`);
+    return handler?.(args) ?? null;
   };
   Object.assign(window, {
     __TAURI_INTERNALS__: {
@@ -395,5 +409,7 @@ export const test = base.extend<{ app: ViewerApp }>({
     const app = new ViewerApp(page);
     await use(app);
     expect(app.errors, "o webview não pode lançar erro sem tratar").toEqual([]);
+    const violations = await page.evaluate(() => window.cspViolations ?? []);
+    expect(violations, "o app não pode depender do que a CSP recusa").toEqual([]);
   },
 });

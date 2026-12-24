@@ -232,12 +232,15 @@ async function sendToPrinter(sheets: PreparedSheet[], name: string): Promise<voi
       return sheet;
     }),
   );
-  const style = el("style", { text: css });
+  // A CSP recusa estilo escrito na página; a folha montada por script não passa por ela.
+  const style = new CSSStyleSheet();
+  style.replaceSync(css);
   // O título é o nome do trabalho na fila da impressora e o do arquivo em "Salvar como PDF".
   const title = document.title;
   const jobName = name.replace(/\.pdf$/i, "");
   document.title = jobName;
-  document.body.append(style, container);
+  document.adoptedStyleSheets.push(style);
+  document.body.append(container);
   let timer = 0;
   const hold = (): void => window.clearTimeout(timer);
   const releaseSoon = (): void => {
@@ -249,7 +252,7 @@ async function sendToPrinter(sheets: PreparedSheet[], name: string): Promise<voi
     window.removeEventListener("beforeprint", hold);
     window.removeEventListener("afterprint", releaseSoon);
     for (const image of images) URL.revokeObjectURL(image.src);
-    style.remove();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== style);
     container.remove();
     // Quem trocou de aba nesse meio-tempo já tem o título certo.
     if (document.title === jobName) document.title = title;
