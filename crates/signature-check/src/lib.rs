@@ -54,16 +54,16 @@ mod tests;
 
 use std::time::Instant;
 
-use pdf_attachments::signatures::{Coverage, Detached, Seal, Signature};
+use pdf_attachments::signatures::{Coverage, Seal, Signature};
 
 pub use algorithm::{Curve, Digest, Scheme};
 pub use anchors::Authority;
 pub use moment::Moment;
-pub use platform::{Chain, ChainRequest, ChainStatus, Platform, Roots, Unavailable};
+pub use platform::{Chain, ChainRequest, ChainStatus, Message, Platform, Roots, Unavailable};
 
 use algorithm::Key;
 use certificate::Certificate;
-use cms::Signed;
+use cms::{Covered, Signed};
 use der::Malformed;
 use system::System;
 
@@ -114,7 +114,7 @@ pub enum Verdict {
     OutOfDate,
     /// O conteúdo não é o que foi assinado.
     Altered,
-    /// A assinatura não foi feita com o certificado que a acompanha.
+    /// A assinatura não bate com o conteúdo e o certificado que a acompanha.
     Mismatched,
     /// Não deu para conferir.
     Unchecked,
@@ -153,7 +153,9 @@ pub enum Content {
     Intact,
     /// Não é.
     Altered,
-    /// A assinatura não bate com o certificado, e dela não se conclui nada.
+    /// A assinatura não bate, e dela não se conclui nada. Com atributos assinados, ela não é do
+    /// certificado que a acompanha; sem eles a conta é uma só, e tanto pode ser isso como o
+    /// conteúdo ter mudado.
     Mismatched,
     /// Não se sabe.
     Unchecked(Reason),
@@ -376,7 +378,7 @@ fn examine(
         Ok(signed) => signed,
         Err(reason) => return (Content::Unchecked(reason), None),
     };
-    let content = match compare(bytes, seal, &signed, platform, clock) {
+    let content = match compare(&seal.signed(bytes), &signed, platform, clock.deadline) {
         Ok(content) => content,
         Err(reason) => return (Content::Unchecked(reason), None),
     };
@@ -388,22 +390,32 @@ fn examine(
     (content, certificate)
 }
 
-/// Refaz as duas contas: a do resumo do arquivo e a da assinatura sobre ele.
+/// Refaz as duas contas: a do resumo de `content`, os trechos assinados, e a da assinatura.
 fn compare(
-    bytes: &[u8],
-    seal: &Detached,
+    content: &[&[u8]],
     signed: &Signed<'_>,
     platform: &impl Platform,
-    clock: Clock,
+    deadline: Instant,
 ) -> Result<Content, Reason> {
+    if !signed.covered.fits(content) {
+        return Err(Reason::Malformed);
+    }
     let key = signed.signer.key()?;
     let scheme = Scheme::of(signed.algorithm, signed.digest, key)?;
     let signature = scheme.plain_signature(signed.signature, key)?;
-    let digest = signed.digest.compute(&seal.signed(bytes), clock.deadline)?;
-    if !platform.verifies(scheme, signed.signer.key.raw, &signed.message, &signature)? {
+    let digest = signed.digest.compute(content, deadline)?;
+    let (message, declared_digest) = match &signed.covered {
+        Covered::Attributes {
+            message,
+            declared_digest,
+        } => (Message::Whole(message), *declared_digest),
+        // O resumo que se assinou é o do próprio conteúdo: não há outro com que compará-lo.
+        Covered::Content => (Message::Digest(&digest), &digest[..]),
+    };
+    if !platform.verifies(scheme, signed.signer.key.raw, message, &signature)? {
         return Ok(Content::Mismatched);
     }
-    Ok(if digest == signed.declared_digest {
+    Ok(if digest == declared_digest {
         Content::Intact
     } else {
         Content::Altered

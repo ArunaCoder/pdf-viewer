@@ -25,7 +25,7 @@ use windows_collections::IIterable;
 
 use crate::algorithm::{Curve, Digest, Scheme};
 use crate::moment::Moment;
-use crate::platform::{Chain, ChainRequest, ChainStatus, Platform, Roots, Unavailable};
+use crate::platform::{Chain, ChainRequest, ChainStatus, Message, Platform, Roots, Unavailable};
 
 /// De 1601, onde o Windows começa a contar, até 1970, em segundos.
 const SECONDS_FROM_1601: i64 = 11_644_473_600;
@@ -46,15 +46,23 @@ pub struct Windows {
 }
 
 impl Platform for Windows {
-    fn verifies(&self, scheme: Scheme, key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, Unavailable> {
+    fn verifies(
+        &self,
+        scheme: Scheme,
+        key: &[u8],
+        message: Message<'_>,
+        signature: &[u8],
+    ) -> Result<bool, Unavailable> {
         let provider = AsymmetricKeyAlgorithmProvider::OpenAlgorithm(&algorithm_name(scheme)?)?;
         let key = provider
             .ImportPublicKeyWithBlobType(&buffer(key)?, CryptographicPublicKeyBlobType::X509SubjectPublicKeyInfo)?;
-        Ok(CryptographicEngine::VerifySignature(
-            &key,
-            &buffer(message)?,
-            &buffer(signature)?,
-        )?)
+        let signature = buffer(signature)?;
+        Ok(match message {
+            Message::Whole(message) => CryptographicEngine::VerifySignature(&key, &buffer(message)?, &signature),
+            Message::Digest(digest) => {
+                CryptographicEngine::VerifySignatureWithHashInput(&key, &buffer(digest)?, &signature)
+            }
+        }?)
     }
 
     fn chain(&self, request: ChainRequest<'_>) -> Result<Chain, Unavailable> {

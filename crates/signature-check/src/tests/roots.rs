@@ -66,10 +66,10 @@ fn fingerprint(certificate: &[u8]) -> Result<String, std::fmt::Error> {
 /// Se `issuer` assinou `certificate`, com RSA e SHA-512.
 fn is_issued_by(certificate: &Certificate<'_>, issuer: &Certificate<'_>) -> Result<bool, Malformed> {
     let mut parts = Reader::new(certificate.raw).read(SEQUENCE)?.inside();
-    let message = parts.read(SEQUENCE)?.raw;
+    let hash = Digest::Sha512.compute_short(parts.read(SEQUENCE)?.raw);
     parts.read(SEQUENCE)?;
     let signature = parts.read(BIT_STRING)?.content.get(1..).ok_or(Malformed)?;
-    Ok(certificate.issuer.raw == issuer.subject.raw && verifies(Digest::Sha512, issuer.key.raw, message, signature)?)
+    Ok(certificate.issuer.raw == issuer.subject.raw && verifies(Digest::Sha512, issuer.key.raw, &hash, signature)?)
 }
 
 #[test]

@@ -11,12 +11,13 @@ use crate::moment::Moment;
 /// Nenhuma das duas pode usar a rede: o app não a acessa por conta própria.
 pub trait Platform {
     /// Se `signature` é a assinatura de `message` com a chave pública `key`
-    /// (`SubjectPublicKeyInfo`).
+    /// (`SubjectPublicKeyInfo`). O resumo é o de `scheme`.
     ///
     /// # Errors
     ///
     /// [`Unavailable`] quando a conta não foi feita, o que não é o mesmo que "não bate".
-    fn verifies(&self, scheme: Scheme, key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, Unavailable>;
+    fn verifies(&self, scheme: Scheme, key: &[u8], message: Message<'_>, signature: &[u8])
+    -> Result<bool, Unavailable>;
 
     /// A cadeia do certificado de `request` até uma das raízes que ele aceita.
     ///
@@ -24,6 +25,15 @@ pub trait Platform {
     ///
     /// [`Unavailable`] quando ela não foi montada, ou não no prazo.
     fn chain(&self, request: ChainRequest<'_>) -> Result<Chain, Unavailable>;
+}
+
+/// O que uma assinatura assina, na forma em que se tem à mão.
+#[derive(Debug, Clone, Copy)]
+pub enum Message<'a> {
+    /// Os bytes.
+    Whole(&'a [u8]),
+    /// O resumo deles: um documento inteiro não se copia para isto.
+    Digest(&'a [u8]),
 }
 
 /// O pedido de uma cadeia de certificados.

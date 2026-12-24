@@ -9,7 +9,7 @@ use crate::algorithm::{Digest, Scheme};
 use crate::certificate::Certificate;
 use crate::der::{BIT_STRING, INTEGER, Malformed, Reader, SEQUENCE};
 use crate::moment::Moment;
-use crate::platform::{Chain, ChainRequest, ChainStatus, Platform, Roots, Unavailable};
+use crate::platform::{Chain, ChainRequest, ChainStatus, Message, Platform, Roots, Unavailable};
 
 /// O que se responde da cadeia, para cada uso.
 pub type Answers = fn(&str) -> ChainStatus;
@@ -57,12 +57,12 @@ impl Book {
         Self::new(|_| ChainStatus::Trusted)
     }
 
-    fn is_signed(&self, digest: Digest, key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, Malformed> {
-        let question = [key, message, signature].map(<[u8]>::to_vec);
+    fn is_signed(&self, digest: Digest, key: &[u8], hash: &[u8], signature: &[u8]) -> Result<bool, Malformed> {
+        let question = [key, hash, signature].map(<[u8]>::to_vec);
         if let Some(&answer) = self.known.borrow().get(&question) {
             return Ok(answer);
         }
-        let answer = verifies(digest, key, message, signature)?;
+        let answer = verifies(digest, key, hash, signature)?;
         self.known.borrow_mut().insert(question, answer);
         Ok(answer)
     }
@@ -88,11 +88,11 @@ impl Book {
                 return Ok((links, Some(ChainStatus::Unknown)));
             };
             let mut parts = Reader::new(link.raw).read(SEQUENCE)?.inside();
-            let message = parts.read(SEQUENCE)?.raw;
+            let hash = Digest::Sha256.compute_short(parts.read(SEQUENCE)?.raw);
             parts.read(SEQUENCE)?;
             let signature = parts.read(BIT_STRING)?.content.get(1..).ok_or(Malformed)?;
             // Os certificados de teste usam o SHA-256, menos o que é antigo de propósito.
-            if !link.signed_with.is_broken() && !self.is_signed(Digest::Sha256, issuer.key.raw, message, signature)? {
+            if !link.signed_with.is_broken() && !self.is_signed(Digest::Sha256, issuer.key.raw, &hash, signature)? {
                 return Ok((links, Some(ChainStatus::Broken)));
             }
             links.push(issuer.raw.to_vec());
@@ -104,12 +104,22 @@ impl Book {
 }
 
 impl Platform for Book {
-    fn verifies(&self, scheme: Scheme, key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, Unavailable> {
+    fn verifies(
+        &self,
+        scheme: Scheme,
+        key: &[u8],
+        message: Message<'_>,
+        signature: &[u8],
+    ) -> Result<bool, Unavailable> {
         self.schemes.borrow_mut().push((scheme, signature.len()));
         let Scheme::RsaPkcs1(digest) = scheme else {
             return Err(Unavailable::Failed("the book only has RSA".to_owned()));
         };
-        self.is_signed(digest, key, message, signature)
+        let hash = match message {
+            Message::Whole(message) => digest.compute_short(message),
+            Message::Digest(hash) => hash.to_vec(),
+        };
+        self.is_signed(digest, key, &hash, signature)
             .map_err(|Malformed| Unavailable::Failed("not an RSA key".to_owned()))
     }
 
@@ -138,15 +148,14 @@ impl Platform for Book {
     }
 }
 
-/// RSASSA-PKCS1-v1_5 (RFC 8017 §8.2.2).
-pub fn verifies(digest: Digest, key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, Malformed> {
+/// RSASSA-PKCS1-v1_5 (RFC 8017 §8.2.2), a partir do resumo da mensagem.
+pub fn verifies(digest: Digest, key: &[u8], hash: &[u8], signature: &[u8]) -> Result<bool, Malformed> {
     let mut info = Reader::new(key).read(SEQUENCE)?.inside();
     info.read(SEQUENCE)?;
     let key = info.read(BIT_STRING)?.content.strip_prefix(&[0]).ok_or(Malformed)?;
     let mut numbers = Reader::new(key).read(SEQUENCE)?.inside();
     let (modulus, exponent) = (numbers.read(INTEGER)?.content, numbers.read(INTEGER)?.content);
 
-    let hash = digest.compute_short(message);
     let (method, length) = match digest {
         Digest::Sha256 => (1, 32),
         Digest::Sha384 => (2, 48),
@@ -156,7 +165,7 @@ pub fn verifies(digest: Digest, key: &[u8], message: &[u8], signature: &[u8]) ->
         &[0x30, 17 + length, 0x30, 0x0D, 0x06, 0x09][..],
         &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, method, 0x05, 0x00],
         &[0x04, length],
-        &hash,
+        hash,
     ]
     .concat();
     let padding = vec![0xFF; signature.len() - info.len() - 3];

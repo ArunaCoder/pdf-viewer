@@ -8,10 +8,14 @@ use std::net::TcpListener;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use pdf_attachments::signatures::Profile;
+
 use super::{NOW, TestResult, check_one, checks, replace, sample, summary, value, with_addition, with_value};
+use crate::algorithm::Scheme;
 use crate::anchors::{HELPERS, ROOTS};
 use crate::certificate::Certificate;
-use crate::platform::{Chain, ChainRequest, ChainStatus, Platform, Roots, Unavailable};
+use crate::cms::{self, Covered};
+use crate::platform::{Chain, ChainRequest, ChainStatus, Message, Platform, Roots, Unavailable};
 use crate::windows::Windows;
 use crate::{Content, DeclaredDate, Moment, Period, System, Trust, Verdict};
 
@@ -66,6 +70,50 @@ fn every_method_is_checked_and_a_change_is_seen() -> TestResult {
             "{name}"
         );
     }
+    Ok(())
+}
+
+/// O documento inteiro chega à conta já resumido, e a resposta tem de ser a mesma.
+#[test]
+fn the_digest_of_the_message_gives_the_same_answer_as_the_message() -> TestResult {
+    for name in [
+        "pkcs7-rsa.pdf",
+        "cades-rsa.pdf",
+        "pkcs7-pss.pdf",
+        "cades-p256.pdf",
+        "cades-p384.pdf",
+        "cades-p521.pdf",
+    ] {
+        let value = value(&sample(name)?)?;
+        let signed = cms::read(&value, Profile::Pkcs7).map_err(|reason| format!("{reason:?}"))?;
+        let Covered::Attributes { message, .. } = &signed.covered else {
+            return Err("os atributos".into());
+        };
+        let key = signed.signer.key().map_err(|reason| format!("{reason:?}"))?;
+        let scheme = Scheme::of(signed.algorithm, signed.digest, key).map_err(|reason| format!("{reason:?}"))?;
+        let signature = scheme
+            .plain_signature(signed.signature, key)
+            .map_err(|reason| format!("{reason:?}"))?;
+        let mut digest = signed.digest.compute_short(message);
+        for expected in [true, false] {
+            let answer = windows()?.verifies(scheme, signed.signer.key.raw, Message::Digest(&digest), &signature)?;
+            assert_eq!(answer, expected, "{name}");
+            digest[0] ^= 1;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_signature_without_attributes_is_of_the_document_itself() -> TestResult {
+    let whole = sample("no-attributes.pdf")?;
+    let certificate = Some(("Ana Lima", Trust::Trusted));
+    let check = check_one(&whole, &windows()?)?;
+    assert_eq!(summary(&check), (Verdict::Valid, Content::Intact, certificate));
+
+    let changed = replace(&whole, b"favoravel", b"contrario")?;
+    let check = check_one(&changed, &windows()?)?;
+    assert_eq!(summary(&check), (Verdict::Mismatched, Content::Mismatched, None));
     Ok(())
 }
 
@@ -205,8 +253,7 @@ fn only_our_roots_are_accepted_as_ours() -> TestResult {
         assert!(chain_to(foreign, &[], &[], NOW).is_err());
     }
     let signed = value(&sample("pkcs7-rsa.pdf")?)?;
-    let signed = crate::cms::read(&signed, pdf_attachments::signatures::Profile::Pkcs7)
-        .map_err(|reason| format!("{reason:?}"))?;
+    let signed = cms::read(&signed, Profile::Pkcs7).map_err(|reason| format!("{reason:?}"))?;
     let chain = chain_to(signed.signer.raw, &signed.others, &ROOTS, NOW)?;
     assert_eq!(chain.status, ChainStatus::Unknown);
     Ok(())
@@ -244,8 +291,7 @@ fn nothing_is_fetched_from_the_network() -> TestResult {
     assert!(!was_called(Duration::from_secs(3))?, "a conferência usou a rede");
 
     let signed = value(&bytes)?;
-    let signed = crate::cms::read(&signed, pdf_attachments::signatures::Profile::Pkcs7)
-        .map_err(|reason| format!("{reason:?}"))?;
+    let signed = cms::read(&signed, Profile::Pkcs7).map_err(|reason| format!("{reason:?}"))?;
     let online = Windows {
         is_online: true,
         ..Windows::default()

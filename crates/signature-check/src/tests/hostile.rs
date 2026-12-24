@@ -10,7 +10,7 @@ const ANA: Option<(&str, Trust)> = Some(("Ana Lima", Trust::Trusted));
 const STEP: usize = 23;
 
 /// Um elemento ASN.1 com o conteúdo de até 65 535 bytes.
-fn element(tag: u8, content: &[u8]) -> Vec<u8> {
+pub fn element(tag: u8, content: &[u8]) -> Vec<u8> {
     let length = u16::try_from(content.len()).unwrap_or(u16::MAX).to_be_bytes();
     let header = match length {
         [0, short] if short < 0x80 => vec![tag, short],
@@ -21,14 +21,14 @@ fn element(tag: u8, content: &[u8]) -> Vec<u8> {
 }
 
 /// O que há dentro do `SignedData` de um CMS.
-fn signed_data(value: &[u8]) -> Vec<u8> {
+pub fn signed_data(value: &[u8]) -> Vec<u8> {
     // Três embrulhos de quatro bytes de cabeçalho, e o identificador de onze.
     value[4 + 11 + 4 + 4..].to_vec()
 }
 
-const SIGNED_DATA: [u8; 11] = [0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x02];
+pub const SIGNED_DATA: [u8; 11] = [0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x02];
 
-fn message(signed_data: &[u8]) -> Vec<u8> {
+pub fn message(signed_data: &[u8]) -> Vec<u8> {
     let inner = element(0xA0, &element(0x30, signed_data));
     element(0x30, &[&SIGNED_DATA[..], &inner].concat())
 }
@@ -135,7 +135,7 @@ fn the_certificate_is_the_one_the_signer_names() -> TestResult {
 #[test]
 fn no_single_change_makes_the_answer_a_different_valid_one() -> TestResult {
     let book = Book::trusting()?;
-    for name in ["pkcs7-rsa.pdf", "cades-rsa.pdf"] {
+    for name in ["pkcs7-rsa.pdf", "cades-rsa.pdf", "no-attributes.pdf"] {
         let whole = sample(name)?;
         let hole = value_range(&whole)?;
         let used = hole.start + value(&whole)?.len() * 2;

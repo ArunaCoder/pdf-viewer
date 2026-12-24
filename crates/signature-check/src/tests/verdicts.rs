@@ -17,7 +17,7 @@ const ANA: Option<(&str, Trust)> = Some(("Ana Lima", Trust::Trusted));
 
 #[test]
 fn a_whole_document_with_a_trusted_certificate_is_valid() -> TestResult {
-    for name in ["pkcs7-rsa.pdf", "cades-rsa.pdf", "key-id.pdf"] {
+    for name in ["pkcs7-rsa.pdf", "cades-rsa.pdf", "key-id.pdf", "no-attributes.pdf"] {
         let check = check_one(&sample(name)?, &Book::trusting()?)?;
         assert_eq!(summary(&check), (Verdict::Valid, Content::Intact, ANA), "{name}");
         assert_eq!(check.changes, Changes::None);
@@ -95,7 +95,6 @@ fn what_cannot_be_checked_says_why() -> TestResult {
         ("md5.pdf", Reason::WeakAlgorithm),
         ("short-key.pdf", Reason::WeakAlgorithm),
         ("two-signers.pdf", Reason::Malformed),
-        ("no-attributes.pdf", Reason::Malformed),
         ("embedded.pdf", Reason::Malformed),
         ("no-certificate.pdf", Reason::NoCertificate),
     ] {

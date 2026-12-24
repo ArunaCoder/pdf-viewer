@@ -6,9 +6,11 @@
 //! - **um signatário**, nem mais nem menos (ISO 32000-1 §12.8.3.3.1): com dois, "quem assinou"
 //!   não tem uma resposta;
 //! - **sem conteúdo embutido**: o que se assina é o arquivo, e não uma cópia de outra coisa;
-//! - **com atributos assinados**, os que dizem o tipo do conteúdo e o resumo dele, uma vez cada.
-//!   Sem eles o CMS assina o arquivo direto, e a mesma assinatura serviria para dois conteúdos
-//!   diferentes (RFC 5652 §5.4 e a nota de segurança);
+//! - **atributos assinados completos**: os que dizem o tipo do conteúdo e o resumo dele, uma vez
+//!   cada;
+//! - **sem atributos, só onde o formato os dispensa** ([`Profile::Pkcs7`]). A chave assina então
+//!   o conteúdo direto, e nada no que ela assina diz qual das duas formas usou: quem as separa é
+//!   [`Covered::fits`];
 //! - **sem sobra** depois da mensagem, a não ser os zeros com que se completa o lugar dela.
 
 use pdf_attachments::signatures::Profile;
@@ -26,6 +28,9 @@ const MESSAGE_DIGEST: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 
 const SIGNING_CERTIFICATE: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x10, 0x02, 0x0C];
 const SIGNING_CERTIFICATE_V2: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x10, 0x02, 0x2F];
 
+/// O começo de um PDF (ISO 32000-1 §7.5.2).
+const PDF_HEADER: &[u8] = b"%PDF-";
+
 /// O teto de certificados que se leem de uma assinatura. A cadeia tem três ou quatro.
 const MAX_CERTIFICATES: usize = 64;
 
@@ -41,14 +46,43 @@ pub struct Signed<'a> {
     pub others: Vec<&'a [u8]>,
     /// O método do resumo do conteúdo.
     pub digest: Digest,
-    /// O resumo do conteúdo, como o signatário o declarou.
-    pub declared_digest: &'a [u8],
     /// O método da assinatura.
     pub algorithm: Algorithm<'a>,
-    /// O que a chave do signatário assina: os atributos.
-    pub message: Vec<u8>,
+    /// O que a chave do signatário assina.
+    pub covered: Covered<'a>,
     /// A assinatura.
     pub signature: &'a [u8],
+}
+
+/// O que a chave do signatário assina (RFC 5652 §5.4).
+#[derive(Debug)]
+pub enum Covered<'a> {
+    /// Os atributos, que por sua vez trazem o resumo do conteúdo.
+    Attributes {
+        /// Eles, na forma em que se assinam.
+        message: Vec<u8>,
+        /// O resumo do conteúdo, como o signatário o declarou.
+        declared_digest: &'a [u8],
+    },
+    /// O próprio conteúdo: a mensagem não traz atributos.
+    Content,
+}
+
+impl Covered<'_> {
+    /// Se `content` é um conteúdo que esta forma pode assinar.
+    ///
+    /// Sem atributos, só o que começa por `%PDF-`. É o que basta para uma assinatura feita numa
+    /// forma nunca valer na outra: os atributos se assinam sempre em DER, como um `SET`, cujo
+    /// primeiro byte é `0x31`; o conteúdo aceito sem eles começa sempre por `0x25`, o `%`.
+    /// Nenhuma sequência de bytes é as duas coisas, e a assinatura prova uma sequência só.
+    ///
+    /// Com atributos não há o que exigir do conteúdo: o que se assina é o `SET`.
+    pub fn fits(&self, content: &[&[u8]]) -> bool {
+        match self {
+            Self::Attributes { .. } => true,
+            Self::Content => content.first().is_some_and(|start| start.starts_with(PDF_HEADER)),
+        }
+    }
 }
 
 /// Lê o CMS de `value`, que segue as regras de `profile`.
@@ -92,7 +126,7 @@ fn read_signer<'a>(
     fields.read(INTEGER)?;
     let id = fields.any()?;
     let digest = Algorithm::read(fields)?;
-    let attributes = fields.optional(context(0))?.ok_or(Reason::Malformed)?;
+    let attributes = fields.optional(context(0))?;
     let algorithm = Algorithm::read(fields)?;
     let signature = fields.read(OCTET_STRING)?.content;
     // Os atributos sem assinatura, como o carimbo de tempo: ninguém responde por eles aqui.
@@ -101,18 +135,28 @@ fn read_signer<'a>(
 
     let (signer, others) = find_signer(id, certificates)?;
     let digest = Digest::of(digest)?;
-    let attributes = Attributes::read(attributes)?;
-    if attributes.declared_digest.len() != digest.size() {
-        return Err(Reason::Malformed);
-    }
-    attributes.check_certificate(&signer, profile)?;
+    let covered = match (attributes, profile) {
+        (Some(attributes), _) => {
+            let attributes = Attributes::read(attributes)?;
+            if attributes.declared_digest.len() != digest.size() {
+                return Err(Reason::Malformed);
+            }
+            attributes.check_certificate(&signer, profile)?;
+            Covered::Attributes {
+                message: attributes.message,
+                declared_digest: attributes.declared_digest,
+            }
+        }
+        (None, Profile::Pkcs7) => Covered::Content,
+        // O certificado de quem assina é um dos atributos, e este perfil obriga a dizê-lo.
+        (None, Profile::Cades) => return Err(Reason::Malformed),
+    };
     Ok(Signed {
         signer,
         others,
         digest,
-        declared_digest: attributes.declared_digest,
         algorithm,
-        message: attributes.message,
+        covered,
         signature,
     })
 }
