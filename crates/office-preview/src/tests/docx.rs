@@ -81,7 +81,7 @@ fn styles_combine_as_the_editor_combines_them() -> TestResult {
         <w:style w:type="paragraph" w:styleId="A"><w:basedOn w:val="B"/><w:rPr><w:u w:val="single"/></w:rPr></w:style>
         <w:style w:type="paragraph" w:styleId="B"><w:basedOn w:val="A"/><w:rPr><w:strike/></w:rPr></w:style>"#;
     let run = |props: &str| format!("<w:r><w:rPr>{props}</w:rPr><w:t>x</w:t></w:r>");
-    let paragraph = |style: &str, run: String| format!(r#"<w:p><w:pPr>{style}</w:pPr>{run}</w:p>"#);
+    let paragraph = |style: &str, run: String| format!("<w:p><w:pPr>{style}</w:pPr>{run}</w:p>");
     let body = [
         paragraph("", run("")),
         paragraph(r#"<w:pStyle w:val="Forte"/>"#, run("")),
@@ -159,10 +159,10 @@ fn content_controls_and_wrappers_never_hide_their_text() -> TestResult {
         )
     };
     let body = format!(
-        r#"<w:sdt><w:sdtPr/><w:sdtContent>{}</w:sdtContent></w:sdt>
+        "<w:sdt><w:sdtPr/><w:sdtContent>{}</w:sdtContent></w:sdt>
         <w:customXml><w:p><w:smartTag><w:r><w:t>João </w:t></w:r></w:smartTag><w:sdt><w:sdtContent><w:r><w:t>Pessoa</w:t></w:r></w:sdtContent></w:sdt><w:hyperlink><w:r><w:t> (link)</w:t></w:r></w:hyperlink></w:p></w:customXml>
         <w:tbl>{}{}</w:tbl>
-        <futuro:bloco>{}</futuro:bloco>"#,
+        <futuro:bloco>{}</futuro:bloco>",
         word_paragraph("", "controle de bloco"),
         row("linha 1"),
         row("linha 2"),

@@ -72,13 +72,14 @@ fn docx_part(root: &str, content: &str) -> String {
 /// Um `.docx` com as partes citadas do documento: `(tipo da relação, raiz, conteúdo)`. A
 /// parte de tipo `styles` fica em `word/styles.xml` e tem o `r:id` `styles`.
 fn docx_with(body: &str, parts: &[(&str, &str, &str)]) -> Result<Vec<u8>, Box<dyn Error>> {
-    let rels: String = parts
+    let rels = parts
         .iter()
         .map(|(kind, ..)| {
             let name = kind.trim_end_matches(char::is_numeric);
             format!(r#"<Relationship Id="{kind}" Type="{REL}/{name}" Target="{kind}.xml"/>"#)
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
     let files: Vec<(String, String)> = parts
         .iter()
         .map(|(kind, root, content)| (format!("word/{kind}.xml"), docx_part(root, content)))

@@ -51,7 +51,7 @@ struct ListContext {
     index: usize,
     style: Option<Rc<str>>,
     level: usize,
-    /// Se ela continua a contagem de antes, em vez de começar.
+    /// Se o próximo item continua a contagem de antes, em vez de começar.
     is_continued: bool,
 }
 
@@ -259,7 +259,7 @@ impl<'s, 'a, 'd, 'i> Reader<'s, 'a, 'd, 'i> {
             return;
         }
         let own_style = attr(list, "style-name").map(Rc::from);
-        let context = if let Some(parent) = parent {
+        let mut context = if let Some(parent) = parent {
             let level = parent.level + 1;
             let is_continued = parent.is_continued || attr(list, "continue-numbering") == Some("true");
             if !is_continued && let Some(counts) = self.lists.counts(parent.index) {
@@ -280,40 +280,31 @@ impl<'s, 'a, 'd, 'i> Reader<'s, 'a, 'd, 'i> {
                 is_continued: opened.is_continued,
             }
         };
-        let mut is_first = true;
         for item in elements(list) {
-            if is(item, "list-item") || is(item, "list-header") {
-                self.list_item(item, &context, is_first, at.deeper(), out);
-                is_first &= is(item, "list-header");
+            let is_item = is(item, "list-item");
+            if is_item || is(item, "list-header") {
+                self.list_item(item, &context, at.deeper(), out);
             }
+            // Só o primeiro item retoma a contagem de outra lista.
+            context.is_continued &= !is_item;
         }
     }
 
-    fn list_item(
-        &mut self,
-        item: Node<'d, 'i>,
-        context: &ListContext,
-        is_first: bool,
-        at: Place,
-        out: &mut Vec<Block>,
-    ) {
+    fn list_item(&mut self, item: Node<'d, 'i>, context: &ListContext, at: Place, out: &mut Vec<Block>) {
         let style = attr(item, "style-override")
             .map(Rc::from)
             .or_else(|| context.style.clone());
         let is_header = is(item, "list-header");
-        let mut content = elements(item).filter(|node| !is(*node, "number") && !is(*node, "soft-page-break"));
-        let is_numbered = !is_header && content.next().is_some_and(|node| is_paragraph(&node));
-        // Um item sem texto próprio, só com a lista de dentro. É como o editor retoma uma
-        // lista já num nível fundo; em outro lugar, a norma conta o item e o editor não.
-        let resumes = context.is_continued && is_first;
+        let first = elements(item).find(|node| !is(*node, "number") && !is(*node, "soft-page-break"));
+        let is_numbered = !is_header && first.is_some_and(|node| is_paragraph(&node));
         if !is_numbered && !is_header {
-            self.skip_item(context, style.as_deref(), resumes);
+            self.skip_item(context, style.as_deref());
         }
         let inner = ListContext {
             index: context.index,
             style: context.style.clone(),
             level: context.level,
-            is_continued: !is_numbered && resumes,
+            is_continued: !is_numbered && context.is_continued,
         };
         let mut numbering = if is_numbered {
             Numbering::Item(ListItem {
@@ -340,15 +331,16 @@ impl<'s, 'a, 'd, 'i> Reader<'s, 'a, 'd, 'i> {
         }
     }
 
-    /// Passa por um item sem número próprio.
-    fn skip_item(&mut self, context: &ListContext, style: Option<&str>, resumes: bool) {
+    /// Passa por um item sem texto próprio, só com a lista de dentro. É como o editor retoma
+    /// uma lista já num nível fundo; em outro lugar, a norma conta o item e o editor não.
+    fn skip_item(&mut self, context: &ListContext, style: Option<&str>) {
         let style = style.and_then(|style| self.styles.list(style));
         let Some(counts) = self.lists.counts(context.index) else {
             return;
         };
         let is_new = !counts.has_started(context.level);
         counts.imply_above(style, context.level + 1);
-        if !is_new && !resumes {
+        if !is_new && !context.is_continued {
             counts.blur(context.level);
         }
     }
@@ -393,7 +385,7 @@ impl<'s, 'a, 'd, 'i> Reader<'s, 'a, 'd, 'i> {
             return;
         }
         let master = master.filter(|name| !name.is_empty());
-        self.uses_default_master.get_or_insert(master.is_none());
+        self.uses_default_master.get_or_insert_with(|| master.is_none());
         if self.masters.len() < MAX_MASTERS
             && let Some(master) = master.filter(|name| !self.masters.contains(name))
         {

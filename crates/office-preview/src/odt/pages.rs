@@ -57,10 +57,8 @@ impl<'d, 'i> MasterPages<'d, 'i> {
         uses_default: bool,
         requested: &[Rc<str>],
     ) -> Vec<(PageScope, Node<'d, 'i>)> {
-        let default = match self.pages.contains_key(DEFAULT_MASTER) {
-            true => Some(DEFAULT_MASTER),
-            false => self.first,
-        };
+        let has_default = self.pages.contains_key(DEFAULT_MASTER);
+        let default = if has_default { Some(DEFAULT_MASTER) } else { self.first };
         let start = default
             .into_iter()
             .filter(|_| uses_default)

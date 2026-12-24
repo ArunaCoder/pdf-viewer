@@ -206,10 +206,8 @@ impl Sink {
         }
         let mut written = String::new();
         for c in text.chars() {
-            let symbol = match font {
-                Some(font) => font.symbol(c),
-                None => Some(c).filter(|c| !is_private(*c)),
-            };
+            let as_text = Some(c).filter(|c| !is_private(*c));
+            let symbol = font.map_or(as_text, |font| font.symbol(c));
             if let Some(symbol) = symbol {
                 written.push(symbol);
             } else {

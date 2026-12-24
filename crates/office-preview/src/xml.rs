@@ -221,14 +221,14 @@ mod tests {
             max_xml_work: 30_000,
             ..Limits::default()
         };
-        let attributes: String = (0..200).map(|n| format!(" a{n}=''")).collect();
+        let attributes = (0..200).map(|n| format!(" a{n}=''")).collect::<Vec<_>>().concat();
         assert!(measure("<a b='1' c='2'/>", &limits).is_ok());
         assert!(
             measure(&format!("<a{attributes}/>"), &limits).is_err(),
             "200 x 200 pares"
         );
 
-        let declared: String = (0..60).map(|n| format!(" xmlns:n{n}='u'")).collect();
+        let declared = (0..60).map(|n| format!(" xmlns:n{n}='u'")).collect::<Vec<_>>().concat();
         let children = "<b xmlns:x='u'/>".repeat(20);
         assert!(
             measure(&format!("<a{declared}/>{children}"), &limits).is_ok(),

@@ -185,18 +185,16 @@ impl Numbering {
         if let Some(level) = own.level {
             return (level, true);
         }
-        let inherited = style.level;
+        let inherited = style.level.unwrap_or(0);
         if own.num_id.is_some() {
-            return (0, inherited.unwrap_or(0) == 0);
+            return (0, inherited == 0);
         }
         let linked = [style_id, style.numbered_by.as_deref()]
             .into_iter()
             .flatten()
             .find_map(|id| self.level_of_style(style.num_id.as_deref()?, id));
-        match linked {
-            Some(linked) => (linked, inherited.unwrap_or(0) == linked),
-            None => (inherited.unwrap_or(0), true),
-        }
+        let level = linked.unwrap_or(inherited);
+        (level, level == inherited)
     }
 
     fn level_of_style(&self, num_id: &str, style: &str) -> Option<u8> {

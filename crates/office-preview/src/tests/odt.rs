@@ -75,11 +75,11 @@ fn character_formatting_is_resolved() -> TestResult {
 
 #[test]
 fn boxes_shapes_and_groups_show_their_text() -> TestResult {
-    let body = r#"
+    let body = "
         <text:p>âncora<draw:frame><draw:text-box><text:p>caixa</text:p></draw:text-box></draw:frame></text:p>
         <text:p><draw:g><svg:title>título do grupo</svg:title><draw:custom-shape><text:p>forma</text:p><draw:enhanced-geometry/></draw:custom-shape><draw:line/></draw:g></text:p>
         <draw:frame><draw:text-box><text:p>na página</text:p></draw:text-box></draw:frame>
-        <draw:rect/>"#;
+        <draw:rect/>";
     let preview = preview(&odt("", body, &[])?)?;
     assert_eq!(
         lines(&preview.blocks),

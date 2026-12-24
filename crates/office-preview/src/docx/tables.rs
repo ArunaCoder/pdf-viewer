@@ -112,7 +112,7 @@ impl Reader<'_, '_> {
         Some(cells)
     }
 
-    fn revised(&mut self, at: Place, is_inserted: bool, is_deleted: bool) -> Place {
+    const fn revised(&mut self, at: Place, is_inserted: bool, is_deleted: bool) -> Place {
         if is_inserted || is_deleted {
             self.sink.notes.tracked_changes = true;
         }

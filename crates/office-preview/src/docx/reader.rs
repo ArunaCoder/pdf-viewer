@@ -352,7 +352,7 @@ impl<'s, 'a> Reader<'s, 'a> {
         }
 
         if properties.is_mark_deleted || at.is_deleted() {
-            self.deleted_paragraph(properties, is_live, inlines, flow);
+            deleted_paragraph(properties, is_live, inlines, flow);
             return;
         }
         // Só tem a quebra de seção, ou só texto oculto: o editor pode contar o item ou não.
@@ -389,24 +389,6 @@ impl<'s, 'a> Reader<'s, 'a> {
             align: properties.align,
             inlines: content,
         }));
-    }
-
-    /// Um parágrafo cuja marca foi excluída. Aceita a revisão, ele deixa de existir: não
-    /// conta na lista, e o que sobrou do texto se junta ao parágrafo seguinte.
-    fn deleted_paragraph(&mut self, properties: Properties, is_live: bool, mut inlines: Vec<Inline>, flow: &mut Flow) {
-        if is_live || !flow.carried.is_empty() {
-            if is_live && flow.carried_item.is_none() {
-                flow.carried_item = properties.listed;
-            }
-            flow.carried.append(&mut inlines);
-        } else if !inlines.is_empty() {
-            flow.push(Block::Paragraph(Paragraph {
-                role: Role::Body,
-                marker: None,
-                align: properties.align,
-                inlines,
-            }));
-        }
     }
 
     fn properties(&self, paragraph: Node<'_, '_>) -> Properties {
@@ -507,7 +489,25 @@ impl<'s, 'a> Reader<'s, 'a> {
     }
 }
 
-fn plain_paragraph(inlines: Vec<Inline>) -> Block {
+/// Um parágrafo cuja marca foi excluída. Aceita a revisão, ele deixa de existir: não conta
+/// na lista, e o que sobrou do texto se junta ao parágrafo seguinte.
+fn deleted_paragraph(properties: Properties, is_live: bool, mut inlines: Vec<Inline>, flow: &mut Flow) {
+    if is_live || !flow.carried.is_empty() {
+        if is_live && flow.carried_item.is_none() {
+            flow.carried_item = properties.listed;
+        }
+        flow.carried.append(&mut inlines);
+    } else if !inlines.is_empty() {
+        flow.push(Block::Paragraph(Paragraph {
+            role: Role::Body,
+            marker: None,
+            align: properties.align,
+            inlines,
+        }));
+    }
+}
+
+const fn plain_paragraph(inlines: Vec<Inline>) -> Block {
     Block::Paragraph(Paragraph {
         role: Role::Body,
         marker: None,

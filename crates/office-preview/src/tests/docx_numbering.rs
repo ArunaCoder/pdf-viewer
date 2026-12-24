@@ -189,7 +189,7 @@ fn formats_gaps_and_legal_numbering_are_kept() -> TestResult {
             ]
             .concat(),
         ),
-        definition(2, &level(0, "ordinal", "Cláusula %1", r#"<w:rPr><w:caps/></w:rPr>"#)),
+        definition(2, &level(0, "ordinal", "Cláusula %1", "<w:rPr><w:caps/></w:rPr>")),
         definition(
             3,
             &format!(r#"<w:lvl w:ilvl="0"><w:start w:val="1"/>{custom}<w:lvlText w:val="%1"/></w:lvl>"#),

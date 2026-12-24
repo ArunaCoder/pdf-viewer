@@ -7,7 +7,7 @@ use crate::{Block, Limits, Omission, Preview, PreviewError, read};
 
 /// O tempo que nenhuma prévia passa nem de longe, mesmo sem otimização e com a máquina
 /// ocupada; o trabalho quadrático nos casos daqui leva minutos.
-const PATIENCE: Duration = Duration::from_secs(60);
+const PATIENCE: Duration = Duration::from_mins(1);
 
 /// A prévia de `bytes`, conferindo que ela não demora.
 fn timely(bytes: &[u8]) -> Result<Preview, PreviewError> {
@@ -148,9 +148,10 @@ fn a_refused_part_still_counts_for_the_total() -> TestResult {
     let filler = vec![0_u8; 200 * 1024];
     let names: Vec<String> = (0..50).map(|n| format!("word/media/{n}.png")).collect();
     let parts: Vec<(&str, &[u8])> = names.iter().map(|name| (name.as_str(), filler.as_slice())).collect();
-    let rels: String = (0..50)
+    let rels = (0..50)
         .map(|n| format!(r#"<Relationship Id="i{n}" Type="{REL}/image" Target="media/{n}.png"/>"#))
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
     let body: String = (0..50)
         .map(|n| format!(r#"<w:p><w:r><w:drawing><a:blip r:embed="i{n}"/></w:drawing></w:r></w:p>"#).repeat(20))
         .collect();
@@ -194,7 +195,7 @@ fn nested_repeats_never_multiply() -> TestResult {
 
 #[test]
 fn a_huge_merged_column_is_resolved_in_one_pass() -> TestResult {
-    let row = r#"<w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr></w:tc></w:tr>"#;
+    let row = "<w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr></w:tc></w:tr>";
     let body = format!("<w:tbl>{}</w:tbl>", row.repeat(150_000));
     let preview = timely(&docx(&body, "", &[])?)?;
     assert!(preview.notes.truncated);
@@ -229,11 +230,17 @@ fn open_fields_and_notes_do_not_pile_up() -> TestResult {
 
 #[test]
 fn attributes_and_namespaces_have_a_limit() -> TestResult {
-    let attributes: String = (0..30_000).map(|n| format!(r#" a{n}="1""#)).collect();
+    let attributes = (0..30_000)
+        .map(|n| format!(r#" a{n}="1""#))
+        .collect::<Vec<_>>()
+        .concat();
     let crowded = docx(&format!("<w:p{attributes}/>"), "", &[])?;
     assert!(matches!(timely(&crowded), Err(PreviewError::TooLarge { .. })));
 
-    let namespaces: String = (0..30_000).map(|n| format!(r#" xmlns:n{n}="urn:{n}""#)).collect();
+    let namespaces = (0..30_000)
+        .map(|n| format!(r#" xmlns:n{n}="urn:{n}""#))
+        .collect::<Vec<_>>()
+        .concat();
     let crowded = docx(&format!("<w:p{namespaces}/>"), "", &[])?;
     assert!(matches!(timely(&crowded), Err(PreviewError::TooLarge { .. })));
     Ok(())

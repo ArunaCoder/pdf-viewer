@@ -22,6 +22,18 @@ enum Position {
     Sub,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Font {
+    Text,
+    Symbol(SymbolFont),
+}
+
+impl From<Option<SymbolFont>> for Font {
+    fn from(font: Option<SymbolFont>) -> Self {
+        font.map_or(Self::Text, Self::Symbol)
+    }
+}
+
 /// As propriedades de texto que um estilo define; `None` é a que ele deixa para o pai.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TextProps {
@@ -32,8 +44,7 @@ pub struct TextProps {
     capitals: Option<bool>,
     hidden: Option<bool>,
     position: Option<Position>,
-    /// A fonte, com `None` de dentro para a de texto.
-    font: Option<Option<SymbolFont>>,
+    font: Option<Font>,
 }
 
 impl TextProps {
@@ -58,7 +69,8 @@ impl TextProps {
             position: attr(node, "text-position").map(position),
             font: attr(node, "font-name")
                 .map(|name| fonts.get(name).copied().or_else(|| SymbolFont::from_name(name)))
-                .or_else(|| attr(node, "font-family").map(family)),
+                .or_else(|| attr(node, "font-family").map(family))
+                .map(Font::from),
         }
     }
 
@@ -97,8 +109,11 @@ impl TextProps {
         self.hidden == Some(true)
     }
 
-    pub fn symbol_font(self) -> Option<SymbolFont> {
-        self.font.flatten()
+    pub const fn symbol_font(self) -> Option<SymbolFont> {
+        match self.font {
+            Some(Font::Symbol(font)) => Some(font),
+            Some(Font::Text) | None => None,
+        }
     }
 }
 
@@ -227,7 +242,7 @@ impl Styles {
             }
         }
         let default = styles.default_paragraph.clone();
-        styles.paragraph = resolve(&paragraph, |own, below| own.or(below), &default);
+        styles.paragraph = resolve(&paragraph, ParagraphStyle::or, &default);
         styles.text = resolve(&text, |own, below| own.or(*below), &TextProps::default());
         styles
     }

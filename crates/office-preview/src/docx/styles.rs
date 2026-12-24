@@ -83,7 +83,7 @@ impl RunProps {
                     props.font = attr(node, "ascii")
                         .or_else(|| attr(node, "hAnsi"))
                         .map(font)
-                        .or(props.font)
+                        .or(props.font);
                 }
                 "lang" => props.language = attr(node, "val").map(Rc::from).or(props.language),
                 _ => {}
