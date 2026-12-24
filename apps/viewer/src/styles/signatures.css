@@ -47,21 +47,67 @@
   overflow-wrap: anywhere;
 }
 
-.signature-coverage {
+.signature-source {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+
+.signature-status {
+  margin: 0 0 var(--space-3);
+  color: var(--text-2);
+}
+
+.signature-failure:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.signature-note {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
   margin: 0;
-  color: var(--text-2);
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
   line-height: 1.4;
 }
 
-.signature-coverage.attention {
+.signature-note .icon {
+  margin-top: 2px;
+}
+
+.signature-verdict {
   color: var(--text-1);
+  font-size: var(--text-md);
   font-weight: 600;
 }
 
-.signature-coverage.attention .icon {
+.signature-answers dd {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.signature-answers dd > p {
+  margin: 0;
+}
+
+/* A cor repete o que o ícone e o texto já dizem. */
+[data-level="good"] > :is(.icon, .notice-icon) {
+  color: var(--success);
+}
+
+[data-level="caution"] > :is(.icon, .notice-icon) {
   color: var(--warning);
+}
+
+[data-level="bad"] > :is(.icon, .notice-icon) {
+  color: var(--danger);
+}
+
+[data-level="unknown"] > :is(.icon, .notice-icon) {
+  color: var(--text-3);
 }

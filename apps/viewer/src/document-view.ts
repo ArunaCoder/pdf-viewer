@@ -26,6 +26,8 @@ import {
   openExternalLink,
   type ReadingView,
   toFailure,
+  type VerifiedListing,
+  verifySignatures,
 } from "./ipc";
 import { linkText } from "./link-text";
 import { linkEventBus, Navigation } from "./navigation";
@@ -50,7 +52,8 @@ import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
 import { settings } from "./settings";
 import { Sidebar } from "./sidebar";
-import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
+import type { SignatureReading } from "./signature-notes";
+import { SignatureNotice, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
 import { modeName, SCROLL_MODES, SPREAD_MODES } from "./view-modes";
 import { ViewportFit } from "./viewport-fit";
@@ -119,6 +122,8 @@ export class DocumentView {
     signatures: [],
     incomplete: false,
   });
+  /** A conferência pedida, para o arquivo como está gravado; `null` se ninguém a pediu. */
+  private verification: Promise<VerifiedListing> | null = null;
   private loadingTask: PDFDocumentLoadingTask | null = null;
   private pdf: PDFDocumentProxy | null = null;
   private sidebar: Sidebar | null = null;
@@ -401,6 +406,7 @@ export class DocumentView {
       (): SignatureReading => "unreadable",
     );
     this.signatures = reading;
+    this.verification = null;
     void reading.then((listing) => {
       if (this.destroyed || this.signatures !== reading) return;
       this.state.signed = listing !== "unreadable" && listing.signatures.length > 0;
@@ -417,7 +423,25 @@ export class DocumentView {
 
   async showSignatures(): Promise<void> {
     const listing = await this.signatures;
-    if (listing !== "unreadable") showSignatures(this.info.name, listing);
+    if (listing !== "unreadable")
+      showSignatures(this.info.name, listing, () => this.verifiedSignatures());
+  }
+
+  /** Confere uma vez, e de novo só se falhou ou se o arquivo foi gravado. */
+  private verifiedSignatures(): Promise<VerifiedListing> {
+    if (this.verification) return this.verification;
+    const running = verifySignatures(this.info.id, this.password);
+    this.verification = running;
+    const isCurrent = (): boolean => !this.destroyed && this.verification === running;
+    running.then(
+      (verified) => {
+        if (isCurrent()) this.signatureNotice.showVerified(verified);
+      },
+      () => {
+        if (isCurrent()) this.verification = null;
+      },
+    );
+    return running;
   }
 
   private showLoadError(error: unknown): void {

@@ -14,7 +14,8 @@ import type {
   RecentState,
   Session,
   Signature,
-  SignatureListing,
+  SignatureCheck,
+  VerifiedListing,
 } from "../src/ipc";
 import type { Settings, SettingsChange } from "../src/settings";
 import { DEFAULT_SETTINGS } from "../src/settings-defaults.generated";
@@ -27,6 +28,8 @@ export interface FakeDocument {
   bytes: Buffer;
   listing?: AttachmentListing;
   signatures?: Signature[];
+  /** O que se apura de cada assinatura, na ordem delas; sem isto, nada se confere. */
+  checks?: SignatureCheck[];
   /** Se pode haver outras assinaturas, que o Rust não conseguiu ler. */
   lostSignatures?: boolean;
   /** Documento que veio de um anexo, sem arquivo próprio em disco. */
@@ -84,7 +87,7 @@ interface MockSetup {
   settings: Settings;
   settingsChange: SettingsChange;
   listings: Record<number, AttachmentListing>;
-  signatures: Record<number, SignatureListing>;
+  signatures: Record<number, VerifiedListing>;
   emptyListing: AttachmentListing;
   recent: Array<RecentEntry & { state: RecentState }>;
   toJoin: ChosenFile[];
@@ -215,8 +218,11 @@ function installFakeRust(setup: MockSetup): void {
     },
     save_new_file: () => ({ path: "C:\\Documentos\\novo.pdf", id: 90 }),
     close_window: () => ({ state: "closed" }),
-    list_signatures: ({ documentId }) =>
-      setup.signatures[Number(documentId)] ?? { signatures: [], incomplete: false },
+    list_signatures: ({ documentId }) => {
+      const { signatures = [], incomplete = false } = setup.signatures[Number(documentId)] ?? {};
+      return { signatures: signatures.map(({ check: _, ...signature }) => signature), incomplete };
+    },
+    verify_signatures: ({ documentId }) => setup.signatures[Number(documentId)],
     save_attachment: () => ({
       path: "C:\\Documentos\\anexo.xml",
       marked: true,
@@ -319,6 +325,37 @@ export function listing(fields: Partial<AttachmentListing> = {}): AttachmentList
   };
 }
 
+/** A resposta do Rust quando o Windows não confere. */
+const UNCHECKED: SignatureCheck = {
+  verdict: "unchecked",
+  level: "unknown",
+  content: "unchecked",
+  reason: "unavailable",
+  changes: "none",
+  certificate: null,
+};
+
+/** A resposta do Rust para uma assinatura boa. */
+export function goodCheck(fields: Partial<SignatureCheck> = {}): SignatureCheck {
+  return {
+    verdict: "valid",
+    level: "good",
+    content: "intact",
+    reason: null,
+    changes: "none",
+    certificate: {
+      subject: "Ana Lima",
+      issuer: "Emissor de Teste",
+      notBefore: "2025-01-10T12:00:00Z",
+      notAfter: "2028-01-10T12:00:00Z",
+      period: "current",
+      declaredDate: "in_period",
+      trust: "trusted",
+    },
+    ...fields,
+  };
+}
+
 /** O app aberto, com os atalhos que os cenários repetem. */
 export class ViewerApp {
   /** Erros do webview durante o teste; todo cenário termina conferindo que não houve. */
@@ -359,9 +396,15 @@ export class ViewerApp {
       documents.flatMap(({ listing: found }, index) => (found ? [[index + 1, found]] : [])),
     );
     const signatures = Object.fromEntries(
-      documents.map(({ signatures: found = [], lostSignatures = false }, index) => [
+      documents.map(({ signatures: found = [], checks = [], lostSignatures = false }, index) => [
         index + 1,
-        { signatures: found, incomplete: lostSignatures },
+        {
+          signatures: found.map((signature, at) => ({
+            ...signature,
+            check: checks[at] ?? UNCHECKED,
+          })),
+          incomplete: lostSignatures,
+        },
       ]),
     );
     await this.serve("__document", (id) => documents[id - 1]);

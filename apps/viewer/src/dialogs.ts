@@ -256,10 +256,7 @@ async function documentRows(pdf: PDFDocumentProxy): Promise<Row[]> {
     ["Páginas", String(pdf.numPages)],
     ["Tamanho da página", `${millimetres(viewport.width)} × ${millimetres(viewport.height)} mm`],
     ["Formulário", yesNo(dictionary.IsAcroFormPresent)],
-    [
-      "Assinaturas digitais",
-      dictionary.IsSignaturesPresent === true ? "Presentes (validade não conferida)" : "Não",
-    ],
+    ["Assinaturas digitais", dictionary.IsSignaturesPresent === true ? "Presentes" : "Não"],
     ["Otimizado para web", yesNo(dictionary.IsLinearized)],
   ];
 }

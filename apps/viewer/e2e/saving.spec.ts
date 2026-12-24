@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import type { Signature } from "../src/ipc";
-import { expect, type FakeDocument, test, type ViewerApp } from "./app";
+import { expect, type FakeDocument, goodCheck, test, type ViewerApp } from "./app";
 import { buildPdf } from "./pdf";
 
 const PASSWORD = "segredo";
@@ -228,8 +228,14 @@ test("salvar sobre um documento assinado pede confirmação uma vez, e o aviso s
     location: null,
     coverage: "whole_document",
   };
-  await app.launch({ documents: [form("termo.pdf", { signatures: [signature] })] });
+  await app.launch({
+    documents: [form("termo.pdf", { signatures: [signature], checks: [goodCheck()] })],
+  });
   const warning = question(app.page, "Este documento é assinado");
+  const notice = app.workspace.getByRole("region", { name: "Assinaturas do documento" });
+  await notice.getByRole("button", { name: "Conferir assinaturas" }).click();
+  await expect(notice).toContainText("Assinatura conferida");
+  await app.page.keyboard.press("Escape");
 
   await field(app, "nome").fill("Ana");
   await app.page.keyboard.press("Control+s");
@@ -246,6 +252,8 @@ test("salvar sobre um documento assinado pede confirmação uma vez, e o aviso s
       message: "a cobertura muda com a gravação, e a lista é relida",
     })
     .toBe(2);
+  // O que se conferiu era do arquivo de antes.
+  await expect(notice).toContainText("A validade ainda não foi conferida.");
 
   await field(app, "nome").fill("Ana Lima");
   await app.page.keyboard.press("Control+s");

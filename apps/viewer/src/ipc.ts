@@ -317,6 +317,70 @@ export interface Signature {
   coverage: "whole_document" | "before_later_signature" | "changed_after" | "incomplete";
 }
 
+/** As assinaturas conferidas pelo Rust, lidas do mesmo arquivo que ele conferiu. */
+export interface VerifiedListing {
+  signatures: VerifiedSignature[];
+  incomplete: boolean;
+}
+
+export interface VerifiedSignature extends Signature {
+  check: SignatureCheck;
+}
+
+/** O que o Rust apurou de uma assinatura. O webview só o mostra. */
+export interface SignatureCheck {
+  /** O resumo das três respostas abaixo: a do problema mais grave. */
+  verdict:
+    | "valid"
+    | "later_additions"
+    | "changed_after"
+    | "unconfirmed_signer"
+    | "out_of_date"
+    | "altered"
+    | "mismatched"
+    | "unchecked";
+  /** O peso do veredito. */
+  level: "good" | "caution" | "bad" | "unknown";
+  /** Se o conteúdo é o que foi assinado. */
+  content: "intact" | "altered" | "mismatched" | "unchecked";
+  /** Por que o conteúdo não se conferiu, quando não se conferiu. */
+  reason:
+    | "other_format"
+    | "unsound_range"
+    | "malformed"
+    | "no_certificate"
+    | "weak_algorithm"
+    | "unsupported_algorithm"
+    | "timed_out"
+    | "unavailable"
+    | null;
+  /** O que há no arquivo além do que ela abrange. */
+  changes: "none" | "covered_by_later" | "covered_by_unchecked" | "uncovered" | "inside";
+  /** `null` quando não se provou que a assinatura foi feita com ele. */
+  certificate: SignerCertificate | null;
+}
+
+/** O certificado de quem assinou. O nome só está confirmado com `trust` em `trusted`. */
+export interface SignerCertificate {
+  subject: string | null;
+  issuer: string | null;
+  notBefore: string;
+  notAfter: string;
+  /** Onde o dia de hoje cai no prazo. */
+  period: "current" | "expired" | "not_yet_valid";
+  /** Onde a data que o arquivo declara cai no prazo; `null` se ele não declara uma. */
+  declaredDate: "in_period" | "out_of_period" | "in_future" | null;
+  trust:
+    | "trusted"
+    | "unknown_issuer"
+    | "self_signed"
+    | "not_for_signing"
+    | "weak_algorithm"
+    | "blocked"
+    | "rejected"
+    | "unchecked";
+}
+
 /** A falha de um comando, com o código que decide o que mostrar. */
 export class IpcFailure extends Error {
   constructor(
@@ -526,6 +590,11 @@ export const listSignatures = (
   documentId: number,
   password: string | null,
 ): Promise<SignatureListing> => call("list_signatures", { documentId, password });
+
+export const verifySignatures = (
+  documentId: number,
+  password: string | null,
+): Promise<VerifiedListing> => call("verify_signatures", { documentId, password });
 
 export const acknowledgeClose = (): Promise<void> => call("acknowledge_close");
 
