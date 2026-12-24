@@ -77,10 +77,13 @@ const KIND_LABELS: Record<Attachment["kind"], string> = {
   other: "Arquivo",
 };
 
-/** O tipo do anexo para exibir: a extensão em maiúsculas, ou o rótulo do tipo. */
+/**
+ * O tipo do anexo para exibir: a extensão em maiúsculas, ou o rótulo do tipo. A extensão é a
+ * do nome que vai ao disco, porque é por ela que o sistema escolhe o programa.
+ */
 export function typeLabel(attachment: Attachment): string {
-  const dot = attachment.name.lastIndexOf(".");
-  const extension = dot > 0 ? attachment.name.slice(dot + 1).toUpperCase() : "";
+  const dot = attachment.fileName.lastIndexOf(".");
+  const extension = dot > 0 ? attachment.fileName.slice(dot + 1).toUpperCase() : "";
   return extension.length > 0 && extension.length <= 6 ? extension : KIND_LABELS[attachment.kind];
 }
 
@@ -92,6 +95,26 @@ export function attachmentMeta(attachment: Attachment): string {
   }
   parts.push(originLabel(attachment.origin));
   return parts.join(" · ");
+}
+
+/** Quantos caracteres do radical acompanham a extensão no fim do nome. */
+const NAME_TAIL_CHARS = 4;
+
+/** A maior extensão que se mostra inteira; a de verdade é curta. */
+const MAX_EXTENSION_CHARS = 14;
+
+const graphemes = new Intl.Segmenter("pt-BR", { granularity: "grapheme" });
+
+/**
+ * O nome de arquivo em duas partes, para o começo ceder quando falta espaço e o fim — com a
+ * extensão, que diz o que o arquivo é — ficar sempre à vista.
+ */
+export function splitFileName(name: string): [head: string, tail: string] {
+  const letters = Array.from(graphemes.segment(name), ({ segment }) => segment);
+  const dot = letters.lastIndexOf(".");
+  const extension = dot > 0 ? Math.min(letters.length - dot, MAX_EXTENSION_CHARS) : 0;
+  const cut = Math.max(0, letters.length - extension - NAME_TAIL_CHARS);
+  return [letters.slice(0, cut).join(""), letters.slice(cut).join("")];
 }
 
 /** O zoom em porcentagem inteira. */

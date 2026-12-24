@@ -36,7 +36,7 @@ O portão da entrega é **um comando**: `npm run gate` (Biome, `tsc`, clippy ped
 O PDF é **entrada hostil**. O crate `pdf-attachments` é o dono das réguas, e o resto as aplica:
 
 - Leitura com teto de descompressão (`MAX_OBJECT_STREAM_BYTES`, `ExtractLimits`), travessia de árvore com profundidade máxima e detecção de ciclo.
-- Nome de anexo só vira caminho por `file_name::safe_file_name`; executável nunca é entregue ao sistema (`kind::is_executable`); todo arquivo extraído leva a marca de download (`Zone.Identifier`).
+- Nome de anexo só vira caminho por `file_name::safe_file_name`; executável nunca é entregue ao sistema, e tipo de risco só com a confirmação do usuário (`kind::open_verdict`); todo arquivo extraído leva a marca de download (`Zone.Identifier`).
 - **Nenhum caminho de arquivo vem do webview**: abrir e salvar usam o seletor nativo chamado pelo Rust; documento e anexo trafegam por id. Diálogos, escrita e `opener` não têm permissão na capability.
 - Links externos só `http`, `https` e `mailto`, abertos pelo Rust; a navegação da janela é recusada (`navigation.rs`). CSP sem script externo nem `eval`.
 - Comando novo entra no `generate_handler!`, no `COMMANDS` do `build.rs` e na capability — o teste `every_command_is_in_the_manifest_and_the_capability` confere os três.

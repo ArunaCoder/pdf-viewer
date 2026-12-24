@@ -1,13 +1,13 @@
-import { attachment, expect, test } from "./app";
+import type { AttachmentListing } from "../src/ipc";
+import { attachment, expect, listing, test } from "./app";
 import { buildPdf, textPdf } from "./pdf";
 
-const LISTING = {
+const LISTING = listing({
   attachments: [
     attachment({ id: 1, name: "nota.xml" }),
     attachment({ id: 2, name: "planilha.xlsx", kind: "other", mimeType: null }),
   ],
-  unreadable: [],
-};
+});
 
 const ONE_DOCUMENT = {
   documents: [{ name: "contrato.pdf", bytes: textPdf("Contrato", 3), listing: LISTING }],
@@ -53,7 +53,7 @@ test("fechar a gaveta devolve o foco ao documento", async ({ app }) => {
 });
 
 test.describe("clipe na página", () => {
-  const withClips = () => ({
+  const withClips = (fields: Partial<AttachmentListing> = {}) => ({
     documents: [
       {
         name: "processo.pdf",
@@ -66,13 +66,13 @@ test.describe("clipe na página", () => {
             { lines: ["Corpo"] },
           ],
         }),
-        listing: {
+        listing: listing({
           attachments: [
             attachment({ id: 1, name: "geral.xml" }),
-            attachment({ id: 2, name: "outro.xml", origin: { kind: "page" as const, number: 1 } }),
+            attachment({ id: 2, name: "outro.xml", origin: { kind: "page", number: 1 } }),
           ],
-          unreadable: [],
-        },
+          ...fields,
+        }),
       },
     ],
   });
@@ -97,6 +97,20 @@ test.describe("clipe na página", () => {
       await expect(app.page.locator(".attachment-name", { hasText: "outro.xml" })).toBeFocused();
     });
   }
+
+  test("num portfólio lido pela metade, o clipe ainda leva ao anexo dele", async ({ app }) => {
+    await app.launch(withClips({ portfolio: true, initialId: 1, incomplete: true }));
+    await app.page.getByRole("button", { name: "Ver o anexo outro.xml" }).click();
+    await expect(app.page.locator(".attachment-note")).toBeVisible();
+    await expect(app.page.locator(".attachment.revealed")).toHaveCount(1);
+    await expect(app.page.getByRole("button", { name: "outro.xml", exact: true })).toBeFocused();
+  });
+
+  test("o clipe de um anexo que não se leu abre a gaveta com o motivo", async ({ app }) => {
+    await app.launch(withClips({ attachments: [], incomplete: true }));
+    await app.page.getByRole("button", { name: "Ver o anexo outro.xml" }).click();
+    await expect(app.page.locator(".drawer")).toContainText("Não foi possível ler os anexos");
+  });
 });
 
 test("o convite para ver os anexos sai quando a gaveta abre ou a aba fecha", async ({ app }) => {

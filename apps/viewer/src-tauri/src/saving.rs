@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use crate::documents::{DocumentId, Documents, MAX_DOCUMENT_BYTES, OpenDocument, Source};
 use crate::error::{IpcError, IpcErrorCode};
-use crate::fs_ops::{carry_internet_mark, has_content, mark_from_internet, replace_with};
+use crate::fs_ops::{carry_internet_mark, has_content, replace_with, write_downloaded};
 
 const WHAT: &str = "saving the document";
 
@@ -150,18 +150,15 @@ pub fn save_copy(documents: &Documents, id: DocumentId, path: &Path, bytes: Vec<
 ///
 /// A falha de gravar a cópia.
 pub fn write_copy(document: &OpenDocument, path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
-    replace_with(path, bytes, |temporary| -> io::Result<()> {
-        // Antes da troca: a pessoa pode ter escolhido o próprio original, que some com ela.
-        if let Source::File(original) = &document.source {
+    let written = match &document.source {
+        Source::File(original) => replace_with(path, bytes, |temporary| -> io::Result<()> {
+            // Antes da troca: a pessoa pode ter escolhido o próprio original, que some com ela.
             carry_internet_mark(original, temporary);
-        }
-        Ok(())
-    })
-    .map_err(|error| IpcError::io("saving the document copy", &error))?;
-    if matches!(document.source, Source::Attachment { .. }) {
-        mark_from_internet(path);
-    }
-    Ok(())
+            Ok(())
+        }),
+        Source::Attachment { .. } => write_downloaded(path, bytes).map(|_| ()),
+    };
+    written.map_err(|error| IpcError::io("saving the document copy", &error))
 }
 
 fn is_same_file(one: &Path, other: &Path) -> bool {

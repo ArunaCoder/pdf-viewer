@@ -1,16 +1,25 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { attachment, expect, test } from "./app";
+import { attachment, expect, listing, test } from "./app";
 import { textPdf } from "./pdf";
 
-const listing = {
-  attachments: [attachment(), attachment({ id: 2, name: "foto.png", kind: "image" })],
-  unreadable: [
-    { name: "fora.pdf", origin: { kind: "document" as const }, reason: "not_embedded" as const },
+const attached = listing({
+  attachments: [
+    attachment(),
+    attachment({ id: 2, name: "foto.png", kind: "image", imageType: "image/png" }),
+    attachment({ id: 3, name: "jogo.exe", kind: "other", open: { verdict: "blocked" } }),
+    attachment({
+      id: 4,
+      name: "fotos.zip",
+      kind: "other",
+      open: { verdict: "confirm", risk: "archive" },
+    }),
   ],
-};
+  unreadable: [{ name: "fora.pdf", origin: { kind: "document" }, reason: "not_embedded" }],
+  incomplete: true,
+});
 
-const documents = [{ name: "contrato.pdf", bytes: textPdf("Contrato", 5), listing }];
+const documents = [{ name: "contrato.pdf", bytes: textPdf("Contrato", 5), listing: attached }];
 
 const useLightTheme = (page: Page) =>
   page.addInitScript(() => localStorage.setItem("violeta.theme", "light"));
@@ -68,7 +77,7 @@ for (const theme of ["claro", "escuro"]) {
         ...documents,
         { name: "sigiloso.pdf", bytes: textPdf("Sigiloso", 1, { password: "segredo" }) },
       ],
-      responses: { verify_attachment: { status: "verified" } },
+      responses: { verify_attachment: { status: "checksum_matches" } },
       failures: { save_document_copy: "io" },
       waitForPage: false,
     });
@@ -98,8 +107,18 @@ for (const theme of ["claro", "escuro"]) {
     await readable(page.locator(".attachment-meta").first(), "metadados do anexo");
     await readable(page.locator(".unreadable .muted").first(), "arquivos de fora");
     await page.locator(".attachment-name").first().click();
-    await readable(page.locator(".integrity.good span"), "anexo íntegro");
+    await readable(page.locator(".integrity.neutral span"), "conferência do anexo");
     await readable(page.locator(".properties dt").first(), "rótulo dos detalhes");
+    await page.keyboard.press("Escape");
+    await readable(page.locator(".drawer .attachment-note span"), "lista incompleta");
+    await page.getByRole("button", { name: "jogo.exe", exact: true }).click();
+    await readable(page.locator(".preview .attachment-note span"), "por que não abre");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "fotos.zip", exact: true }).click();
+    await page.getByRole("button", { name: "Abrir no app padrão" }).click();
+    const question = page.getByRole("alertdialog");
+    await readable(question.locator("dd").first(), "nome na pergunta");
+    await readable(question.locator(".modal-text").first(), "motivo da pergunta");
   });
 }
 

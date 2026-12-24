@@ -11,15 +11,18 @@
 //! pelo próprio usuário — e o PDF é justamente um meio de levar arquivo para dentro da
 //! máquina sem passar pelo filtro de anexo do cliente de e-mail.
 //!
-//! A marca é melhor esforço: volume sem fluxos alternativos (FAT32, exFAT, pendrive) não a
-//! aceita, e a falha vai para o log sem desfazer a gravação.
+//! O arquivo já nasce marcado: a marca é gravada antes do conteúdo ou, na substituição, antes
+//! de ele ganhar o nome final, e em nenhum instante o anexo está pronto sem ela. Volume sem fluxos
+//! alternativos (FAT32, exFAT, pendrive) não a aceita; quem grava recebe a notícia e decide —
+//! salvar num pendrive é escolha do usuário, e abrir sem a marca não é.
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use pdf_attachments::file_name::unique_file_name;
+use pdf_attachments::file_name::{SafeFileName, unique_file_name};
 
 /// O conteúdo do `Zone.Identifier` de um arquivo vindo da internet.
 const ZONE_IDENTIFIER: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
@@ -30,6 +33,14 @@ const MAX_MARK_BYTES: u64 = 16 * 1024;
 
 /// Quanto se lê por vez ao comparar um arquivo com o que está na memória.
 const COMPARE_BUFFER_BYTES: usize = 256 * 1024;
+/// Um arquivo que veio de um anexo, já gravado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Downloaded {
+    /// Onde ele ficou.
+    pub path: PathBuf,
+    /// Se ele leva a marca de "veio da internet" (vide o `//!` do módulo).
+    pub is_marked: bool,
+}
 
 /// Grava `bytes` em `path`, substituindo o arquivo que houver, sem que um leitor veja o
 /// arquivo pela metade: escreve num temporário ao lado e o renomeia por cima.
@@ -55,20 +66,12 @@ pub fn replace_with<E: From<io::Error>>(
     before_swap: impl FnOnce(&Path) -> Result<(), E>,
 ) -> Result<(), E> {
     let temporary = temporary_sibling(path)?;
-    let written = (|| {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        before_swap(&temporary)?;
-        // No Windows o `rename` da `std` é `MoveFileExW` com `MOVEFILE_REPLACE_EXISTING`.
-        Ok(fs::rename(&temporary, path)?)
-    })();
-    if written.is_err() {
-        // O temporário pode nem ter sido criado; o erro que importa é o da escrita.
-        let _ = fs::remove_file(&temporary);
+    create_with(&temporary, bytes, |_| ())?;
+    let swapped = before_swap(&temporary).and_then(|()| Ok(rename(&temporary, path)?));
+    if swapped.is_err() {
+        discard(&temporary);
     }
-    written
+    swapped
 }
 
 /// Se o conteúdo de `path` é exatamente `expected`.
@@ -97,26 +100,44 @@ pub fn has_content(path: &Path, expected: &[u8]) -> io::Result<bool> {
     }
 }
 
-/// Grava `bytes` num arquivo **novo** dentro de `dir`, com o nome `name` ou, se ele já
-/// existir, `name (2)`, `name (3)`… Devolve o caminho gravado.
+/// Grava em `path` os bytes de um anexo, marcados como vindos da internet; no mais, como
+/// [`write_replacing`].
+///
+/// # Errors
+///
+/// As de [`write_replacing`]. A marca que o volume não aceita não é erro: vai em
+/// [`Downloaded::is_marked`].
+pub fn write_downloaded(path: &Path, bytes: &[u8]) -> io::Result<Downloaded> {
+    let mut is_marked = false;
+    replace_with(path, bytes, |temporary| -> io::Result<()> {
+        is_marked = mark_from_internet(temporary);
+        Ok(())
+    })?;
+    Ok(Downloaded {
+        path: path.to_path_buf(),
+        is_marked,
+    })
+}
+
+/// Grava os bytes de um anexo num arquivo **novo** dentro de `dir`, marcado como vindo da
+/// internet, com o nome `name` ou, se ele já existir, `name (2)`, `name (3)`…
 ///
 /// A unicidade é do sistema de arquivos (`create_new`), não de uma consulta prévia: dois
 /// arquivos gravados ao mesmo tempo com o mesmo nome não se sobrescrevem. `reserved` são os
-/// nomes que o mesmo lote já usou, comparados sem caixa, como o NTFS os compara.
+/// nomes que o mesmo lote já usou, em minúsculas, porque o NTFS não distingue caixa.
 ///
 /// # Errors
 ///
 /// A falha de criar ou escrever o arquivo.
-pub fn write_new(dir: &Path, name: &str, bytes: &[u8], reserved: &[String]) -> io::Result<PathBuf> {
+pub fn write_new(dir: &Path, name: &SafeFileName, bytes: &[u8], reserved: &HashSet<String>) -> io::Result<Downloaded> {
     let mut attempts = 0_u32;
     loop {
         let candidate = unique_file_name(name, |taken| {
-            reserved.iter().any(|used| used.to_lowercase() == taken.to_lowercase())
-                || fs::symlink_metadata(dir.join(taken)).is_ok()
+            reserved.contains(&taken.to_lowercase()) || fs::symlink_metadata(dir.join(taken)).is_ok()
         });
-        let path = dir.join(&candidate);
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => return write_into(file, &path, bytes).map(|()| path),
+        let path = dir.join(candidate.as_str());
+        match create_with(&path, bytes, mark_from_internet) {
+            Ok(is_marked) => return Ok(Downloaded { path, is_marked }),
             // Criado por outro entre a consulta e a criação: consulta de novo.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempts < 8 => attempts += 1,
             Err(error) => return Err(error),
@@ -124,18 +145,23 @@ pub fn write_new(dir: &Path, name: &str, bytes: &[u8], reserved: &[String]) -> i
     }
 }
 
-fn write_into(mut file: File, path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Cria o arquivo `path`, que não pode existir, e grava `bytes` nele. `prepare` roda entre as
+/// duas coisas, com o arquivo ainda vazio, e o que ela devolve é devolvido. A escrita que
+/// falha não deixa o arquivo para trás.
+fn create_with<T>(path: &Path, bytes: &[u8], prepare: impl FnOnce(&Path) -> T) -> io::Result<T> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let prepared = prepare(path);
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
     if written.is_err() {
-        drop(file);
-        let _ = fs::remove_file(path);
+        discard(path);
     }
-    written
+    written.map(|()| prepared)
 }
 
-/// Marca `path` como vindo da internet (vide o `//!` do módulo). Melhor esforço.
-pub fn mark_from_internet(path: &Path) {
-    write_mark(path, ZONE_IDENTIFIER);
+/// Marca `path` como vindo da internet (vide o `//!` do módulo) e diz se a marca ficou.
+pub fn mark_from_internet(path: &Path) -> bool {
+    write_mark(path, ZONE_IDENTIFIER)
 }
 
 /// Leva a marca de `from`, se ele a tem, para `to`: o arquivo que nasce de um baixado não
@@ -149,16 +175,43 @@ pub fn carry_internet_mark(from: &Path, to: &Path) {
     }
 }
 
-fn write_mark(path: &Path, mark: &[u8]) {
-    if let Err(error) = fs::write(mark_stream(path), mark) {
-        log::warn!("could not mark {} as downloaded: {error}", path.display());
+fn write_mark(path: &Path, mark: &[u8]) -> bool {
+    match fs::write(mark_stream(path), mark) {
+        Ok(()) => true,
+        Err(error) => {
+            log::warn!("could not mark {} as downloaded: {error}", path.display());
+            false
+        }
     }
 }
 
+/// O fluxo alternativo da marca de `path`.
 fn mark_stream(path: &Path) -> PathBuf {
     let mut stream = path.as_os_str().to_owned();
     stream.push(":Zone.Identifier");
     stream.into()
+}
+
+/// Renomeia `from` para `to`, por cima do que houver.
+///
+/// No Windows o `rename` da `std` é `MoveFileExW` com `MOVEFILE_REPLACE_EXISTING`, e a marca
+/// vai junto, porque é um fluxo do próprio arquivo. Nos outros sistemas ela é um arquivo ao
+/// lado, que se renomeia à parte.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)?;
+    if cfg!(not(windows)) && mark_stream(from).exists() {
+        fs::rename(mark_stream(from), mark_stream(to))?;
+    }
+    Ok(())
+}
+
+/// Apaga um arquivo que não chegou a ficar pronto. A falha de apagar se ignora: o erro que
+/// importa é o da escrita.
+fn discard(path: &Path) {
+    let _ = fs::remove_file(path);
+    if cfg!(not(windows)) {
+        let _ = fs::remove_file(mark_stream(path));
+    }
 }
 
 /// Um caminho temporário, ainda inexistente, na mesma pasta de `path` — a mesma pasta é o
@@ -178,12 +231,29 @@ fn temporary_sibling(path: &Path) -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::error::Error;
-    use std::fs;
+    use std::path::Path;
+    use std::{fs, io};
 
-    use super::{carry_internet_mark, has_content, mark_from_internet, mark_stream, write_new, write_replacing};
+    use pdf_attachments::file_name::safe_file_name;
+
+    use super::{
+        carry_internet_mark, has_content, mark_from_internet, mark_stream, replace_with, write_downloaded, write_new,
+        write_replacing,
+    };
 
     type TestResult = Result<(), Box<dyn Error>>;
+
+    /// Os nomes na pasta, sem as marcas que fora do NTFS são arquivos ao lado.
+    fn names_in(dir: &Path) -> io::Result<Vec<String>> {
+        let mut names: Vec<String> = fs::read_dir(dir)?
+            .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<_, _>>()?;
+        names.retain(|name| !name.ends_with(":Zone.Identifier"));
+        names.sort();
+        Ok(names)
+    }
 
     #[test]
     fn write_replacing_overwrites_and_leaves_no_temporary() -> TestResult {
@@ -244,21 +314,70 @@ mod tests {
     fn write_new_never_overwrites_and_respects_the_batch() -> TestResult {
         let dir = tempfile::tempdir()?;
         fs::write(dir.path().join("nota.xml"), b"existente")?;
-        let first = write_new(dir.path(), "nota.xml", b"um", &[])?;
-        let second = write_new(dir.path(), "nota.xml", b"dois", &["NOTA (3).xml".to_owned()])?;
+        let name = safe_file_name("nota.xml");
+        let first = write_new(dir.path(), &name, b"um", &HashSet::new())?;
+        let second = write_new(dir.path(), &name, b"dois", &HashSet::from(["nota (3).xml".to_owned()]))?;
 
         assert_eq!(
             fs::read(dir.path().join("nota.xml"))?,
             b"existente",
             "o arquivo que existia ficou"
         );
-        assert_eq!(first.file_name().and_then(|n| n.to_str()), Some("nota (2).xml"));
         assert_eq!(
-            second.file_name().and_then(|n| n.to_str()),
-            Some("nota (4).xml"),
+            names_in(dir.path())?,
+            ["nota (2).xml", "nota (4).xml", "nota.xml"],
             "o (3) já é do lote"
         );
-        assert_eq!(fs::read(&second)?, b"dois");
+        assert_eq!(fs::read(&second.path)?, b"dois");
+        assert!(first.is_marked && fs::read_to_string(mark_stream(&first.path))?.contains("ZoneId=3"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_downloaded_file_replaces_the_old_one_with_the_mark() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("macro.xlsm");
+        fs::write(&path, b"antigo")?;
+        let downloaded = write_downloaded(&path, b"novo")?;
+        assert!(downloaded.is_marked);
+        assert_eq!(fs::read(&path)?, b"novo");
+        assert!(
+            fs::read_to_string(mark_stream(&path))?.contains("ZoneId=3"),
+            "a marca acompanha o arquivo até o nome final"
+        );
+        assert_eq!(names_in(dir.path())?, ["macro.xlsm"], "nenhum temporário fica");
+        Ok(())
+    }
+
+    #[test]
+    fn the_last_step_can_give_up_the_swap() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("contrato.pdf");
+        fs::write(&path, b"antigo")?;
+        let mut seen = Vec::new();
+        let refused = replace_with(&path, b"novo", |temporary| {
+            seen = fs::read(temporary)?;
+            Err(io::Error::other("changed on disk"))
+        });
+        assert!(refused.is_err());
+        assert_eq!(seen, b"novo", "ela recebe o temporário já escrito");
+        assert_eq!(fs::read(&path)?, b"antigo", "o arquivo que havia fica como estava");
+        assert_eq!(names_in(dir.path())?, ["contrato.pdf"], "e o temporário some");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_leaves_nothing_behind() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let occupied = dir.path().join("pasta.zip");
+        fs::create_dir(&occupied)?;
+        fs::write(occupied.join("dentro"), b"x")?;
+        assert!(
+            write_downloaded(&occupied, b"novo").is_err(),
+            "uma pasta não é substituída"
+        );
+        assert!(!mark_stream(&occupied).exists() || cfg!(windows));
+        assert_eq!(names_in(dir.path())?, ["pasta.zip"]);
         Ok(())
     }
 
@@ -267,12 +386,10 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("macro.xlsm");
         fs::write(&path, b"x")?;
-        mark_from_internet(&path);
-        let mut stream = path.as_os_str().to_owned();
-        stream.push(":Zone.Identifier");
+        assert!(mark_from_internet(&path));
         // O diretório temporário do Windows é NTFS; sem fluxo alternativo o teste não teria
         // o que medir, e a leitura falharia acusando isso.
-        assert!(fs::read_to_string(&stream)?.contains("ZoneId=3"));
+        assert!(fs::read_to_string(mark_stream(&path))?.contains("ZoneId=3"));
         assert_eq!(fs::read(&path)?, b"x", "o conteúdo principal não muda");
         Ok(())
     }

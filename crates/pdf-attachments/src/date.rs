@@ -1,9 +1,13 @@
 //! As datas do PDF (`D:AAAAMMDDHHmmSSOHH'mm'`, PDF 32000-1 §7.9.4).
 //!
 //! Só o ano é obrigatório; cada campo seguinte é opcional, mas só na ordem — o mês sem o
-//! dia vale, o dia sem o mês não. A leitura é estrita nos valores (mês 13 ou 30 de
-//! fevereiro não são datas) e tolerante no fuso, que muito produtor escreve torto: um
-//! fuso ilegível descarta só o fuso, nunca a data.
+//! dia vale, o dia sem o mês não. A forma ISO 8601 (`2024-03-09T14:05:00-03:00`), que muito
+//! produtor grava no lugar da do PDF, também se lê.
+//!
+//! A leitura é estrita nos valores (mês 13 ou 30 de fevereiro não são datas) e tolerante no
+//! fuso, que muito produtor escreve torto: um fuso ilegível descarta só o fuso, nunca a
+//! data. O texto que sobra depois do dia sem ser hora nem fuso, porém, diz que a forma é
+//! outra, e aí não há data: mostrar uma inventada é pior que não mostrar nenhuma.
 
 use std::fmt;
 
@@ -27,23 +31,39 @@ impl PdfDate {
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
-        let body = text.strip_prefix("D:").unwrap_or(text);
+        let body = text.strip_prefix("D:").unwrap_or(text).trim_start();
         let mut cursor = Cursor { rest: body.as_bytes() };
 
         let year = cursor.digits(4)?;
-        let month = cursor.optional_digits(2, 1)?;
-        let day = cursor.optional_digits(2, 1)?;
+        let (month, day) = match cursor.dashed_month_and_day() {
+            Some(month_and_day) => month_and_day,
+            // `2024-03` tanto pode ser março quanto o ano com o fuso: não se adivinha.
+            None if !cursor.rest.is_empty() && !cursor.starts_with_digit() => return None,
+            None => (cursor.optional_digits(2, 1)?, cursor.optional_digits(2, 1)?),
+        };
+        cursor.skip_before_digit(b"Tt ");
+        let has_time = cursor.starts_with_digit();
         let hour = cursor.optional_digits(2, 0)?;
+        cursor.skip_before_digit(b":");
         let minute = cursor.optional_digits(2, 0)?;
+        cursor.skip_before_digit(b":");
         let second = cursor.optional_digits(2, 0)?;
+        cursor.skip_fraction();
+        let has_leftover = !cursor.rest.is_empty();
+        let offset_minutes = cursor.offset();
+        if has_leftover && offset_minutes.is_none() && !has_time {
+            return None;
+        }
         let date = Self {
             year: u16::try_from(year).ok()?,
             month: u8::try_from(month).ok()?,
             day: u8::try_from(day).ok()?,
             hour: u8::try_from(hour).ok()?,
             minute: u8::try_from(minute).ok()?,
-            second: u8::try_from(second).ok()?,
-            offset_minutes: cursor.offset(),
+            // O segundo intercalar existe no relógio e não na maioria das bibliotecas de
+            // data, a do webview entre elas.
+            second: u8::try_from(if second == 60 { 59 } else { second }).ok()?,
+            offset_minutes,
         };
         date.is_valid().then_some(date)
     }
@@ -117,8 +137,19 @@ impl Cursor<'_> {
         }
     }
 
-    /// O fuso `Z`, `+HH'mm'` ou `-HH'mm'`, com os apóstrofos e os minutos opcionais.
+    /// O mês e o dia da forma ISO (`-MM-DD`). Sem os dois, o cursor não anda.
+    fn dashed_month_and_day(&mut self) -> Option<(u32, u32)> {
+        let mut ahead = Cursor { rest: self.rest };
+        let month = ahead.skip_byte(b"-").then(|| ahead.digits(2))??;
+        let day = ahead.skip_byte(b"-").then(|| ahead.digits(2))??;
+        self.rest = ahead.rest;
+        Some((month, day))
+    }
+
+    /// O fuso `Z`, `+HH'mm'` ou `-HH'mm'`, com o separador (`'` ou `:`) e os minutos
+    /// opcionais.
     fn offset(&mut self) -> Option<i16> {
+        self.rest = self.rest.trim_ascii_start();
         let (&sign, rest) = self.rest.split_first()?;
         self.rest = rest;
         let negative = match sign {
@@ -128,7 +159,7 @@ impl Cursor<'_> {
             _ => return None,
         };
         let hours = self.digits(2)?;
-        self.skip_apostrophe();
+        self.skip_byte(b"':");
         let minutes = self.optional_digits(2, 0)?;
         if hours > 23 || minutes > 59 {
             return None;
@@ -137,9 +168,37 @@ impl Cursor<'_> {
         Some(if negative { -total } else { total })
     }
 
-    const fn skip_apostrophe(&mut self) {
-        if let Some((b'\'', rest)) = self.rest.split_first() {
-            self.rest = rest;
+    fn starts_with_digit(&self) -> bool {
+        self.rest.first().is_some_and(u8::is_ascii_digit)
+    }
+
+    /// Consome o próximo byte se ele for um de `accepted`; diz se consumiu.
+    fn skip_byte(&mut self, accepted: &[u8]) -> bool {
+        match self.rest.split_first() {
+            Some((byte, rest)) if accepted.contains(byte) => {
+                self.rest = rest;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Consome um separador só quando um dígito vem depois dele.
+    fn skip_before_digit(&mut self, accepted: &[u8]) {
+        if let [separator, next, ..] = self.rest
+            && accepted.contains(separator)
+            && next.is_ascii_digit()
+        {
+            self.skip_byte(accepted);
+        }
+    }
+
+    /// A fração de segundo (`.123`), que a data do PDF não guarda.
+    fn skip_fraction(&mut self) {
+        if self.skip_byte(b".,") {
+            while self.starts_with_digit() {
+                self.skip_byte(b"0123456789");
+            }
         }
     }
 }
@@ -195,6 +254,42 @@ mod tests {
             Some("2024-02-29T00:00:00"),
             "2024 é bissexto"
         );
+    }
+
+    #[test]
+    fn the_iso_form_is_read_as_written() {
+        for (text, expected) in [
+            ("2024-03-09T14:05:00-03:00", "2024-03-09T14:05:00-03:00"),
+            ("D:2024-03-09T14:05:00Z", "2024-03-09T14:05:00Z"),
+            ("D:2024-03-09 14:05:00", "2024-03-09T14:05:00"),
+            ("2024-03-09T14:05:07.123456+05:30", "2024-03-09T14:05:07+05:30"),
+            ("2024-03-09 14:05 -0300", "2024-03-09T14:05:00-03:00"),
+            ("2024-03-09", "2024-03-09T00:00:00"),
+            ("D: 20240309140500", "2024-03-09T14:05:00"),
+            ("D:20240309 140500-03:00", "2024-03-09T14:05:00-03:00"),
+        ] {
+            assert_eq!(iso(text).as_deref(), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn text_in_another_form_is_not_a_date() {
+        for text in [
+            "2024/03/09",
+            "2024-03",
+            "D:2024 março",
+            "2024-3-9",
+            "20240309 (sábado)",
+            "2024-03-09Tarde",
+        ] {
+            assert_eq!(iso(text), None, "{text} não vira 1º de janeiro");
+        }
+    }
+
+    #[test]
+    fn the_leap_second_is_the_last_one_of_the_minute() {
+        assert_eq!(iso("D:20161231235960Z").as_deref(), Some("2016-12-31T23:59:59Z"));
+        assert_eq!(iso("D:20161231235961Z"), None);
     }
 
     #[test]

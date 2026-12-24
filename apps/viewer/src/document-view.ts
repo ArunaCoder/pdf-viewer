@@ -250,6 +250,7 @@ export class DocumentView {
       if (this.destroyed) return;
       this.panel.setListing(listing);
       this.state.attachmentCount = listing.attachments.length;
+      this.state.attachmentsFailed = listing.incomplete && listing.attachments.length === 0;
       if (listing.attachments.length > 0) {
         const count = listing.attachments.length;
         this.dismissNotice = toast(
