@@ -26,6 +26,13 @@ function sendFocusHome(): void {
   else focusHome();
 }
 
+/** Tira `node` da tela; se o foco estava nele, vai ao documento em vez de se perder. */
+export function removeFocused(node: Element): void {
+  const held = node.contains(document.activeElement);
+  node.remove();
+  if (held) sendFocusHome();
+}
+
 /** Se há um diálogo ou um menu por cima da janela: enquanto houver, as teclas são dele. */
 export function hasLayer(): boolean {
   return openMenu !== null || topDialog() !== null;

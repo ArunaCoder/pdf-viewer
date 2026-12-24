@@ -6,7 +6,7 @@ import { el } from "./dom";
 import { countLabel, formatIsoDate } from "./format";
 import { type IconName, icon } from "./icons";
 import type { Signature } from "./ipc";
-import { button, modal } from "./ui";
+import { button, modal, removeFocused } from "./ui";
 
 /** O que se sabe das assinaturas: a lista, ou que não deu para lê-las. */
 export type SignatureReading = readonly Signature[] | "unreadable";
@@ -68,10 +68,12 @@ export function signerLabel(signature: Signature): string {
   return signature.kind === "timestamp" ? "Carimbo de tempo" : "Assinante não informado no arquivo";
 }
 
-/** A faixa no topo do documento assinado. Nasce escondida e aparece quando há o que dizer. */
+/** A faixa no topo do documento assinado, que aparece quando há o que dizer. */
 export class SignatureNotice {
-  readonly root: HTMLElement;
-  private readonly text = el("p", { class: "notice-text", attrs: { role: "status" } });
+  /** O lugar da faixa: o leitor de tela só anuncia o que entra numa região que ele já conhecia. */
+  readonly root = el("div", { attrs: { role: "status" } });
+  private readonly band: HTMLElement;
+  private readonly text = el("p", { class: "notice-text" });
   private readonly details: HTMLButtonElement;
   private dismissed = false;
 
@@ -82,7 +84,7 @@ export class SignatureNotice {
       size: "sm",
       onClick: open,
     });
-    this.root = el(
+    this.band = el(
       "section",
       { class: "notice", attrs: { "aria-label": "Assinaturas do documento" } },
       [
@@ -95,19 +97,19 @@ export class SignatureNotice {
           size: "sm",
           onClick: () => {
             this.dismissed = true;
-            this.root.hidden = true;
+            removeFocused(this.band);
           },
         }),
       ],
     );
-    this.root.hidden = true;
   }
 
   show(reading: SignatureReading): void {
     const text = noticeText(reading);
-    this.root.hidden = text === null || this.dismissed;
     this.details.hidden = reading === "unreadable";
     this.text.textContent = text ?? "";
+    if (text === null) removeFocused(this.band);
+    else if (!this.dismissed && !this.band.isConnected) this.root.append(this.band);
   }
 }
 
