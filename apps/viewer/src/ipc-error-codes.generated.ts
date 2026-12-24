@@ -31,5 +31,7 @@ export type IpcErrorCode =
   | "file_changed"
   | "read_only_file"
   | "edit_mismatch"
+  | "unsupported_image"
+  | "image_too_large"
   | "unknown_recent"
   | "internal";

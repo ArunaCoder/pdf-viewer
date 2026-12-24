@@ -11,6 +11,7 @@ use super::dto::{DocumentInfo, RecentDto, RecentStateDto, SavedFile, Session};
 use super::{blocking, file_dialog, state_of};
 use crate::documents::{DocumentId, OpenDocument, Source};
 use crate::error::{IpcError, IpcErrorCode};
+use crate::image_file;
 use crate::recent::RecentId;
 use crate::saving::copy_unchanged;
 
@@ -133,6 +134,23 @@ pub async fn document_bytes<R: Runtime>(document_id: DocumentId, app: AppHandle<
     blocking(move || {
         let document = state_of(&app).documents.get(document_id)?;
         Ok(Response::new(document.bytes.to_vec()))
+    })
+    .await
+}
+
+/// O seletor nativo da imagem a pôr na página, e os bytes dela, conferidos; nenhum byte se a
+/// pessoa desistir.
+#[tauri::command]
+pub async fn pick_image<R: Runtime>(app: AppHandle<R>) -> Result<Response, IpcError> {
+    blocking(move || {
+        let picked = file_dialog(&app, "Inserir imagem")
+            .add_filter("Imagens", image_file::EXTENSIONS)
+            .blocking_pick_file();
+        let bytes = match picked.and_then(|path| path.into_path().ok()) {
+            Some(path) => image_file::read_image(&path)?,
+            None => Vec::new(),
+        };
+        Ok(Response::new(bytes))
     })
     .await
 }

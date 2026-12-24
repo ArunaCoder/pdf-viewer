@@ -29,6 +29,7 @@
     "allow-save-attachment",
     "allow-save-all-attachments",
     "allow-open-attachment-externally",
+    "allow-pick-image",
     "allow-save-document",
     "allow-save-edited-copy",
     "allow-set-unsaved",

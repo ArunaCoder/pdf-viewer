@@ -356,6 +356,10 @@ export function errorMessage(code: IpcErrorCode): string {
       return "O arquivo é somente leitura.";
     case "edit_mismatch":
       return "As alterações não correspondem ao documento que foi aberto; nada foi gravado.";
+    case "unsupported_image":
+      return "Este arquivo não é uma imagem que dá para pôr na página. Use PNG, JPEG, WebP, GIF ou BMP.";
+    case "image_too_large":
+      return "A imagem é grande demais. Use uma de até 25 MB e 64 megapixels.";
     case "unknown_recent":
       return "Este item não está mais na lista de recentes.";
     case "internal":
@@ -394,6 +398,12 @@ export const documentBytes = (documentId: number): Promise<ArrayBuffer> =>
 
 export const closeDocument = (documentId: number): Promise<void> =>
   call("close_document", { documentId });
+
+/** A imagem que a pessoa escolheu no seletor, já conferida; `null` se ela desistiu. */
+export async function pickImage(): Promise<ArrayBuffer | null> {
+  const bytes = await call<ArrayBuffer>("pick_image");
+  return bytes.byteLength > 0 ? bytes : null;
+}
 
 export const saveDocumentCopy = (documentId: number): Promise<SavedFile | null> =>
   call("save_document_copy", { documentId });
