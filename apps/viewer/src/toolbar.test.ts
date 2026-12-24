@@ -27,6 +27,9 @@ function viewWith(changes: Partial<ViewState> = {}) {
     nightMode: false,
     attachmentCount: 0,
     attachmentsFailed: false,
+    modified: false,
+    canSave: false,
+    signed: false,
     canGoBack: false,
     canGoForward: false,
     pageLabel: null,
@@ -54,6 +57,7 @@ function viewWith(changes: Partial<ViewState> = {}) {
     setScrollMode: vi.fn(),
     setSidebar: vi.fn(),
     setSpreadMode: vi.fn(),
+    showSignatures: vi.fn(),
     zoomIn: vi.fn(),
     zoomOut: vi.fn(),
   };
@@ -61,6 +65,7 @@ function viewWith(changes: Partial<ViewState> = {}) {
 
 const ACTIONS: ToolbarActions = {
   open: vi.fn(),
+  save: vi.fn(),
   saveCopy: vi.fn(),
   showInFolder: vi.fn(),
   print: vi.fn(),
@@ -169,6 +174,41 @@ it("imprimir está na barra e no menu, e só age com o documento lido", () => {
   closeMenu();
   toolbar.bind(viewWith({ loaded: false }));
   expect(named("Imprimir").disabled).toBe(true);
+});
+
+describe("salvar", () => {
+  const menuItem = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>(".menu .menu-item")].find(
+      (item) => item.querySelector(".menu-label")?.textContent === label,
+    );
+
+  it("o botão só aparece com alteração por salvar, e devolve o foco ao sumir", () => {
+    const view = viewWith();
+    const { toolbar, named } = mount(view);
+    expect(named("Salvar").hidden).toBe(true);
+    view.state.modified = true;
+    toolbar.render();
+    expect(named("Salvar").hidden).toBe(false);
+    expect(named("Salvar").title).toBe("Salvar (Ctrl+S)");
+    named("Salvar").focus();
+    named("Salvar").click();
+    expect(ACTIONS.save).toHaveBeenCalledOnce();
+    view.state.modified = false;
+    toolbar.render();
+    expect(named("Salvar").hidden).toBe(true);
+    expect(view.focus).toHaveBeenCalledOnce();
+  });
+
+  it("a linha do menu continua valendo para o que só está numa cópia", () => {
+    const view = viewWith();
+    const { named } = mount(view);
+    named("Mais opções").click();
+    expect(menuItem("Salvar")?.disabled).toBe(true);
+    closeMenu();
+    view.state.canSave = true;
+    named("Mais opções").click();
+    expect(menuItem("Salvar")?.disabled).toBe(false);
+  });
 });
 
 it("buscar o trecho escolhido na página fica guardado como o que se digitou", () => {

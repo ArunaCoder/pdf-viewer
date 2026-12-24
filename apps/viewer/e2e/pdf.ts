@@ -1,7 +1,7 @@
 // Um gerador mínimo de PDF para os testes de interface: cada cenário monta o documento de
 // que precisa em memória, sem arquivo binário no repositório e sem dependência nova.
 
-import { encryptionTrailer } from "./encryption";
+import { encryptionTrailer, encryptObjects } from "./encryption";
 
 export interface Rect {
   x: number;
@@ -48,6 +48,8 @@ export interface PdfSpec {
   title?: string;
   /** A senha que abre o documento. */
   password?: string;
+  /** Além de pedir `password`, cifra de verdade os textos e os conteúdos, com AES-256. */
+  encrypted?: boolean;
   /** As permissões do autor, o valor `/P` do PDF; sozinhas, o documento abre sem pedir senha. */
   permissions?: number;
 }
@@ -71,6 +73,13 @@ class ObjectTable {
     const id = this.reserve();
     this.set(id, body);
     return id;
+  }
+
+  /** Cifra o que já está na tabela; devolve o que entra no `trailer`. */
+  encrypt(password: string): string {
+    const { bodies, trailer } = encryptObjects(this.bodies, password);
+    this.bodies.splice(0, this.bodies.length, ...bodies);
+    return trailer;
   }
 
   serialize(root: number, info: number, trailer = ""): Buffer {
@@ -220,6 +229,7 @@ export function buildPdf(spec: PdfSpec): Buffer {
   }
   table.set(catalog, `<< ${parts.join(" ")} >>`);
   const info = table.add(`<< /Title ${literal(spec.title ?? "Documento de teste")} >>`);
+  if (spec.encrypted) return table.serialize(catalog, info, table.encrypt(spec.password ?? ""));
   const protectedFile = spec.password !== undefined || spec.permissions !== undefined;
   return table.serialize(catalog, info, protectedFile ? encryptionTrailer(spec) : "");
 }

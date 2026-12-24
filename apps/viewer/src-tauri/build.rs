@@ -29,6 +29,12 @@ const COMMANDS: &[&str] = &[
     "save_attachment",
     "save_all_attachments",
     "open_attachment_externally",
+    "save_document",
+    "save_edited_copy",
+    "set_unsaved",
+    "acknowledge_close",
+    "close_window",
+    "list_signatures",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

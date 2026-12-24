@@ -8,6 +8,8 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) expansível, campo de página, voltar e avançar.
 - **Busca** no texto com destaque de todas as ocorrências, contador, maiúsculas e palavras inteiras.
 - **Abas**, recentes, arrastar e soltar, "Abrir com" / duplo clique (associação `.pdf`) e instância única — o segundo arquivo abre numa aba nova.
+- **Formulários**: preencher e **salvar no próprio arquivo** ou numa cópia. O original só é trocado depois de o novo estar inteiro no disco, e nunca por cima do que outro programa gravou no meio-tempo; fechar a aba ou a janela com alterações pergunta antes.
+- **Assinaturas digitais**: aviso de documento assinado e lista com nome, data, motivo, local e o que cada assinatura abrange — se o documento foi alterado depois dela. A **validade não é conferida**, e o app diz isso.
 - **PDF protegido** por senha (a mesma senha libera a leitura dos anexos).
 - **Anexos**, pelos três caminhos do formato — árvore `EmbeddedFiles`, arquivos associados `/AF` (PDF/A-3, PDF 2.0) e anotações de clipe nas páginas:
   - lista com tipo, tamanho, datas, descrição, página de origem e relação PDF/A-3;
@@ -25,7 +27,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 
 | Para | Teclas |
 |---|---|
-| Arquivo | `Ctrl+O` abrir · `Ctrl+S` ou `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `Ctrl+D` propriedades |
+| Arquivo | `Ctrl+O` abrir · `Ctrl+S` salvar · `Ctrl+Shift+S` salvar cópia · `Ctrl+P` ou `Ctrl+Shift+P` imprimir · `Ctrl+D` propriedades |
 | Abas | `Ctrl+Tab` ou `Ctrl+PageDown` próxima · `Ctrl+Shift+Tab` ou `Ctrl+PageUp` anterior · `Ctrl+W` ou `Ctrl+F4` fechar |
 | Páginas | `Ctrl+G` ir para a página · `N` ou `J` próxima · `P` ou `K` anterior · `Home` primeira · `End` última · `Alt+←` voltar · `Alt+→` avançar |
 | Leitura | `PageDown` ou `Espaço` desce uma tela · `PageUp` ou `Shift+Espaço` sobe · `↓` `↑` `→` `←` rolam |
@@ -40,7 +42,7 @@ Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menu
 ## Estrutura
 
 ```text
-crates/pdf-attachments/   núcleo puro (sem Tauri, sem disco): lê, classifica e extrai anexos
+crates/pdf-attachments/   núcleo puro (sem Tauri, sem disco): lê, classifica e extrai anexos, e lê as assinaturas
   src/                    índice, travessia, datas PDF, nome seguro, tipo de arquivo
   tests/                  PDFs montados em memória para cada caso
   examples/sample_pdf.rs  gera um PDF de amostra com anexos de todos os tipos

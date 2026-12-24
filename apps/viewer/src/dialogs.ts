@@ -1,9 +1,59 @@
-// Os diálogos do documento: a senha do PDF protegido e as propriedades.
+// Os diálogos do documento: a pergunta com alternativas, a senha do PDF protegido e as
+// propriedades.
 
 import { el } from "./dom";
 import { formatBytes, formatPdfDate } from "./format";
+import type { IconName } from "./icons";
 import { type PDFDocumentProxy, pdfjsLib } from "./pdfjs";
 import { button, modal, toast } from "./ui";
+
+export interface Question<Value extends string> {
+  title: string;
+  subtitle: string;
+  icon: IconName;
+  /** Um parágrafo por item. */
+  text: string[];
+  /** As saídas além de Cancelar, que toda pergunta tem; a principal nasce com o foco. */
+  choices: ReadonlyArray<{ label: string; value: Value; primary?: boolean }>;
+}
+
+/** Faz uma pergunta e devolve a escolha; `null` para Cancelar, Esc, o X ou o clique fora. */
+export function ask<Value extends string>(question: Question<Value>): Promise<Value | null> {
+  const { dialog, body, footer, close, closed } = modal({
+    title: question.title,
+    subtitle: question.subtitle,
+    icon: question.icon,
+    size: "sm",
+  });
+  // O foco vai direto ao botão principal: sem a descrição, o leitor de tela pularia o texto.
+  body.id = `${dialog.getAttribute("aria-labelledby")}-text`;
+  dialog.setAttribute("aria-describedby", body.id);
+  body.append(...question.text.map((text) => el("p", { class: "modal-text", text })));
+  // A tecla que abriu a pergunta, se ainda estiver apertada, não a responde.
+  dialog.addEventListener("keydown", (event) => {
+    if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+  });
+  return new Promise((resolve) => {
+    // A resposta vale no clique ou no Esc: o `close` do diálogo só chega depois, e um atalho
+    // apertado nesse meio-tempo encontraria a pergunta ainda em aberto.
+    const answer = (value: Value | null) => () => {
+      resolve(value);
+      close();
+    };
+    dialog.addEventListener("cancel", () => resolve(null));
+    void closed.then(() => resolve(null));
+    footer.append(button({ label: "Cancelar", onClick: answer(null) }));
+    for (const { label, value, primary } of question.choices) {
+      const choice = button({
+        label,
+        variant: primary ? "primary" : "soft",
+        onClick: answer(value),
+      });
+      footer.append(choice);
+      if (primary) choice.focus();
+    }
+  });
+}
 
 /**
  * Pede a senha do PDF; `null` se o usuário desistir ou se `signal` avisar que o documento já
@@ -207,7 +257,10 @@ async function documentRows(pdf: PDFDocumentProxy): Promise<Row[]> {
     ["Páginas", String(pdf.numPages)],
     ["Tamanho da página", `${millimetres(viewport.width)} × ${millimetres(viewport.height)} mm`],
     ["Formulário", yesNo(dictionary.IsAcroFormPresent)],
-    ["Assinaturas digitais", yesNo(dictionary.IsSignaturesPresent)],
+    [
+      "Assinaturas digitais",
+      dictionary.IsSignaturesPresent === true ? "Presentes (validade não conferida)" : "Não",
+    ],
     ["Otimizado para web", yesNo(dictionary.IsLinearized)],
   ];
 }

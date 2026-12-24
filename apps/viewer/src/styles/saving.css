@@ -1,0 +1,19 @@
+/* ── Alterações por salvar ───────────────────────────────────────────────── */
+
+.tab-unsaved {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.tab-unsaved.saving {
+  animation: saving var(--dur-slow) var(--ease-out) infinite alternate;
+}
+
+@keyframes saving {
+  to {
+    opacity: 0.3;
+  }
+}

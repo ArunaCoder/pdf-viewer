@@ -15,12 +15,12 @@ import {
   closeDocument,
   type DocumentInfo,
   type OpenOutcome,
+  onCloseRequested,
   onDocumentsOpened,
   openRecent,
   pickDocuments,
   type RecentEntry,
   recentDocuments,
-  saveDocumentCopy,
   showInFolder,
   takePendingDocuments,
   toFailure,
@@ -28,6 +28,7 @@ import {
 import { viewerLib } from "./pdfjs";
 import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
 import { focusNextArea } from "./regions";
+import { WindowCloser } from "./saving";
 import { comboOf } from "./shortcuts";
 import { cycleIndex, indexAfterClose, insertionIndex } from "./tab-order";
 import { applyTheme, currentTheme } from "./theme";
@@ -65,11 +66,18 @@ export class App {
   );
   private readonly actions: ToolbarActions = {
     open: () => void this.pick(),
-    saveCopy: () => void this.saveCopy(),
+    save: () => this.active?.saver.save(),
+    saveCopy: () => void this.active?.saver.saveCopy(),
     showInFolder: () => void this.showInFolder(),
     print: () => void this.active?.print(),
     toggleFullscreen: () => void toggleFullscreen(),
   };
+  private readonly closer = new WindowCloser<DocumentView>(
+    () => this.views,
+    () => this.active,
+    (view) => this.activate(view),
+  );
+  private windowTitle = "";
   private readonly toolbar: Toolbar;
   private readonly themeButton: HTMLButtonElement;
 
@@ -127,6 +135,7 @@ export class App {
     });
     await this.listenForDrops();
     await onDocumentsOpened((outcome) => this.receive(outcome));
+    await onCloseRequested(() => void this.closer.run());
     this.receive(await takePendingDocuments());
     await this.refresh();
   }
@@ -166,9 +175,14 @@ export class App {
     void this.refresh();
   }
 
-  private async close(view: DocumentView): Promise<void> {
+  /** Fecha a aba; `false` se a pessoa preferiu mantê-la, com o que há nela por salvar. */
+  private async close(view: DocumentView): Promise<boolean> {
+    if (!this.views.includes(view)) return true;
+    // A pergunta é sobre o que está na tela.
+    if (view.state.modified && view !== this.active) this.activate(view);
+    if (!(await view.saver.confirmClose())) return false;
     const index = this.views.indexOf(view);
-    if (index < 0) return;
+    if (index < 0) return true;
     this.views.splice(index, 1);
     if (this.active === view) {
       const next = indexAfterClose(index, this.views.length + 1);
@@ -182,12 +196,21 @@ export class App {
       // O documento já sumiu da interface; a falha de liberar os bytes só pesa na memória.
       await closeDocument(view.info.id).catch(() => undefined);
     }
+    return true;
   }
 
-  /** Fecha `closing` um a um; a aba `keep` fica à vista se a ativa estiver entre elas. */
+  /**
+   * Fecha `closing` um a um; a aba `keep` fica à vista se a ativa estiver entre elas. Desistir
+   * de fechar uma delas para ali: ela fica à vista, e as seguintes não se fecham.
+   */
   private async closeAll(closing: DocumentView[], keep: DocumentView): Promise<void> {
-    if (this.active && closing.includes(this.active)) this.activate(keep);
-    for (const view of closing) await this.close(view);
+    const home = this.active && !closing.includes(this.active) ? this.active : keep;
+    if (this.active !== home) this.activate(home);
+    for (const view of closing) {
+      if (!(await this.close(view))) return;
+    }
+    // Perguntar sobre uma aba a trouxe para a frente.
+    if (this.active !== home && this.views.includes(home)) this.activate(home);
   }
 
   private tabEntries(id: number): MenuEntry[] {
@@ -231,7 +254,10 @@ export class App {
   }
 
   private changed(view: DocumentView): void {
-    if (view === this.active) this.toolbar.render();
+    if (view === this.active) {
+      this.toolbar.render();
+      this.renderTitle();
+    }
     this.renderTabs();
   }
 
@@ -252,16 +278,6 @@ export class App {
     } catch (error) {
       toast("error", toFailure(error).message);
       await this.refreshRecent();
-    }
-  }
-
-  private async saveCopy(): Promise<void> {
-    if (!this.active) return;
-    try {
-      const saved = await withProgress("Salvando…", saveDocumentCopy(this.active.info.id));
-      if (saved) toast("success", `Cópia salva em ${saved.path}`);
-    } catch (error) {
-      toast("error", toFailure(error).message);
     }
   }
 
@@ -294,12 +310,21 @@ export class App {
     this.welcome.hidden = !empty;
     this.toolbar.root.hidden = empty;
     this.renderTabs();
-    const title = this.active ? `${this.active.info.name} · ${APP_NAME}` : APP_NAME;
+    this.renderTitle();
+    if (empty) await this.refreshRecent();
+  }
+
+  private renderTitle(): void {
+    const view = this.active;
+    const title = view
+      ? `${view.state.modified ? "• " : ""}${view.info.name} · ${APP_NAME}`
+      : APP_NAME;
+    if (title === this.windowTitle) return;
+    this.windowTitle = title;
     document.title = title;
-    await getCurrentWindow()
+    void getCurrentWindow()
       .setTitle(title)
       .catch(() => undefined);
-    if (empty) await this.refreshRecent();
   }
 
   private renderTabs(): void {
@@ -325,6 +350,7 @@ export class App {
           el("span", { class: "tab-icon" }, [
             icon(view.info.parentId === null ? "file-pdf" : "paperclip", 15),
           ]),
+          unsavedMark(view),
           el("span", { class: "tab-name", text: view.info.name }),
           count > 0 ? el("span", { class: "tab-dot", title: `${count} anexo(s)` }) : null,
           button({
@@ -457,6 +483,7 @@ export class App {
   /** O que cada comando faz no documento ativo. */
   private readonly documentCommands: Record<CommandsOf<"document">, (view: DocumentView) => void> =
     {
+      save: () => void this.actions.save(),
       saveCopy: () => this.actions.saveCopy(),
       print: () => this.actions.print(),
       properties: (view) => void view.properties(),
@@ -543,6 +570,17 @@ export class App {
     const index = this.active ? this.views.indexOf(this.active) : 0;
     this.activate(this.views[cycleIndex(index, this.views.length, delta)] ?? null);
   }
+}
+
+/** O ponto na aba do documento com alterações por salvar. */
+function unsavedMark(view: DocumentView): HTMLElement | null {
+  if (!view.state.modified) return null;
+  const label = "Alterações não salvas";
+  return el("span", {
+    class: view.saver.saving ? "tab-unsaved saving" : "tab-unsaved",
+    title: label,
+    attrs: { role: "img", "aria-label": label },
+  });
 }
 
 function scroll(view: DocumentView, gesture: ScrollGesture): boolean {

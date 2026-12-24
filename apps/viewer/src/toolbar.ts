@@ -10,6 +10,8 @@ import { button, closeMenu, commandEntry, type MenuEntry, showMenu } from "./ui"
 
 export interface ToolbarActions {
   open(): void;
+  /** Devolve a gravação em curso, para o botão mostrar o andamento. */
+  save(): Promise<unknown> | undefined;
   saveCopy(): void;
   showInFolder(): void;
   print(): void;
@@ -37,6 +39,7 @@ export type ToolbarView = Pick<
   | "setScrollMode"
   | "setSidebar"
   | "setSpreadMode"
+  | "showSignatures"
   | "state"
   | "zoomIn"
   | "zoomOut"
@@ -67,6 +70,9 @@ export class Toolbar {
   private readonly searchBox: HTMLElement;
   private readonly searchButton: HTMLButtonElement;
   private readonly sidebarButton: HTMLButtonElement;
+  private readonly saveButton: HTMLButtonElement;
+  /** Não há lugar na barra para o botão de salvar. */
+  private saveCrowded = false;
   private readonly printButton: HTMLButtonElement;
   private readonly attachmentsButton: HTMLButtonElement;
   private readonly attachmentsLabel = el("span", { text: "Anexos" });
@@ -165,6 +171,12 @@ export class Toolbar {
       attrs: { "aria-expanded": "false" },
       onClick: () => (this.searchOpen ? this.closeSearch() : this.focusSearch()),
     });
+    this.saveButton = button({
+      icon: "save",
+      command: "save",
+      variant: "soft",
+      onClick: () => this.actions.save(),
+    });
     this.printButton = button({
       icon: "printer",
       command: "print",
@@ -211,6 +223,13 @@ export class Toolbar {
           commandEntry("zoomIn", { icon: "plus", run: () => this.view?.zoomIn() }),
           commandEntry("zoomOut", { icon: "minus", run: () => this.view?.zoomOut() }),
         ],
+      },
+      // Sem linhas próprias: "Salvar" está sempre no menu.
+      {
+        hide: (hidden) => {
+          this.saveCrowded = hidden;
+          this.renderSave();
+        },
       },
       {
         hide: (hidden) => history.toggleAttribute("hidden", hidden),
@@ -264,6 +283,7 @@ export class Toolbar {
         el("div", { class: "toolbar-group" }, [
           this.searchButton,
           this.searchBox,
+          this.saveButton,
           this.printButton,
           this.attachmentsButton,
           this.moreButton,
@@ -451,6 +471,7 @@ export class Toolbar {
       this.pageInput,
       this.searchButton,
       this.sidebarButton,
+      this.saveButton,
       this.printButton,
       this.attachmentsButton,
     ]) {
@@ -466,9 +487,19 @@ export class Toolbar {
     this.zoomButton.title = "Zoom";
     this.sidebarButton.classList.toggle("active", state.sidebarOpen);
     this.sidebarButton.setAttribute("aria-expanded", String(state.sidebarOpen));
+    this.renderSave();
     this.renderSearch(view);
     this.renderAttachments(view);
     this.fit();
+  }
+
+  /** O botão de salvar só existe enquanto há alteração por salvar. */
+  private renderSave(): void {
+    const hidden = this.saveCrowded || !this.view?.state.modified;
+    // Acionado pelo teclado, ele tinha o foco, e some com a alteração já salva.
+    const focused = document.activeElement === this.saveButton;
+    this.saveButton.hidden = hidden;
+    if (hidden && focused) this.view?.focus();
   }
 
   /** `4` e `de 30`; com rótulo de página, `iv` e `(4 de 30)`. */
@@ -532,6 +563,7 @@ export class Toolbar {
       this.pageTotal.textContent,
       this.zoomText.textContent,
       this.attachmentsBadge.textContent,
+      this.view?.state.modified,
     ].join("|");
     if (key === this.measured) return;
     this.measured = key;
@@ -607,6 +639,15 @@ export class Toolbar {
       checked: state.spreadMode === mode,
       run: () => view.setSpreadMode(mode),
     });
+    const signatures: MenuEntry[] = state.signed
+      ? [
+          {
+            label: "Assinaturas digitais",
+            icon: "signature",
+            run: () => void view.showSignatures(),
+          },
+        ]
+      : [];
     const overflow = this.pieces
       .slice(0, this.hiddenPieces)
       .flatMap((hidden) => hidden.entries?.() ?? []);
@@ -614,6 +655,11 @@ export class Toolbar {
       ...overflow.map((entry) => ({ ...entry, disabled: disabled || isDisabled(entry) })),
       ...(overflow.length > 0 ? [{ separator: true } as const] : []),
       commandEntry("open", { icon: "folder-open", run: () => this.actions.open() }),
+      commandEntry("save", {
+        icon: "save",
+        disabled: !state.canSave,
+        run: () => void this.actions.save(),
+      }),
       commandEntry("saveCopy", { icon: "download", run: () => this.actions.saveCopy() }),
       commandEntry("print", { icon: "printer", disabled, run: () => this.actions.print() }),
       {
@@ -623,6 +669,7 @@ export class Toolbar {
         run: () => this.actions.showInFolder(),
       },
       commandEntry("properties", { icon: "info", disabled, run: () => void view.properties() }),
+      ...signatures,
       { separator: true },
       { heading: "Rolagem" },
       scroll("Vertical", ScrollMode.VERTICAL),

@@ -24,6 +24,8 @@
 mod attachments;
 mod documents;
 pub mod dto;
+mod saving;
+mod signatures;
 
 use tauri::{AppHandle, Manager as _, Runtime, WebviewWindow};
 
@@ -51,6 +53,12 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         attachments::save_attachment,
         attachments::save_all_attachments,
         attachments::open_attachment_externally,
+        saving::save_document,
+        saving::save_edited_copy,
+        saving::set_unsaved,
+        saving::acknowledge_close,
+        saving::close_window,
+        signatures::list_signatures,
     ]
 }
 

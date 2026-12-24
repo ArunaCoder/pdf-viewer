@@ -38,7 +38,16 @@
   overflow: hidden;
 }
 
+/* O aviso do documento em cima, quando há, e a página no resto. */
 .viewer-wrap {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.viewer-area {
+  grid-row: 2;
   position: relative;
   min-width: 0;
 }

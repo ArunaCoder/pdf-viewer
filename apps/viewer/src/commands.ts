@@ -17,7 +17,8 @@ interface CommandSpec {
 
 export const COMMANDS = {
   open: { label: "Abrir PDF…", scope: "app", keys: ["ctrl+o"] },
-  saveCopy: { label: "Salvar cópia…", scope: "document", keys: ["ctrl+s", "ctrl+shift+s"] },
+  save: { label: "Salvar", scope: "document", keys: ["ctrl+s"] },
+  saveCopy: { label: "Salvar cópia…", scope: "document", keys: ["ctrl+shift+s"] },
   print: { label: "Imprimir…", scope: "document", keys: ["ctrl+p", "ctrl+shift+p"] },
   properties: { label: "Propriedades", scope: "document", keys: ["ctrl+d"] },
 

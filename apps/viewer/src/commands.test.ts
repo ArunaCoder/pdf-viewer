@@ -22,6 +22,7 @@ describe("tabela de comandos", () => {
   });
 
   it("acha o comando por qualquer uma das teclas dele", () => {
+    expect(commandOf("ctrl+s")).toBe("save");
     expect(commandOf("ctrl+shift+s")).toBe("saveCopy");
     expect(commandOf("ctrl+f4")).toBe("closeTab");
     expect(commandOf("ctrl+0")).toBe("fitPage");

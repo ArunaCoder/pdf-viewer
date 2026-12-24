@@ -13,6 +13,7 @@ import {
   documentBytes,
   type IpcFailure,
   listAttachments,
+  listSignatures,
   openExternalLink,
   toFailure,
 } from "./ipc";
@@ -28,8 +29,10 @@ import {
   viewerLib,
 } from "./pdfjs";
 import { printDocument } from "./print";
+import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
 import { Sidebar } from "./sidebar";
+import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
 
 export type FindStatus = "idle" | "found" | "not_found" | "wrapped" | "pending";
@@ -48,6 +51,12 @@ export interface ViewState {
   nightMode: boolean;
   attachmentCount: number | null;
   attachmentsFailed: boolean;
+  /** Há alteração que não está salva em arquivo nenhum. */
+  modified: boolean;
+  /** Se há o que salvar: alteração por salvar, ou que só está numa cópia. */
+  canSave: boolean;
+  /** O documento tem assinatura digital que o app conseguiu ler. */
+  signed: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   /** O rótulo da página atual (`iv`), quando o documento os tem. */
@@ -79,6 +88,7 @@ export class DocumentView {
   readonly root: HTMLElement;
   readonly state: ViewState;
   readonly findOptions: FindOptions = { caseSensitive: false, entireWord: false };
+  readonly saver: DocumentSaver;
   private readonly container: HTMLDivElement;
   private readonly eventBus: EventBus;
   private readonly linkService: PDFLinkService;
@@ -87,6 +97,8 @@ export class DocumentView {
   private readonly panel: AttachmentsPanel;
   private readonly loadingNote: HTMLElement;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
+  private readonly signatureNotice = new SignatureNotice(() => void this.showSignatures());
+  private signatures: Promise<SignatureReading> = Promise.resolve([]);
   private loadingTask: PDFDocumentLoadingTask | null = null;
   private pdf: PDFDocumentProxy | null = null;
   private sidebar: Sidebar | null = null;
@@ -116,12 +128,24 @@ export class DocumentView {
       nightMode: false,
       attachmentCount: null,
       attachmentsFailed: false,
+      modified: false,
+      canSave: false,
+      signed: false,
       canGoBack: false,
       canGoForward: false,
       pageLabel: null,
       hasText: null,
       find: { status: "idle", current: 0, total: 0 },
     };
+    this.saver = new DocumentSaver(info, {
+      changed: () => {
+        this.state.modified = this.saver.modified;
+        this.state.canSave = this.saver.canSave;
+        this.host.changed(this);
+      },
+      written: () => this.loadSignatures(),
+      signed: () => this.signedState(),
+    });
     const viewerElement = el("div", { class: "pdfViewer" });
     this.container = el(
       "div",
@@ -138,7 +162,10 @@ export class DocumentView {
     );
     this.root = el("section", { class: "workspace", dataset: { doc: String(info.id) } }, [
       this.sidebarSlot,
-      el("div", { class: "viewer-wrap" }, [this.container, this.loadingNote]),
+      el("div", { class: "viewer-wrap" }, [
+        this.signatureNotice.root,
+        el("div", { class: "viewer-area" }, [this.container, this.loadingNote]),
+      ]),
       this.panel.root,
     ]);
 
@@ -191,6 +218,7 @@ export class DocumentView {
         return;
       }
       this.pdf = pdf;
+      this.saver.attach(pdf);
       this.viewer.setDocument(pdf);
       // A primeira página ilegível falha aqui, depois de o documento já ter sido aceito.
       this.viewer.pagesPromise?.catch((error: unknown) => {
@@ -208,6 +236,7 @@ export class DocumentView {
       this.sidebarSlot.append(this.sidebar.root);
       this.host.changed(this);
       void this.loadAttachments();
+      this.loadSignatures();
     } catch (error) {
       if (this.destroyed) return;
       this.panel.setFailure(toFailure(isIpcFailure(error) ? error : UNREADABLE));
@@ -239,6 +268,31 @@ export class DocumentView {
       this.state.attachmentsFailed = true;
     }
     this.host.changed(this);
+  }
+
+  /** Lê as assinaturas do arquivo como ele está gravado — e de novo a cada gravação. */
+  private loadSignatures(): void {
+    const reading = listSignatures(this.info.id, this.password).catch(
+      (): SignatureReading => "unreadable",
+    );
+    this.signatures = reading;
+    void reading.then((signatures) => {
+      if (this.destroyed || this.signatures !== reading) return;
+      this.state.signed = signatures !== "unreadable" && signatures.length > 0;
+      this.signatureNotice.show(signatures);
+      this.host.changed(this);
+    });
+  }
+
+  private async signedState(): Promise<SignedState> {
+    const signatures = await this.signatures;
+    if (signatures === "unreadable") return "unknown";
+    return signatures.length > 0 ? "signed" : "unsigned";
+  }
+
+  async showSignatures(): Promise<void> {
+    const signatures = await this.signatures;
+    if (signatures !== "unreadable") showSignatures(this.info.name, signatures);
   }
 
   private showLoadError(error: unknown): void {
@@ -509,6 +563,7 @@ export class DocumentView {
   /** Libera o pdf.js (worker, páginas, fontes) e os bytes do lado Rust. */
   async destroy(): Promise<void> {
     this.destroyed = true;
+    this.saver.detach();
     this.lifetime.abort();
     this.dismissNotice?.();
     this.sidebar?.destroy();

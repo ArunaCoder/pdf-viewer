@@ -10,6 +10,7 @@ import type {
   DocumentInfo,
   OpenOutcome,
   RecentEntry,
+  Signature,
 } from "../src/ipc";
 
 export { expect };
@@ -19,6 +20,9 @@ export interface FakeDocument {
   name: string;
   bytes: Buffer;
   listing?: AttachmentListing;
+  signatures?: Signature[];
+  /** Documento que veio de um anexo, sem arquivo próprio em disco. */
+  fromAttachment?: boolean;
 }
 
 export interface LaunchOptions {
@@ -37,11 +41,15 @@ export interface LaunchOptions {
 export interface IpcCall {
   command: string;
   args: Record<string, unknown>;
+  /** Os cabeçalhos e o corpo (em base64) da chamada que leva bytes em vez de argumentos. */
+  headers?: Record<string, string>;
+  body?: string;
 }
 
 interface MockSetup {
   outcome: OpenOutcome;
   listings: Record<number, AttachmentListing>;
+  signatures: Record<number, Signature[]>;
   recent: RecentEntry[];
   responses: Record<string, unknown>;
   failures: Record<string, string>;
@@ -86,7 +94,10 @@ function installFakeRust(setup: MockSetup): void {
     attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
     verify_attachment: () => ({ status: "not_declared" }),
     save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
+    save_document: () => ({ path: "C:\\Documentos\\original.pdf" }),
+    save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf" }),
     save_attachment: () => ({ path: "C:\\Documentos\\anexo.xml" }),
+    list_signatures: ({ documentId }) => setup.signatures[Number(documentId)] ?? [],
     "plugin:event|listen": ({ event, handler }) => {
       const name = String(event);
       listeners.set(name, [...(listeners.get(name) ?? []), Number(handler)]);
@@ -98,8 +109,23 @@ function installFakeRust(setup: MockSetup): void {
       return null;
     },
   };
-  const invoke = async (command: string, args: Record<string, unknown> = {}): Promise<unknown> => {
-    window.ipcCalls.push({ command, args });
+  const base64 = (bytes: Uint8Array): string => {
+    let text = "";
+    for (const byte of bytes) text += String.fromCharCode(byte);
+    return btoa(text);
+  };
+  const invoke = async (
+    command: string,
+    payload: Record<string, unknown> | Uint8Array = {},
+    options: { headers?: Record<string, string> } = {},
+  ): Promise<unknown> => {
+    const binary = payload instanceof Uint8Array;
+    const args = binary ? {} : payload;
+    window.ipcCalls.push({
+      command,
+      args,
+      ...(binary ? { headers: options.headers ?? {}, body: base64(payload) } : {}),
+    });
     const delay = setup.delays[command];
     if (delay !== undefined) await new Promise((resolve) => setTimeout(resolve, delay));
     const code = setup.failures[command];
@@ -163,15 +189,18 @@ export class ViewerApp {
     delays = {},
     waitForPage = documents.length > 0,
   }: LaunchOptions = {}): Promise<void> {
-    const opened: DocumentInfo[] = documents.map(({ name, bytes }, index) => ({
+    const opened: DocumentInfo[] = documents.map(({ name, bytes, fromAttachment }, index) => ({
       id: index + 1,
       name,
       size: bytes.length,
-      path: `C:\\Documentos\\${name}`,
-      parentId: null,
+      path: fromAttachment ? null : `C:\\Documentos\\${name}`,
+      parentId: fromAttachment ? 0 : null,
     }));
     const listings = Object.fromEntries(
       documents.flatMap(({ listing }, index) => (listing ? [[index + 1, listing]] : [])),
+    );
+    const signatures = Object.fromEntries(
+      documents.map(({ signatures: found }, index) => [index + 1, found ?? []]),
     );
     await this.page.route("**/__document/*", async (route) => {
       const id = Number(new URL(route.request().url()).pathname.split("/").pop());
@@ -183,6 +212,7 @@ export class ViewerApp {
     await this.page.addInitScript(installFakeRust, {
       outcome: { opened, failed: [] },
       listings,
+      signatures,
       recent,
       responses,
       failures,
