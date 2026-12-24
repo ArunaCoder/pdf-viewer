@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pick-files-to-join"
+description = "Enables the pick_files_to_join command without any pre-configured scope."
+commands.allow = ["pick_files_to_join"]
+
+[[permission]]
+identifier = "deny-pick-files-to-join"
+description = "Denies the pick_files_to_join command without any pre-configured scope."
+commands.deny = ["pick_files_to_join"]

@@ -24,6 +24,7 @@
 //! que deixou de existir.
 
 mod app;
+mod assembly;
 mod attachments;
 mod documents;
 pub mod dto;
@@ -65,6 +66,10 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         saving::acknowledge_close,
         saving::close_window,
         signatures::list_signatures,
+        assembly::pick_files_to_join,
+        assembly::chosen_file_bytes,
+        assembly::save_new_file,
+        assembly::open_new_file,
         app::update_settings,
         app::about,
     ]

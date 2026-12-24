@@ -35,6 +35,10 @@
     "allow-acknowledge-close",
     "allow-close-window",
     "allow-list-signatures",
+    "allow-pick-files-to-join",
+    "allow-chosen-file-bytes",
+    "allow-save-new-file",
+    "allow-open-new-file",
     "allow-update-settings",
     "allow-about"
   ]

@@ -406,6 +406,21 @@ fn too_large(path: &Path) -> IpcError {
     )
 }
 
+/// Os bytes e a versão do arquivo em `path`, sem abri-lo como documento.
+///
+/// # Errors
+///
+/// Arquivo que não se lê ou maior que [`MAX_DOCUMENT_BYTES`].
+pub fn read_file(path: &Path) -> Result<(Vec<u8>, FileVersion), IpcError> {
+    let failed = |error: std::io::Error| IpcError::reading(path, &error);
+    let file = File::open(path).map_err(failed)?;
+    let version = FileVersion::of(&file).map_err(failed)?;
+    if version.size > MAX_DOCUMENT_BYTES {
+        return Err(too_large(path));
+    }
+    Ok((read_capped(file, path, version.size)?, version))
+}
+
 /// Lê `file` inteiro, com lugar para os `declared` bytes que os metadados davam.
 ///
 /// O teto vale para o arquivo que cresce durante a leitura: ela para um byte depois de

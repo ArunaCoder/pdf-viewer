@@ -85,6 +85,8 @@ pub enum IpcErrorCode {
     ReadOnlyFile,
     /// O conteúdo a gravar não é um acréscimo ao documento que foi aberto.
     EditMismatch,
+    /// O arquivo novo tomaria o lugar de um de onde ele saiu, ou de um que está aberto.
+    OverwritesSource,
     /// O item da lista de recentes não existe mais.
     UnknownRecent,
     /// Falha interna do app — trava envenenada, tarefa que não terminou.

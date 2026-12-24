@@ -367,6 +367,8 @@ export function errorMessage(code: IpcErrorCode): string {
       return "O arquivo é somente leitura.";
     case "edit_mismatch":
       return "As alterações não correspondem ao documento que foi aberto; nada foi gravado.";
+    case "overwrites_source":
+      return "O arquivo novo não pode tomar o lugar de um PDF que está em uso aqui. Escolha outro nome ou outra pasta.";
     case "unknown_recent":
       return "Este item não está mais na lista de recentes.";
     case "internal":

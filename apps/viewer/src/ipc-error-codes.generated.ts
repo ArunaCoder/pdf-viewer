@@ -32,5 +32,6 @@ export type IpcErrorCode =
   | "file_changed"
   | "read_only_file"
   | "edit_mismatch"
+  | "overwrites_source"
   | "unknown_recent"
   | "internal";

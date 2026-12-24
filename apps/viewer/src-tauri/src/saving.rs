@@ -42,7 +42,12 @@ pub fn check_edit(document: &OpenDocument, bytes: &[u8]) -> Result<(), IpcError>
     }
 }
 
-fn check_size(bytes: &[u8], limit: u64) -> Result<(), IpcError> {
+/// Confere que `bytes` não passa de `limit`.
+///
+/// # Errors
+///
+/// [`IpcErrorCode::DocumentTooLarge`].
+pub fn check_size(bytes: &[u8], limit: u64) -> Result<(), IpcError> {
     if u64::try_from(bytes.len()).is_ok_and(|size| size <= limit) {
         return Ok(());
     }
@@ -185,7 +190,8 @@ fn version_of(path: &Path) -> Option<FileVersion> {
     File::open(path).and_then(|file| FileVersion::of(&file)).ok()
 }
 
-fn is_same_file(one: &Path, other: &Path) -> bool {
+/// Se os dois caminhos são do mesmo arquivo.
+pub fn is_same_file(one: &Path, other: &Path) -> bool {
     match (fs::canonicalize(one), fs::canonicalize(other)) {
         (Ok(one), Ok(other)) => one == other,
         // O arquivo ainda não existe, ou o volume não resolve caminhos.
