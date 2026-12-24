@@ -166,6 +166,13 @@
   color: inherit;
 }
 
+/* O endereço que o documento guarda no link e não escreve. */
+.doc-link-target {
+  color: var(--paper-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
 /* O que falta no texto: fica no lugar, sem se confundir com o que o autor escreveu. */
 .doc-place,
 .doc-marker.unknown {

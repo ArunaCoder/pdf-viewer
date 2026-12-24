@@ -513,6 +513,7 @@ pub enum InlineDto {
     Note { index: usize },
     PageNumber,
     PageCount,
+    LinkTarget { address: String },
     Omitted { kind: OmissionDto },
 }
 
@@ -528,6 +529,7 @@ impl From<Inline> for InlineDto {
             Inline::Note(index) => Self::Note { index },
             Inline::PageNumber => Self::PageNumber,
             Inline::PageCount => Self::PageCount,
+            Inline::LinkTarget(address) => Self::LinkTarget { address },
             Inline::Omitted(omission) => Self::Omitted { kind: omission.into() },
         }
     }
@@ -1033,6 +1035,7 @@ mod tests {
                         Inline::Break,
                         Inline::Image(0),
                         Inline::Note(0),
+                        Inline::LinkTarget("https://a.br".to_owned()),
                         Inline::Omitted(Omission::Equation),
                     ],
                 ),
@@ -1072,7 +1075,8 @@ mod tests {
                 "blocks":[
                     {"type":"paragraph","role":{"kind":"heading","level":2},"marker":{"kind":"unknown"},"align":"center",
                      "inlines":[{"type":"text","text":"a","marks":["bold","italic"]},{"type":"break"},{"type":"image","index":0},
-                                {"type":"note","index":0},{"type":"omitted","kind":"equation"}]},
+                                {"type":"note","index":0},{"type":"link_target","address":"https://a.br"},
+                                {"type":"omitted","kind":"equation"}]},
                     {"type":"table","rows":[{"cells":[{"colSpan":2,"rowSpan":1,"blocks":[
                         {"type":"paragraph","role":{"kind":"list_item","level":1},
                          "marker":{"kind":"label","text":"1.","gap":"tab"},"align":"center","inlines":[]}]}]}]},

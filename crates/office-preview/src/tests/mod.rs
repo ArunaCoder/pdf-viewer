@@ -153,6 +153,7 @@ fn plain(paragraph: &Paragraph) -> String {
             Inline::Note(index) => format!("[nota {index}]"),
             Inline::PageNumber => "[página]".to_owned(),
             Inline::PageCount => "[páginas]".to_owned(),
+            Inline::LinkTarget(address) => format!(" <{address}>"),
             Inline::Omitted(omission) => format!("[{omission:?}]"),
         })
         .collect()

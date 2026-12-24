@@ -191,6 +191,8 @@ export type DocumentInline =
   | { type: "note"; index: number }
   | { type: "page_number" }
   | { type: "page_count" }
+  /** Aonde leva o link que acabou aqui, quando o texto dele não diz. */
+  | { type: "link_target"; address: string }
   | { type: "omitted"; kind: DocumentOmission };
 
 export interface DocumentCell {
