@@ -30,7 +30,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 
 ### Mudou
 
-- Um PDF de 100 MB ou mais mostra a primeira página sem esperar o arquivo inteiro e ocupa menos memória.
+- Um PDF de mais de 100 MB já não precisa chegar inteiro à tela para abrir. Conforme o arquivo, a primeira página aparece bem antes e a memória ocupada é menor.
 - Com muitas abas, só os cinco documentos mais recentes ficam carregados. Os outros soltam a memória e, escolhidos, voltam à mesma página; o que tem alteração nunca é solto.
 - O programa se chama Violeta PDF também na lista de aplicativos do Windows, e o instalador fala português.
 - Quem tinha escolhido a versão anterior como leitor padrão precisa escolher de novo, uma vez.
