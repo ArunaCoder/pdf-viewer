@@ -1,0 +1,25 @@
+// Gerado por `settings::tests::generated_settings_match_the_defaults` (src-tauri/src/settings.rs).
+// Não edite: rode `REGENERATE=1 cargo test -p pdf-viewer generated_settings` após mudar
+// as preferências.
+
+import type { Settings } from "./settings";
+
+export const DEFAULT_SETTINGS: Settings = {
+  appearance: {
+    sidebarWidth: 248,
+    theme: "system",
+  },
+  attachments: {
+    notice: true,
+  },
+  reading: {
+    nightMode: false,
+    scrollMode: "vertical",
+    sidebar: true,
+    spreadMode: "none",
+    zoom: "auto",
+  },
+};
+
+/** A faixa que a largura da barra lateral aceita, em pixels. */
+export const SIDEBAR_WIDTH = { min: 200, max: 420 };

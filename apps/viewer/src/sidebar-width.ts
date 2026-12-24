@@ -1,11 +1,10 @@
-// A largura da barra lateral: os limites, a escolha guardada e a alça que a muda, por arraste e
-// pelo teclado. A largura é uma só para todas as abas.
+// A largura da barra lateral: os limites na janela e a alça que a muda, por arraste e pelo
+// teclado. É uma preferência, e vale para todas as abas.
 
 import { el } from "./dom";
+import { changeSettings, settings, watchSettings } from "./settings";
+import { DEFAULT_SETTINGS, SIDEBAR_WIDTH } from "./settings-defaults.generated";
 
-const KEY = "violeta.sidebar-width";
-const MIN = 200;
-const MAX = 420;
 /** Quanto da janela a barra pode tomar, igual ao de `--sidebar-fit`: o documento fica com mais. */
 const SHARE = 0.4;
 /** Quanto a seta muda a largura, em pixels. */
@@ -13,37 +12,24 @@ const STEP = 16;
 
 /** A maior largura que a barra pode ter numa janela de `windowWidth`. */
 export function maxWidth(windowWidth: number): number {
-  return Math.max(MIN, Math.min(MAX, Math.floor(windowWidth * SHARE)));
+  const { min, max } = SIDEBAR_WIDTH;
+  return Math.max(min, Math.min(max, Math.floor(windowWidth * SHARE)));
 }
 
 /** `width` dentro dos limites da janela, em pixels inteiros. */
 export function clampWidth(width: number, windowWidth: number): number {
-  return Math.round(Math.min(Math.max(width, MIN), maxWidth(windowWidth)));
+  return Math.round(Math.min(Math.max(width, SIDEBAR_WIDTH.min), maxWidth(windowWidth)));
 }
 
-/** A largura que a pessoa escolheu; `null` quando vale a do tema. */
-export function storedSidebarWidth(): number | null {
-  try {
-    const width = Number.parseInt(localStorage.getItem(KEY) ?? "", 10);
-    return Number.isNaN(width) ? null : Math.min(Math.max(width, MIN), MAX);
-  } catch {
-    return null;
-  }
+/** Põe a largura na página e a mantém em dia com as preferências. */
+export function followSidebarWidth(): void {
+  const render = (): void => showWidth(settings().appearance.sidebarWidth);
+  render();
+  watchSettings(render);
 }
 
-function storeSidebarWidth(width: number | null): void {
-  try {
-    if (width === null) localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, String(width));
-  } catch {
-    // Sem armazenamento, a largura vale só para esta sessão.
-  }
-}
-
-export function applySidebarWidth(width: number | null): void {
-  const { style } = document.documentElement;
-  if (width === null) style.removeProperty("--sidebar-w");
-  else style.setProperty("--sidebar-w", `${width}px`);
+function showWidth(width: number): void {
+  document.documentElement.style.setProperty("--sidebar-w", `${width}px`);
 }
 
 /** A alça na borda de `sidebar`. */
@@ -56,24 +42,22 @@ export function sidebarResizer(sidebar: HTMLElement): HTMLElement {
       tabindex: "0",
       "aria-label": "Largura do painel",
       "aria-orientation": "vertical",
-      "aria-valuemin": String(MIN),
+      "aria-valuemin": String(SIDEBAR_WIDTH.min),
     },
   });
-  const showValue = (): void => {
-    handle.setAttribute("aria-valuenow", String(sidebar.offsetWidth));
-    handle.setAttribute("aria-valuemax", String(maxWidth(window.innerWidth)));
-  };
-  const resize = (width: number | null): void => {
-    applySidebarWidth(width);
-    // A coluna da barra desliza ao abrir e ao fechar; aqui ela tem de acompanhar o gesto.
+  /** O que mudou a largura foi um gesto na alça, e a coluna tem de acompanhá-lo sem deslizar. */
+  const settle = (): void => {
     const area = sidebar.closest(".workspace");
     for (const animation of area?.getAnimations() ?? []) animation.finish();
     showValue();
   };
-  const choose = (width: number | null): void => {
-    const chosen = width === null ? null : clampWidth(width, window.innerWidth);
-    resize(chosen);
-    storeSidebarWidth(chosen);
+  const showValue = (): void => {
+    handle.setAttribute("aria-valuenow", String(sidebar.offsetWidth));
+    handle.setAttribute("aria-valuemax", String(maxWidth(window.innerWidth)));
+  };
+  const choose = (width: number): void => {
+    void changeSettings({ appearance: { sidebarWidth: width } });
+    settle();
   };
 
   let drag: { from: number; width: number } | null = null;
@@ -86,13 +70,14 @@ export function sidebarResizer(sidebar: HTMLElement): HTMLElement {
   handle.addEventListener("mousedown", (event) => event.preventDefault());
   handle.addEventListener("pointermove", (event) => {
     if (!drag) return;
-    resize(clampWidth(drag.width + event.clientX - drag.from, window.innerWidth));
+    showWidth(clampWidth(drag.width + event.clientX - drag.from, window.innerWidth));
+    settle();
   });
   handle.addEventListener("lostpointercapture", () => {
-    if (drag && sidebar.offsetWidth !== drag.width) storeSidebarWidth(sidebar.offsetWidth);
+    if (drag && sidebar.offsetWidth !== drag.width) choose(sidebar.offsetWidth);
     drag = null;
   });
-  handle.addEventListener("dblclick", () => choose(null));
+  handle.addEventListener("dblclick", () => choose(DEFAULT_SETTINGS.appearance.sidebarWidth));
   // Outra aba pode ter mudado a largura, e a janela, o limite.
   handle.addEventListener("focus", showValue);
   handle.addEventListener("keydown", (event) => {
@@ -101,14 +86,14 @@ export function sidebarResizer(sidebar: HTMLElement): HTMLElement {
     const targets: Record<string, number> = {
       ArrowRight: width + STEP,
       ArrowLeft: width - STEP,
-      Home: MIN,
-      End: MAX,
+      Home: SIDEBAR_WIDTH.min,
+      End: SIDEBAR_WIDTH.max,
     };
     const target = targets[event.key];
     if (target === undefined) return;
     event.preventDefault();
     event.stopPropagation();
-    choose(target);
+    choose(clampWidth(target, window.innerWidth));
   });
   return handle;
 }

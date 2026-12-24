@@ -1,3 +1,4 @@
+import type { SettingsChange } from "../src/settings";
 import type { ViewerApp } from "./app";
 import { expect, test } from "./app";
 import { textPdf } from "./pdf";
@@ -15,6 +16,12 @@ function widths(app: ViewerApp): Promise<{ bar: number; column: number }> {
       root.querySelector(selector)?.getBoundingClientRect().width ?? 0;
     return { bar: width(".sidebar"), column: width(".sidebar-slot") };
   });
+}
+
+/** As larguras que o Rust recebeu para guardar. */
+async function saved(app: ViewerApp): Promise<unknown[]> {
+  const calls = await app.calls("update_settings");
+  return calls.map(({ args }) => (args.changes as SettingsChange).appearance?.sidebarWidth);
 }
 
 /** Puxa a borda da barra, sem soltar. */
@@ -43,23 +50,19 @@ test("arrastar a borda muda a largura junto com o gesto, dentro dos limites", as
   expect((await widths(app)).bar).toBe(200);
 });
 
-test("a largura vale para as outras abas, fica para a próxima vez e volta ao original", async ({
-  app,
-}) => {
+test("a largura guardada volta com o app, e a nova vale em todas as abas", async ({ app }) => {
   const documents = [...DOCUMENT.documents, { name: "b.pdf", bytes: textPdf("B", 3) }];
-  await app.launch({ documents });
+  await app.launch({ documents, settings: { appearance: { sidebarWidth: 300 } } });
+  expect((await widths(app)).bar).toBe(300);
   await pull(app, 60);
+  expect(await saved(app), "só se guarda a largura em que a pessoa soltou").toEqual([]);
   await app.page.mouse.up();
+  await expect.poll(() => saved(app)).toEqual([360]);
   await app.tab("contrato.pdf").click();
-  expect((await widths(app)).bar).toBe(308);
-  await app.page.reload();
-  await app.waitForPage();
-  expect((await widths(app)).bar).toBe(308);
+  expect((await widths(app)).bar).toBe(360);
   await handle(app).dblclick();
-  expect((await widths(app)).bar).toBe(248);
-  await app.page.reload();
-  await app.waitForPage();
-  expect((await widths(app)).bar).toBe(248);
+  await expect.poll(async () => (await widths(app)).bar, "dois cliques, a original").toBe(248);
+  await expect.poll(() => saved(app)).toEqual([360, 248]);
 });
 
 test("pelo teclado, as setas mudam a largura, e Home e End vão aos limites", async ({ app }) => {
@@ -81,9 +84,8 @@ test("pelo teclado, as setas mudam a largura, e Home e End vão aos limites", as
 });
 
 test("na janela estreita, o documento fica com a maior parte", async ({ app }) => {
-  await app.page.addInitScript(() => localStorage.setItem("violeta.sidebar-width", "420"));
   await app.page.setViewportSize({ width: 720, height: 700 });
-  await app.launch(DOCUMENT);
+  await app.launch({ ...DOCUMENT, settings: { appearance: { sidebarWidth: 420 } } });
   await app.page.keyboard.press("F4");
   await expect.poll(async () => (await widths(app)).column).toBe(288);
   await handle(app).focus();

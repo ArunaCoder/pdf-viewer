@@ -34,6 +34,8 @@
     "allow-set-unsaved",
     "allow-acknowledge-close",
     "allow-close-window",
-    "allow-list-signatures"
+    "allow-list-signatures",
+    "allow-update-settings",
+    "allow-about"
   ]
 }

@@ -2751,6 +2751,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "winapi-util",
+ "windows-version",
 ]
 
 [[package]]

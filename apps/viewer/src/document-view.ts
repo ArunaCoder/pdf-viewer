@@ -39,9 +39,11 @@ import {
 import { printDocument } from "./print";
 import { DocumentSaver, type SignedState } from "./saving";
 import { selectionEdge } from "./select-all";
+import { settings } from "./settings";
 import { Sidebar } from "./sidebar";
 import { SignatureNotice, type SignatureReading, showSignatures } from "./signatures";
 import { button, toast } from "./ui";
+import { SCROLL_MODES, SPREAD_MODES } from "./view-modes";
 import { ViewportFit } from "./viewport-fit";
 
 export interface ViewState {
@@ -126,6 +128,7 @@ export class DocumentView {
       },
     });
     this.findOptions = this.search.options;
+    const { reading } = settings();
     this.state = {
       loaded: false,
       page: 1,
@@ -134,13 +137,13 @@ export class DocumentView {
       canGoBack: false,
       canGoForward: false,
       scale: 1,
-      scaleValue: "auto",
+      scaleValue: reading.zoom,
       rotation: 0,
-      scrollMode: viewerLib.ScrollMode.VERTICAL,
-      spreadMode: viewerLib.SpreadMode.NONE,
-      sidebarOpen: window.innerWidth >= 1100,
+      scrollMode: SCROLL_MODES[reading.scrollMode],
+      spreadMode: SPREAD_MODES[reading.spreadMode],
+      sidebarOpen: reading.sidebar && window.innerWidth >= 1100,
       drawerOpen: false,
-      nightMode: false,
+      nightMode: reading.nightMode,
       attachmentCount: null,
       attachmentsFailed: false,
       modified: false,
@@ -305,7 +308,7 @@ export class DocumentView {
       this.panel.setListing(listing);
       this.state.attachmentCount = listing.attachments.length;
       this.state.attachmentsFailed = listing.incomplete && listing.attachments.length === 0;
-      if (listing.attachments.length > 0) {
+      if (listing.attachments.length > 0 && settings().attachments.notice) {
         const count = listing.attachments.length;
         this.dismissNotice = toast(
           "info",
@@ -374,7 +377,12 @@ export class DocumentView {
 
   private wireEvents(): void {
     const bus = this.eventBus;
-    bus.on("pagesinit", () => this.fit.apply());
+    // O pdf.js começa cada documento com os modos dele, e só os aceita a partir daqui.
+    bus.on("pagesinit", () => {
+      this.viewer.scrollMode = this.state.scrollMode;
+      this.viewer.spreadMode = this.state.spreadMode;
+      this.fit.apply();
+    });
     bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => {
       this.state.page = pageNumber;
       this.state.pageLabel = labelOf(this.pageLabels, pageNumber);

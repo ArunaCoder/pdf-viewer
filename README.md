@@ -21,7 +21,8 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
 - **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
 - **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
-- Propriedades do documento, leitura noturna, tema claro/escuro, tela cheia.
+- Propriedades do documento, leitura noturna, tela cheia; tema claro, escuro ou o do Windows.
+- Configurações: tema, zoom, rolagem e painel com que os documentos abrem, e aviso de anexos.
 
 ## Atalhos
 
@@ -35,7 +36,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 | Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior |
 | Zoom | `Ctrl +` aumentar · `Ctrl −` diminuir · `Ctrl+0` página inteira · `Ctrl+1` tamanho real · `Ctrl+2` ajustar à largura |
 | Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
-| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia |
+| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+,` configurações · `F1` lista de atalhos |
 
 Os nomes e as teclas vêm de uma tabela só, `apps/viewer/src/commands.ts`: menus, dicas e teclado a leem, e um teste confere esta lista contra ela.
 
@@ -50,7 +51,7 @@ crates/office-preview/    núcleo puro: lê .docx e .odt como entrada hostil e d
 apps/viewer/              o app
   src/                    webview TypeScript (pdf.js), design system em styles/
   e2e/                    testes de interface: o webview compilado no navegador, com o Rust simulado
-  src-tauri/              casca Rust: comandos IPC, documentos, recentes, escrita segura
+  src-tauri/              casca Rust: comandos IPC, documentos, preferências, recentes, escrita segura
 ```
 
 Por que o pdf.js renderiza e o Rust lê os anexos: os motores de renderização maduros em Rust embrulham C/C++ (MuPDF, PDFium), que a estação de build não compila. O pdf.js é o renderizador mais completo disponível no webview, e os anexos — onde mora o risco de segurança — ficam com o Rust, testado e com as réguas no núcleo.
