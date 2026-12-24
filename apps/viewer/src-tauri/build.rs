@@ -51,6 +51,7 @@ const COMMANDS: &[&str] = &[
     "recent_log",
     "show_log_folder",
     "check_update",
+    "tabs_after_update",
     "download_update",
     "install_update",
 ];
