@@ -282,3 +282,27 @@ test("a barra não pisca enquanto se digita um termo que não existe", async ({ 
   const heights = await page.evaluate(() => Reflect.get(window, "heights") as number[]);
   expect(new Set(heights).size).toBe(1);
 });
+
+test("a opção que restringe a busca fica à vista no campo, e explica a falta de resultado", async ({
+  app,
+}) => {
+  await app.launch({ documents: [{ name: "a.pdf", bytes: textPdf("Relatório", 4) }] });
+  const { page } = app;
+  const options = page.getByRole("button", { name: /^Opções de busca/ });
+  const note = page.locator(".search-box").getByRole("status");
+  await page.locator(".search-input").fill("Relató");
+  await expect(page.locator(".search-count")).toHaveText("1 de 4");
+  await expect(options).toHaveAccessibleName("Opções de busca");
+  await expect(options).not.toHaveClass(/active/);
+
+  await options.click();
+  await page.getByRole("menuitemcheckbox", { name: "Palavras inteiras" }).click();
+  await expect(options).toHaveAccessibleName("Opções de busca: Palavras inteiras");
+  await expect(options).toHaveClass(/active/);
+  await expect(note).toHaveText("Nenhum resultado com “Palavras inteiras”.");
+
+  await options.click();
+  await page.getByRole("menuitemcheckbox", { name: "Palavras inteiras" }).click();
+  await expect(options).toHaveAccessibleName("Opções de busca");
+  await expect(note).toHaveText("");
+});

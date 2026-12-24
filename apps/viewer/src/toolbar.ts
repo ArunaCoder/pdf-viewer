@@ -47,6 +47,12 @@ export type ToolbarView = Pick<
 
 const ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
+/** O que a busca pode exigir a mais do que acha. */
+const FIND_OPTIONS = [
+  { label: "Diferenciar maiúsculas", option: "caseSensitive" },
+  { label: "Palavras inteiras", option: "entireWord" },
+] as const;
+
 /** Um conjunto da barra que cede lugar quando falta espaço, e onde ele passa a estar. */
 interface Piece {
   hide: (hidden: boolean) => void;
@@ -65,6 +71,7 @@ export class Toolbar {
   private readonly searchInput: HTMLInputElement;
   private readonly searchCount = el("span", { class: "search-count" });
   private readonly searchNote = note();
+  private readonly searchOptions: HTMLButtonElement;
   private readonly searchBox: HTMLElement;
   private readonly searchButton: HTMLButtonElement;
   private readonly sidebarButton: HTMLButtonElement;
@@ -137,6 +144,13 @@ export class Toolbar {
       button({ icon: "rotate-cw", command: "rotateRight", onClick: () => this.view?.rotate(90) }),
     ];
     this.searchInput = this.searchField();
+    this.searchOptions = button({
+      icon: "more",
+      title: "Opções de busca",
+      size: "sm",
+      attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+      onClick: () => this.searchMenu(),
+    });
     this.searchBox = el("div", { class: "search-box", attrs: { role: "search" } }, [
       icon("search", 16),
       this.searchInput,
@@ -153,13 +167,7 @@ export class Toolbar {
         size: "sm",
         onClick: () => this.findNext(false),
       }),
-      button({
-        icon: "more",
-        title: "Opções de busca",
-        size: "sm",
-        attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
-        onClick: (event) => this.searchMenu(event.currentTarget as HTMLElement),
-      }),
+      this.searchOptions,
       this.searchNote,
     ]);
     this.searchButton = button({
@@ -527,8 +535,13 @@ export class Toolbar {
         : `(${number} de ${state.pages})`;
   }
 
-  private renderSearch({ state }: ToolbarView): void {
+  private renderSearch({ state, findOptions }: ToolbarView): void {
     const { status, current, total } = state.find;
+    const narrowing = FIND_OPTIONS.filter(({ option }) => findOptions[option]);
+    this.searchOptions.classList.toggle("active", narrowing.length > 0);
+    const options = ["Opções de busca", narrowing.map(({ label }) => label).join(", ")];
+    this.searchOptions.title = options.filter(Boolean).join(": ");
+    this.searchOptions.setAttribute("aria-label", this.searchOptions.title);
     const searching = this.searchInput.value.trim() !== "";
     const textless = state.hasText === false;
     // Enquanto a próxima busca corre, vale o que a anterior disse: a barra não pisca a cada
@@ -543,7 +556,7 @@ export class Toolbar {
       textless && (searching || focused)
         ? "Este PDF é uma imagem: não há texto para buscar."
         : missing
-          ? "Nenhum resultado."
+          ? missingText(narrowing.map(({ label }) => label))
           : "";
     if (this.searchNote.textContent !== message) this.searchNote.textContent = message;
     this.renderRows();
@@ -618,22 +631,22 @@ export class Toolbar {
     ]);
   }
 
-  private searchMenu(anchor: HTMLElement): void {
+  private searchMenu(): void {
     const { view } = this;
     if (!view) return;
-    const toggle = (label: string, option: "caseSensitive" | "entireWord"): MenuEntry => ({
-      label,
-      kind: "toggle",
-      checked: view.findOptions[option],
-      run: () => {
-        view.findOptions[option] = !view.findOptions[option];
-        view.find(this.searchInput.value, { again: false, previous: false });
-      },
-    });
-    showMenu(anchor, [
-      toggle("Diferenciar maiúsculas", "caseSensitive"),
-      toggle("Palavras inteiras", "entireWord"),
-    ]);
+    showMenu(
+      this.searchOptions,
+      FIND_OPTIONS.map(({ label, option }) => ({
+        label,
+        kind: "toggle",
+        checked: view.findOptions[option],
+        run: () => {
+          view.findOptions[option] = !view.findOptions[option];
+          view.find(this.searchInput.value, { again: false, previous: false });
+          this.render();
+        },
+      })),
+    );
   }
 
   private moreMenu(): void {
@@ -724,6 +737,13 @@ function piece(children: HTMLElement[]): HTMLElement {
 
 function isDisabled(entry: MenuEntry): boolean {
   return "disabled" in entry && entry.disabled === true;
+}
+
+/** O filtro ligado e esquecido é o motivo mais comum de não achar o que está na página. */
+function missingText(narrowing: string[]): string {
+  if (narrowing.length > 1) return "Nenhum resultado com as opções ligadas.";
+  const [only] = narrowing;
+  return only ? `Nenhum resultado com “${only}”.` : "Nenhum resultado.";
 }
 
 function countText(status: string, current: number, total: number): string {
