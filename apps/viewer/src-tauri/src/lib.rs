@@ -27,10 +27,13 @@ mod file_version;
 mod fs_ops;
 mod ipc;
 mod logger;
+mod memory;
 mod navigation;
 mod opened_copies;
+mod reading;
 mod recent;
 mod saving;
+mod session;
 mod settings;
 mod state;
 mod stored_json;
@@ -70,8 +73,9 @@ pub fn run() {
     match built {
         Ok(app) => app.run(|app, event| {
             if matches!(event, RunEvent::Exit) {
-                let copies = app.state::<AppState>().opened_copies.clone();
-                copies.clean(&copies.receipts());
+                let state = app.state::<AppState>();
+                state.finish();
+                state.opened_copies.clean(&state.opened_copies.receipts());
             }
         }),
         Err(error) => stop(&error),
@@ -108,6 +112,10 @@ fn state_plugin<R: Runtime>() -> TauriPlugin<R> {
 fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let state = app.state::<AppState>().inner().clone();
     clean_leftovers(&state);
+    // Antes dos arquivos pedidos agora, que ficam depois das abas da última vez.
+    if let Err(error) = state.begin_session() {
+        log::warn!("could not restore the last session: {error}");
+    }
     // Antes da janela, para a primeira aba já estar a caminho enquanto o WebView2 sobe.
     let cwd = std::env::current_dir().unwrap_or_default();
     let paths = document_paths(std::env::args_os().skip(1), &cwd);

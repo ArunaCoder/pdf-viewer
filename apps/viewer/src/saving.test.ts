@@ -65,7 +65,7 @@ class FakePdf implements EditablePdf {
 }
 
 function setup(path: string | null = "C:\\Documentos\\a.pdf", signed: SignedState = "unsigned") {
-  const info: DocumentInfo = { id: 7, name: "a.pdf", size: 10, path, parentId: null };
+  const info: DocumentInfo = { id: 7, name: "a.pdf", size: 10, path, parentId: null, view: null };
   const host = { changed: vi.fn(), written: vi.fn(), signed: () => Promise.resolve(signed) };
   const saver = new DocumentSaver(info, host);
   const pdf = new FakePdf();

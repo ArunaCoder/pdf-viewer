@@ -7,12 +7,14 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Runtime, Url};
 use tauri_plugin_opener::OpenerExt as _;
 
-use super::dto::{DocumentInfo, RecentDto, RecentStateDto, SavedFile, Session};
+use super::dto::{DocumentInfo, RecentDto, RecentStateDto, Reopened, SavedFile, Session};
 use super::{blocking, file_dialog, state_of};
 use crate::documents::{DocumentId, OpenDocument, Source};
 use crate::error::{IpcError, IpcErrorCode};
+use crate::reading::ReadingView;
 use crate::recent::RecentId;
 use crate::saving::copy_unchanged;
+use crate::session::Tabs;
 
 /// Os esquemas de link que o app entrega ao sistema.
 const OPENABLE_SCHEMES: &[&str] = &["http", "https", "mailto"];
@@ -51,8 +53,7 @@ pub async fn recent_documents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Recen
         let state = state_of(&app);
         let mut recent = state.recent()?;
         Ok(recent
-            .items()
-            .iter()
+            .listed()
             .map(|item| RecentDto {
                 id: item.id,
                 name: item.entry.name.clone(),
@@ -94,16 +95,10 @@ pub async fn remove_recent<R: Runtime>(recent_id: RecentId, app: AppHandle<R>) -
     .await
 }
 
-/// Esvazia a lista de recentes.
+/// Esvazia a lista de recentes, e com ela tudo o que o app guarda sobre a leitura.
 #[tauri::command]
 pub async fn clear_recent<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcError> {
-    blocking(move || {
-        state_of(&app)
-            .recent()?
-            .clear()
-            .map_err(|error| IpcError::io("saving the recent files list", &error))
-    })
-    .await
+    blocking(move || state_of(&app).forget_documents()).await
 }
 
 /// O caminho do recente. A trava da lista solta antes de alguém ir ao disco com ele.
@@ -131,8 +126,51 @@ fn file_state(path: &Path) -> RecentStateDto {
 #[tauri::command]
 pub async fn document_bytes<R: Runtime>(document_id: DocumentId, app: AppHandle<R>) -> Result<Response, IpcError> {
     blocking(move || {
-        let document = state_of(&app).documents.get(document_id)?;
+        let state = state_of(&app);
+        let document = state.documents.get(document_id)?;
+        state.session()?.loading(document_id);
         Ok(Response::new(document.bytes.to_vec()))
+    })
+    .await
+}
+
+/// O documento apareceu na tela, ou a página mostrou por que não.
+#[tauri::command]
+pub async fn document_shown<R: Runtime>(document_id: DocumentId, app: AppHandle<R>) -> Result<(), IpcError> {
+    blocking(move || {
+        state_of(&app).session()?.loaded(document_id);
+        Ok(())
+    })
+    .await
+}
+
+/// Guarda como a pessoa está vendo o documento.
+#[tauri::command]
+pub async fn remember_view<R: Runtime>(
+    document_id: DocumentId,
+    view: ReadingView,
+    app: AppHandle<R>,
+) -> Result<(), IpcError> {
+    blocking(move || state_of(&app).remember_view(document_id, view)).await
+}
+
+/// Guarda quais são as abas, na ordem da tela, e a que está à frente.
+#[tauri::command]
+pub async fn set_tabs<R: Runtime>(tabs: Tabs, app: AppHandle<R>) -> Result<(), IpcError> {
+    blocking(move || state_of(&app).set_tabs(tabs)).await
+}
+
+/// A resposta da pessoa às abas de uma sessão que não terminou bem: reabri-las, ou esquecê-las.
+#[tauri::command]
+pub async fn restore_tabs<R: Runtime>(accepted: bool, app: AppHandle<R>) -> Result<Reopened, IpcError> {
+    blocking(move || {
+        let state = state_of(&app);
+        if accepted {
+            state.reopen_offered()
+        } else {
+            state.refuse_offered()?;
+            Ok(Reopened::default())
+        }
     })
     .await
 }
@@ -143,6 +181,7 @@ pub async fn close_document<R: Runtime>(document_id: DocumentId, app: AppHandle<
     blocking(move || {
         let state = state_of(&app);
         state.closing.set_unsaved(document_id, false);
+        state.document_closed(document_id)?;
         if state.documents.close(document_id)? {
             log::info!("closed document {document_id}");
         }

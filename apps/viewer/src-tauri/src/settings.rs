@@ -31,6 +31,7 @@ pub struct Settings {
     pub appearance: Appearance,
     pub reading: Reading,
     pub attachments: Attachments,
+    pub privacy: Privacy,
 }
 
 /// A aparência do app.
@@ -125,6 +126,38 @@ impl Default for Attachments {
     }
 }
 
+/// O que o app guarda sobre a leitura (vide `memory.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Privacy {
+    /// Se guarda quais documentos foram abertos. Sem isto não há onde guardar o resto.
+    pub remember_documents: bool,
+    /// Se guarda como cada um foi deixado.
+    pub resume_reading: bool,
+    /// Se guarda as abas, e as reabre ao iniciar.
+    pub restore_tabs: bool,
+}
+
+impl Privacy {
+    pub const fn resumes_reading(&self) -> bool {
+        self.remember_documents && self.resume_reading
+    }
+
+    pub const fn restores_tabs(&self) -> bool {
+        self.remember_documents && self.restore_tabs
+    }
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        Self {
+            remember_documents: true,
+            resume_reading: true,
+            restore_tabs: true,
+        }
+    }
+}
+
 impl Settings {
     /// As preferências com `changes` por cima, na forma `{ grupo: { nome: valor } }`.
     ///
@@ -206,19 +239,16 @@ impl SettingsFile {
     }
 
     /// Muda as preferências de `changes`, na forma `{ grupo: { nome: valor } }`, e grava.
-    /// Devolve como todas ficaram.
     ///
     /// # Errors
     ///
     /// [`UpdateError`]; com [`UpdateError::NotSaved`], a mudança vale até o app fechar.
-    pub fn update(&mut self, changes: &Map<String, Value>) -> Result<Settings, UpdateError> {
+    pub fn update(&mut self, changes: &Map<String, Value>) -> Result<(), UpdateError> {
         let loaded = self.loaded();
-        let settings = loaded.settings.with(changes)?;
+        loaded.settings = loaded.settings.with(changes)?;
         merge(&mut loaded.stored, changes);
-        loaded.settings = settings.clone();
         let stored = loaded.stored.clone();
-        stored_json::write(&self.file, &stored).map_err(UpdateError::NotSaved)?;
-        Ok(settings)
+        stored_json::write(&self.file, &stored).map_err(UpdateError::NotSaved)
     }
 
     fn loaded(&mut self) -> &mut Loaded {
@@ -351,7 +381,8 @@ mod tests {
         let expected: Value = serde_json::from_str(
             r#"{"appearance":{"theme":"system"},
                 "reading":{"zoom":"auto","scrollMode":"vertical","spreadMode":"none","sidebar":true,"nightMode":false},
-                "attachments":{"notice":true}}"#,
+                "attachments":{"notice":true},
+                "privacy":{"rememberDocuments":true,"resumeReading":true,"restoreTabs":true}}"#,
         )?;
         assert_eq!(serde_json::to_value(Settings::default())?, expected);
         Ok(())

@@ -14,13 +14,13 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use pdf_attachments::kind::looks_like_pdf;
 use pdf_attachments::{AttachmentId, AttachmentIndex, OpenError};
 
 use crate::error::{IpcError, IpcErrorCode};
-use crate::file_version::FileVersion;
+use crate::file_version::{FileVersion, same_path};
 
 /// O maior PDF que o visualizador carrega. Os bytes ficam na memória do processo e
 /// atravessam o IPC uma vez para o pdf.js; acima disso o custo deixa de ser razoável.
@@ -106,12 +106,23 @@ impl OpenDocument {
     }
 }
 
+/// Um documento da página.
+#[derive(Debug, Clone)]
+pub enum Entry {
+    Open(Arc<OpenDocument>),
+    /// Um arquivo que só é lido quando alguém precisa dele: a aba da última vez que a pessoa
+    /// ainda não escolheu.
+    Waiting(PathBuf),
+}
+
+/// Os documentos, na ordem dos ids, que é a ordem em que foram pedidos.
+type Registry = BTreeMap<DocumentId, Entry>;
+
 /// O registro dos documentos abertos.
 #[derive(Default)]
 pub struct Documents {
     next_id: AtomicU64,
-    /// Na ordem dos ids, que é a ordem em que os documentos foram pedidos.
-    open: Mutex<BTreeMap<DocumentId, Arc<OpenDocument>>>,
+    entries: Mutex<Registry>,
 }
 
 impl Documents {
@@ -129,26 +140,43 @@ impl Documents {
     ///
     /// Arquivo que não se lê, maior que [`MAX_DOCUMENT_BYTES`] ou que não é PDF.
     pub fn open_file(&self, id: DocumentId, path: &Path) -> Result<Arc<OpenDocument>, IpcError> {
-        let file = File::open(path).map_err(|error| IpcError::reading(path, &error))?;
-        let version = FileVersion::of(&file).map_err(|error| IpcError::reading(path, &error))?;
+        let waiting = find_waiting(&*self.lock()?, path);
+        if let Some(waiting) = waiting {
+            return self.get(waiting);
+        }
+        let (file, version) = open_version(path)?;
         let already_open = find_file(&*self.lock()?, path, &version);
         if let Some(open) = already_open {
             return Ok(open);
         }
-        let bytes = read_capped(file, path, version.size)?;
-        let name = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        self.register(OpenDocument {
-            id,
-            name,
-            source: Source::File(path.to_path_buf()),
-            opened_len: bytes.len(),
-            bytes: bytes.into(),
-            version: Some(version),
-            index: OnceLock::new(),
-        })
+        self.register(read_document(id, path, file, version)?)
+    }
+
+    /// Deixa o arquivo `path` à espera, sem ir ao disco, e devolve o id dele.
+    ///
+    /// # Errors
+    ///
+    /// Trava envenenada.
+    pub fn postpone(&self, path: PathBuf) -> Result<DocumentId, IpcError> {
+        let id = self.reserve();
+        self.lock()?.insert(id, Entry::Waiting(path));
+        Ok(id)
+    }
+
+    /// Lê o arquivo do documento `id`, que esperava por isso. A falha o deixa à espera: a
+    /// unidade pode voltar.
+    fn open_waiting(&self, id: DocumentId, path: &Path) -> Result<Arc<OpenDocument>, IpcError> {
+        let (file, version) = open_version(path)?;
+        let document = Arc::new(checked(read_document(id, path, file, version)?)?);
+        let mut entries = self.lock()?;
+        let entry = entries.get_mut(&id).ok_or_else(|| not_open(id))?;
+        // Outro pedido pode ter chegado primeiro: os dois são do mesmo documento.
+        if let Entry::Open(first) = entry {
+            return Ok(Arc::clone(first));
+        }
+        *entry = Entry::Open(Arc::clone(&document));
+        drop(entries);
+        Ok(document)
     }
 
     /// Abre como documento os bytes de um anexo PDF; o anexo que já está aberto devolve o
@@ -179,42 +207,54 @@ impl Documents {
     /// guardar sob a mesma trava é o que impede dois pedidos simultâneos do mesmo arquivo
     /// de abrirem duas vezes.
     fn register(&self, document: OpenDocument) -> Result<Arc<OpenDocument>, IpcError> {
-        if !looks_like_pdf(&document.bytes) {
-            return Err(IpcError::new(
-                IpcErrorCode::NotAPdf,
-                format!("{} has no PDF header", document.name),
-            ));
-        }
-        let mut open = self.lock()?;
+        let document = Arc::new(checked(document)?);
+        let mut entries = self.lock()?;
         let existing = match (&document.source, &document.version) {
-            (Source::File(path), Some(version)) => find_file(&open, path, version),
-            (source, _) => open.values().find(|other| other.source == *source).cloned(),
+            (Source::File(path), Some(version)) => find_file(&entries, path, version),
+            (source, _) => open(&entries).find(|other| other.source == *source).cloned(),
         };
         if let Some(existing) = existing {
             return Ok(existing);
         }
-        let document = Arc::new(document);
-        open.insert(document.id, Arc::clone(&document));
-        drop(open);
+        entries.insert(document.id, Entry::Open(Arc::clone(&document)));
+        drop(entries);
         Ok(document)
     }
 
-    /// Os documentos abertos, na ordem em que foram pedidos.
+    /// Os documentos da página, os abertos e os que esperam, na ordem em que foram pedidos.
     ///
     /// # Errors
     ///
     /// Trava envenenada.
-    pub fn all(&self) -> Result<Vec<Arc<OpenDocument>>, IpcError> {
-        Ok(self.lock()?.values().cloned().collect())
+    pub fn all(&self) -> Result<Vec<(DocumentId, Entry)>, IpcError> {
+        Ok(self.lock()?.iter().map(|(id, entry)| (*id, entry.clone())).collect())
     }
 
-    /// O documento `id`.
+    /// De onde veio o documento `id`; `None` se ele não está aqui.
     ///
     /// # Errors
     ///
-    /// [`IpcErrorCode::UnknownDocument`] se ele não está aberto.
+    /// Trava envenenada.
+    pub fn source(&self, id: DocumentId) -> Result<Option<Source>, IpcError> {
+        Ok(self.lock()?.get(&id).map(|entry| match entry {
+            Entry::Open(document) => document.source.clone(),
+            Entry::Waiting(path) => Source::File(path.clone()),
+        }))
+    }
+
+    /// O documento `id`; o que esperava é lido agora.
+    ///
+    /// # Errors
+    ///
+    /// [`IpcErrorCode::UnknownDocument`] se ele não está aqui, ou a falha de abrir o que
+    /// esperava.
     pub fn get(&self, id: DocumentId) -> Result<Arc<OpenDocument>, IpcError> {
-        self.lock()?.get(&id).cloned().ok_or_else(|| not_open(id))
+        let entry = self.lock()?.get(&id).cloned();
+        match entry {
+            Some(Entry::Open(document)) => Ok(document),
+            Some(Entry::Waiting(path)) => self.open_waiting(id, &path),
+            None => Err(not_open(id)),
+        }
     }
 
     /// Troca os bytes do documento pelos que acabaram de ser gravados no arquivo dele, que é
@@ -235,8 +275,10 @@ impl Documents {
     ) -> Result<(), IpcError> {
         let bytes = bytes.into();
         // Sob uma trava só: o documento fechado no meio-tempo não pode voltar a existir.
-        let mut open = self.lock()?;
-        let document = open.get_mut(&id).ok_or_else(|| not_open(id))?;
+        let mut entries = self.lock()?;
+        let Some(Entry::Open(document)) = entries.get_mut(&id) else {
+            return Err(not_open(id));
+        };
         *document = Arc::new(OpenDocument {
             id,
             name: document.name.clone(),
@@ -246,7 +288,7 @@ impl Documents {
             version,
             index: document.index.clone(),
         });
-        drop(open);
+        drop(entries);
         Ok(())
     }
 
@@ -260,8 +302,8 @@ impl Documents {
         Ok(self.lock()?.remove(&id).is_some())
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, BTreeMap<DocumentId, Arc<OpenDocument>>>, IpcError> {
-        self.open
+    fn lock(&self) -> Result<MutexGuard<'_, Registry>, IpcError> {
+        self.entries
             .lock()
             .map_err(|_| IpcError::internal("the document registry lock is poisoned"))
     }
@@ -271,18 +313,69 @@ fn not_open(id: DocumentId) -> IpcError {
     IpcError::new(IpcErrorCode::UnknownDocument, format!("document {id} is not open"))
 }
 
+fn open(entries: &Registry) -> impl Iterator<Item = &Arc<OpenDocument>> {
+    entries.values().filter_map(|entry| match entry {
+        Entry::Open(document) => Some(document),
+        Entry::Waiting(_) => None,
+    })
+}
+
+/// O documento que espera pelo arquivo `path`.
+fn find_waiting(entries: &Registry, path: &Path) -> Option<DocumentId> {
+    entries.iter().find_map(|(id, entry)| match entry {
+        Entry::Waiting(waiting) if same_path(waiting, path) => Some(*id),
+        _ => None,
+    })
+}
+
 /// O documento já aberto do arquivo `path` na versão `version`.
-fn find_file(
-    open: &BTreeMap<DocumentId, Arc<OpenDocument>>,
-    path: &Path,
-    version: &FileVersion,
-) -> Option<Arc<OpenDocument>> {
-    open.values()
+fn find_file(entries: &Registry, path: &Path, version: &FileVersion) -> Option<Arc<OpenDocument>> {
+    open(entries)
         .find(|document| match (&document.source, &document.version) {
             (Source::File(open_path), Some(open_version)) => open_version.is_same(open_path, version, path),
             _ => false,
         })
         .cloned()
+}
+
+/// Abre o arquivo e vê em que versão ele está.
+fn open_version(path: &Path) -> Result<(File, FileVersion), IpcError> {
+    let read = || {
+        let file = File::open(path)?;
+        let version = FileVersion::of(&file)?;
+        Ok((file, version))
+    };
+    read().map_err(|error| IpcError::reading(path, &error))
+}
+
+fn read_document(id: DocumentId, path: &Path, file: File, version: FileVersion) -> Result<OpenDocument, IpcError> {
+    let bytes = read_capped(file, path, version.size)?;
+    Ok(OpenDocument {
+        id,
+        name: display_name(path),
+        source: Source::File(path.to_path_buf()),
+        opened_len: bytes.len(),
+        bytes: bytes.into(),
+        version: Some(version),
+        index: OnceLock::new(),
+    })
+}
+
+/// O documento, se os bytes dele são de um PDF.
+fn checked(document: OpenDocument) -> Result<OpenDocument, IpcError> {
+    if looks_like_pdf(&document.bytes) {
+        Ok(document)
+    } else {
+        Err(IpcError::new(IpcErrorCode::NotAPdf, "the file has no PDF header"))
+    }
+}
+
+/// O nome com que o arquivo `path` é exibido.
+pub fn display_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// Lê `file` inteiro, recusando o maior que [`MAX_DOCUMENT_BYTES`] antes de alocar.
@@ -293,7 +386,7 @@ fn read_capped(file: File, path: &Path, declared: u64) -> Result<Vec<u8>, IpcErr
     let too_large = || {
         IpcError::new(
             IpcErrorCode::DocumentTooLarge,
-            format!("{} exceeds {MAX_DOCUMENT_BYTES} bytes", path.display()),
+            format!("the file exceeds {MAX_DOCUMENT_BYTES} bytes"),
         )
     };
     if declared > MAX_DOCUMENT_BYTES {
@@ -423,8 +516,39 @@ mod tests {
             fs::write(&path, b"%PDF-1.7")?;
             documents.open_file(id, &path)?;
         }
-        let names: Vec<String> = documents.all()?.iter().map(|document| document.name.clone()).collect();
-        assert_eq!(names, ["lento.pdf", "rapido.pdf"]);
+        let ids: Vec<u64> = documents.all()?.into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, [slow, fast]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_waiting_file_is_read_only_when_someone_asks_for_it() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("contrato.pdf");
+        let documents = Documents::default();
+        let id = documents.postpone(path.clone())?;
+        assert_eq!(documents.source(id)?, Some(Source::File(path.clone())));
+        assert_matches!(documents.get(id), Err(error) if error.code == IpcErrorCode::FileNotFound);
+
+        // A unidade voltou.
+        fs::write(&path, b"%PDF-1.7")?;
+        assert_eq!(documents.get(id)?.name, "contrato.pdf");
+        let again = documents.open_file(documents.reserve(), &path)?;
+        assert_eq!(again.id, id, "o arquivo já tem a aba dele");
+        assert!(documents.close(id)?);
+        assert_matches!(documents.get(id), Err(error) if error.code == IpcErrorCode::UnknownDocument);
+        Ok(())
+    }
+
+    #[test]
+    fn asking_for_the_waiting_file_leads_to_its_tab() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("contrato.pdf");
+        fs::write(&path, b"%PDF-1.7")?;
+        let documents = Documents::default();
+        let id = documents.postpone(path.clone())?;
+        assert_eq!(documents.open_file(documents.reserve(), &path)?.id, id);
+        assert_eq!(documents.all()?.len(), 1);
         Ok(())
     }
 

@@ -11,6 +11,11 @@ export const DEFAULT_SETTINGS: Settings = {
   attachments: {
     notice: true,
   },
+  privacy: {
+    rememberDocuments: true,
+    restoreTabs: true,
+    resumeReading: true,
+  },
   reading: {
     nightMode: false,
     scrollMode: "vertical",

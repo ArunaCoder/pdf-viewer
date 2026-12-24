@@ -8,16 +8,34 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type { IpcErrorCode } from "./ipc-error-codes.generated";
-import type { Settings, SettingsChange } from "./settings";
+import type { ScrollModeName, Settings, SettingsChange, SpreadModeName } from "./settings";
+import type { SavedTabs } from "./tab-order";
 
 export type { IpcErrorCode };
 
 export interface DocumentInfo {
   id: number;
   name: string;
-  size: number;
+  /** Em bytes; `null` enquanto o Rust não leu o arquivo, que é quando alguém escolhe a aba. */
+  size: number | null;
   path: string | null;
   parentId: number | null;
+  /** Como ele foi deixado da última vez, se há o que retomar. */
+  view: ReadingView | null;
+}
+
+/** O ponto de leitura e o modo de exibição de um documento. */
+export interface ReadingView {
+  page: number;
+  /** O canto visível da página, em pontos do PDF. */
+  left: number;
+  top: number;
+  /** Um ajuste (`page-width`) ou uma escala (`1.25`). */
+  zoom: string;
+  rotation: number;
+  scrollMode: ScrollModeName;
+  spreadMode: SpreadModeName;
+  sidebar: boolean;
 }
 
 export interface IpcErrorPayload {
@@ -45,6 +63,16 @@ export interface Session {
   /** Os nomes dos arquivos que ainda estão abrindo. */
   opening: string[];
   settings: Settings;
+  /** As abas de antes da recarga ou, na partida, as da última vez. */
+  tabs: SavedTabs;
+  /** Quantas abas ficaram de uma sessão que não terminou bem, para oferecer. */
+  interrupted: number;
+}
+
+/** As abas que a pessoa aceitou reabrir. */
+export interface Reopened {
+  documents: DocumentInfo[];
+  active: number | null;
 }
 
 /** As versões que a tela Sobre mostra. */
@@ -405,6 +433,19 @@ export const clearRecent = (): Promise<void> => call("clear_recent");
 
 export const documentBytes = (documentId: number): Promise<ArrayBuffer> =>
   call("document_bytes", { documentId });
+
+/** O documento apareceu, ou a tela disse por que não: ele não travou o app. */
+export const documentShown = (documentId: number): Promise<void> =>
+  call("document_shown", { documentId });
+
+export const rememberView = (documentId: number, view: ReadingView): Promise<void> =>
+  call("remember_view", { documentId, view });
+
+export const setTabs = (tabs: SavedTabs): Promise<void> => call("set_tabs", { tabs });
+
+/** Reabre as abas de uma sessão que não terminou bem, ou as esquece. */
+export const restoreTabs = (accepted: boolean): Promise<Reopened> =>
+  call("restore_tabs", { accepted });
 
 export const closeDocument = (documentId: number): Promise<void> =>
   call("close_document", { documentId });

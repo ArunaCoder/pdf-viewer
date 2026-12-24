@@ -63,6 +63,11 @@ impl OpenedCopies {
         }
     }
 
+    /// Se `path` é de uma destas cópias.
+    pub fn contains(&self, path: &Path) -> bool {
+        path.starts_with(&self.dir)
+    }
+
     /// Põe em disco a cópia do anexo `key`, marcada como baixada, e devolve onde ela está —
     /// ou nada, se o disco não aceita a marca: sem ela o arquivo não se entrega a outro
     /// programa, e a cópia também não fica à espera de quem a abra.

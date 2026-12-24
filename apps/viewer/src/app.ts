@@ -27,6 +27,7 @@ import {
   type RecentEntry,
   recentDocuments,
   removeRecent,
+  restoreTabs,
   type Session,
   showInFolder,
   startSession,
@@ -38,7 +39,7 @@ import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys
 import { recentSection } from "./recents";
 import { focusNextArea } from "./regions";
 import { WindowCloser } from "./saving";
-import { rememberedTabs, rememberTabs } from "./session-tabs";
+import { rememberTabs } from "./session-tabs";
 import { changeSettings, receiveSettings } from "./settings";
 import { showSettings } from "./settings-dialog";
 import { comboOf } from "./shortcuts";
@@ -137,7 +138,7 @@ export class App {
             icon: "settings",
             title: "Configurações e ajuda",
             attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
-            onClick: (event) => showAppMenu(event.currentTarget as HTMLElement),
+            onClick: (event) => this.showAppMenu(event.currentTarget as HTMLElement),
           }),
         ]),
         this.toolbar.root,
@@ -187,11 +188,46 @@ export class App {
     receiveSettings(session.settings);
     this.opening.update(session.opening);
     session.failed.forEach(reportFailure);
-    const saved = rememberedTabs();
-    for (const info of restoredOrder(session.documents, saved)) {
+    for (const info of restoredOrder(session.documents, session.tabs)) {
       this.insert(info, this.views.length);
     }
-    const front = this.views.find((view) => view.info.id === saved.active) ?? this.views.at(-1);
+    this.activateOr(session.tabs.active, this.views.at(-1));
+    if (session.interrupted > 0) this.offerTabs(session.interrupted);
+  }
+
+  /**
+   * As abas de uma sessão que não terminou bem. Uma delas pode ter derrubado o app, e por
+   * isso quem as reabre é a pessoa.
+   */
+  private offerTabs(count: number): void {
+    toast(
+      "warning",
+      "O Violeta não fechou direito da última vez.",
+      {
+        label: count === 1 ? "Reabrir a aba" : `Reabrir as ${count} abas`,
+        run: () => void this.reopenTabs(),
+      },
+      { refused: () => void restoreTabs(false).catch(() => undefined) },
+    );
+  }
+
+  private async reopenTabs(): Promise<void> {
+    try {
+      const { documents, active } = await restoreTabs(true);
+      for (const info of documents) {
+        if (!this.views.some((view) => view.info.id === info.id)) {
+          this.insert(info, this.views.length);
+        }
+      }
+      this.activateOr(active, this.active ?? this.views.at(-1));
+    } catch (error) {
+      toast("error", toFailure(error).message);
+    }
+  }
+
+  /** Põe à frente a aba do documento `id` ou, sem ela, `other`. */
+  private activateOr(id: number | null, other: DocumentView | undefined): void {
+    const front = this.views.find((view) => view.info.id === id) ?? other;
     if (front) this.activate(front);
   }
 
@@ -207,6 +243,22 @@ export class App {
     const view = open ?? this.insert(info, insertionIndex(info, tabs));
     if (activate || !this.active) this.activate(view);
     else void this.refresh();
+    if (!open && activate) void this.tellResumed(view);
+  }
+
+  /** O documento que não abre na primeira página diz por quê, e como ir a ela. */
+  private async tellResumed(view: DocumentView): Promise<void> {
+    await view.load();
+    const page = Math.min(view.info.view?.page ?? 1, view.state.pages);
+    if (page <= 1 || !view.state.loaded || !this.views.includes(view)) return;
+    toast("info", `Continuando da página ${page}.`, {
+      label: "Ir para o início",
+      run: () => {
+        if (!this.views.includes(view)) return;
+        this.activate(view);
+        view.goToPage(1);
+      },
+    });
   }
 
   private insert(info: DocumentInfo, index: number): DocumentView {
@@ -217,7 +269,8 @@ export class App {
     });
     this.views.splice(index, 0, view);
     this.stage.append(view.root);
-    void view.load();
+    // A aba que voltou da última vez espera ser escolhida para ir ao disco.
+    if (info.size !== null) void view.load();
     return view;
   }
 
@@ -225,6 +278,7 @@ export class App {
     this.active = view;
     for (const v of this.views) v.root.classList.toggle("active", v === view);
     this.toolbar.bind(view);
+    void view?.load();
     view?.focus();
     void this.refresh();
   }
@@ -247,7 +301,10 @@ export class App {
     // O Rust fica sabendo já, antes de a aba terminar de se desfazer: o mesmo arquivo pedido
     // de novo tem de abrir, e não voltar para o documento que está saindo. A falha de
     // liberar os bytes só pesa na memória.
-    const released = closeDocument(view.info.id).catch(() => undefined);
+    const released = view
+      .rememberReading()
+      .then(() => closeDocument(view.info.id))
+      .catch(() => undefined);
     await view.destroy();
     await released;
     return true;
@@ -381,6 +438,20 @@ export class App {
     }
   }
 
+  /** O menu do app, que existe também sem documento aberto. */
+  private showAppMenu(anchor: HTMLElement): void {
+    showMenu(anchor, [
+      commandEntry("settings", { icon: "settings", run: () => this.showSettings() }),
+      commandEntry("shortcuts", { icon: "keyboard", run: showShortcuts }),
+      { separator: true },
+      { label: "Sobre o Violeta PDF", icon: "info", run: () => void showAbout() },
+    ]);
+  }
+
+  private showSettings(): void {
+    showSettings(() => void this.refreshRecent());
+  }
+
   private toggleTheme(): void {
     void changeSettings({ appearance: { theme: currentTheme() === "dark" ? "light" : "dark" } });
   }
@@ -496,7 +567,7 @@ export class App {
     nextArea: () => focusNextArea(this.mount, 1),
     previousArea: () => focusNextArea(this.mount, -1),
     fullscreen: () => this.actions.toggleFullscreen(),
-    settings: showSettings,
+    settings: () => this.showSettings(),
     shortcuts: showShortcuts,
   };
 
@@ -597,16 +668,6 @@ export class App {
     const index = this.active ? this.views.indexOf(this.active) : 0;
     this.activate(this.views[cycleIndex(index, this.views.length, delta)] ?? null);
   }
-}
-
-/** O menu do app, que existe também sem documento aberto. */
-function showAppMenu(anchor: HTMLElement): void {
-  showMenu(anchor, [
-    commandEntry("settings", { icon: "settings", run: showSettings }),
-    commandEntry("shortcuts", { icon: "keyboard", run: showShortcuts }),
-    { separator: true },
-    { label: "Sobre o Violeta PDF", icon: "info", run: () => void showAbout() },
-  ]);
 }
 
 function reportFailure(failure: OpenFailure): void {
