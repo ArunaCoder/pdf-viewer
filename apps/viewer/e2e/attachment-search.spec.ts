@@ -335,8 +335,11 @@ test("o anexo que passa do tempo não prende os outros, e pode ser tentado de no
   if (!first || !second || !third) throw new Error("faltam anexos no cenário");
   await openPanel(app, [[first[0], { ...first[1], delay: 200_000 }], second, third]);
   await search(app, "limite");
-  await expect(panelOf(app).locator(".attachment-reading")).toHaveText("Lendo edital.txt");
-  await app.page.clock.runFor(121_000);
+  // A demora do anexo conta de quando ele é pedido; antes disso o relógio não pode saltar.
+  const asked = async (): Promise<number> =>
+    (await app.calls("searchable_bytes")).filter(({ args }) => args.attachmentId === 1).length;
+  await expect.poll(asked).toBe(1);
+  await app.page.clock.fastForward(121_000);
   await expect(progress(app)).toHaveText(
     "5 ocorrências no conteúdo, em 2 dos 3 anexos. 1 não foi buscado.",
   );
@@ -344,7 +347,8 @@ test("o anexo que passa do tempo não prende os outros, e pode ser tentado de no
     "O tempo da busca acabou antes dele",
   );
   await panelOf(app).getByRole("button", { name: "Continuar a busca" }).click();
-  await app.page.clock.runFor(201_000);
+  await expect.poll(asked).toBe(2);
+  await app.page.clock.fastForward(201_000);
   await expect(progress(app), "na segunda vez, a espera é maior").toHaveText(
     "6 ocorrências no conteúdo, em 3 dos 3 anexos.",
   );
