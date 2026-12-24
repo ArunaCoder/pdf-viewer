@@ -384,11 +384,16 @@ export class DocumentView {
       this.state.scaleValue = presetValue ?? String(scale);
       this.host.changed(this);
     });
-    bus.on("rotationchanging", ({ pagesRotation }: { pagesRotation: number }) => {
-      this.state.rotation = pagesRotation;
-      this.sidebar?.setRotation(pagesRotation);
-      this.host.changed(this);
-    });
+    bus.on(
+      "rotationchanging",
+      ({ pagesRotation, pageNumber }: { pagesRotation: number; pageNumber: number }) => {
+        this.state.rotation = pagesRotation;
+        this.sidebar?.setRotation(pagesRotation);
+        // As páginas mudaram de altura, e a rolagem, que ficou onde estava, cairia em outra.
+        this.viewer.currentPageNumber = pageNumber;
+        this.host.changed(this);
+      },
+    );
     bus.on("scrollmodechanged", ({ mode }: { mode: number }) => {
       this.state.scrollMode = mode;
       // O pdf.js marca os outros modos com uma classe, e este não.
