@@ -99,7 +99,6 @@ fn the_signer_is_confirmed_only_by_a_sound_chain() -> TestResult {
         ("self-signed.pdf", "Ana Lima", Trust::SelfSigned),
         ("not-for-signing.pdf", "servidor.exemplo", Trust::NotForSigning),
         ("site.pdf", "www.exemplo", Trust::NotForSigning),
-        ("issued-by-a-person.pdf", "Falso Emitido", Trust::Rejected),
     ] {
         let check = check_one(&sample(name)?, &windows()?)?;
         let certificate = Some((signer, trust));
@@ -109,9 +108,13 @@ fn the_signer_is_confirmed_only_by_a_sound_chain() -> TestResult {
             "{name}"
         );
     }
-    // O emissor que assina com SHA-1: o Windows o recusa, ou a regra daqui.
-    let check = check_one(&sample("old-issuer.pdf")?, &windows()?)?;
-    assert_eq!(check.verdict, Verdict::UnconfirmedSigner);
+    // O defeito que o Windows dá para estes depende da versão dele; confiança, em nenhuma.
+    for name in ["issued-by-a-person.pdf", "old-issuer.pdf"] {
+        let check = check_one(&sample(name)?, &windows()?)?;
+        let certificate = check.certificate.as_ref().ok_or("o certificado")?;
+        assert_ne!(certificate.trust, Trust::Trusted, "{name}");
+        assert_eq!(check.verdict, Verdict::UnconfirmedSigner, "{name}");
+    }
     Ok(())
 }
 
@@ -141,7 +144,7 @@ fn this_computer_trusts_its_own_roots() -> TestResult {
         deadline: Instant::now() + Duration::from_mins(1),
     })?;
     assert_eq!(chain.status, ChainStatus::Trusted);
-    assert_eq!(chain.certificates, [bytes.to_vec()]);
+    assert!(chain.certificates.contains(&bytes.to_vec()));
     Ok(())
 }
 

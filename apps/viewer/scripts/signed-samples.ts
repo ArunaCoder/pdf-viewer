@@ -261,6 +261,15 @@ const intermediate = certificate({
   to: "20440101000000Z",
   extensions: ISSUER,
 });
+// O emissor que nenhum arquivo traz. É outro para que o Windows não o tenha visto nos demais.
+const absent = certificate({
+  id: "absent",
+  name: "Emissor Ausente",
+  issuer: root,
+  from: "20200101000000Z",
+  to: "20440101000000Z",
+  extensions: ISSUER,
+});
 openssl("x509", "-in", "root.pem", "-outform", "DER", "-out", join(samples, "root.cer"));
 
 const person = (id: string, name: string, extra: Partial<Certificate> = {}): Person =>
@@ -328,12 +337,15 @@ signed({ signers: [ana], options: ["-noattr"] }).save("no-attributes");
 signed({ signers: [ana], options: ["-nodetach"] }).save("embedded");
 signed({ signers: [ana], options: ["-nocerts"], chain: [] }).save("no-certificate");
 signed({ signers: [ana], options: ["-keyid"] }).save("key-id");
-signed({ signers: [ana], chain: [] }).save("no-issuer");
+signed({ signers: [person("orphan", "Ana Lima", { issuer: absent })], chain: [] }).save(
+  "no-issuer",
+);
 
 // Sem o emissor junto, e com o endereço de onde baixá-lo.
 signed({
   signers: [
     person("network", "Hugo Dias", {
+      issuer: absent,
       extensions: [
         ...PERSON,
         `authorityInfoAccess=caIssuers;URI:${LISTENER}/issuer.cer,OCSP;URI:${LISTENER}/ocsp`,
