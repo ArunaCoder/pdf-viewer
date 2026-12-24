@@ -15,7 +15,7 @@ import {
   unsavedMark,
 } from "./annotating";
 import { expect, test, ViewerApp } from "./app";
-import { textPdf } from "./pdf";
+import { buildPdf, textPdf } from "./pdf";
 import { area, goToPage, pageAt } from "./view";
 
 const NAME = "oficio.pdf";
@@ -82,6 +82,35 @@ test("o realce que já estava no arquivo muda de cor e é apagado pelo menu, na 
   await app.page.getByRole("menuitem", { name: "Apagar" }).click();
   const left = await annotationsIn(await save(app));
   expect(left.map(({ subtype }) => subtype)).toEqual(["FreeText"]);
+});
+
+test("o balão do comentário não cobre o menu do botão direito", async ({ app }) => {
+  const lines = [TITLE, ...Array.from({ length: 30 }, () => "Texto da página")];
+  const mark = {
+    subtype: "Highlight",
+    rect: { x: 71, y: 766, width: 102, height: 16 },
+    text: "Conferir com a União antes de assinar. ".repeat(8),
+    color: [1, 0.8, 0.2],
+  } as const;
+  const bytes = buildPdf({ pages: [{ lines, marks: [{ ...mark, color: [...mark.color] }] }] });
+  await app.launch({ documents: [{ name: NAME, bytes }] });
+  const position = await titlePoint(app);
+  await pageAt(app, 1).hover({ position });
+  const balloon = app.workspace.locator("#commentPopup, .popup").filter({ hasText: "União" });
+  await expect(balloon.first(), "o balão está aberto sob o mouse").toBeVisible();
+  await pageAt(app, 1).click({ button: "right", position });
+  const items = app.page.locator('[role="menu"] [role^="menuitem"]');
+  await expect(items.first()).toBeVisible();
+  const covered = await items.evaluateAll((nodes) =>
+    nodes
+      .filter((node) => {
+        const box = node.getBoundingClientRect();
+        const top = document.elementFromPoint(box.right - 4, box.y + box.height / 2);
+        return !node.contains(top);
+      })
+      .map((node) => node.textContent),
+  );
+  expect(covered).toEqual([]);
 });
 
 test("o clique duplo no texto que já estava no arquivo abre a edição dele", async ({

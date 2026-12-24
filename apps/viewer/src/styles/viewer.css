@@ -46,9 +46,12 @@
   min-height: 0;
 }
 
+/* O pdf.js empilha o que flutua na página com números altíssimos: isolados, o balão de um
+ * comentário não cobre os menus e avisos do app. */
 .viewer-area {
   grid-row: 3;
   position: relative;
+  isolation: isolate;
   min-width: 0;
 }
 
