@@ -239,7 +239,12 @@ export class DocumentView {
     this.linkService.setViewer(this.viewer);
     void this.l10n.translate(this.container);
     void this.l10n.translate(this.announcer);
-    this.fit = new ViewportFit(this.container, this.viewer, () => this.state.scaleValue);
+    this.fit = new ViewportFit(
+      this.container,
+      this.viewer,
+      () => this.state.scaleValue,
+      () => this.annotator.isBusy,
+    );
     this.gestures = new Gestures(this.container, this.viewer);
     this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
       this.state.canGoBack = this.navigation.canGoBack;

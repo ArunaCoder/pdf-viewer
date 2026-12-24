@@ -131,6 +131,37 @@ test("o clique duplo no texto que já estava no arquivo abre a edição dele", a
   expect(notes.map(({ contents }) => contents)).toEqual(["Revisão concluída"]);
 });
 
+/** Escreve no ritmo de uma pessoa: dá tempo de a tela se ajustar no meio. */
+const write = (app: ViewerApp, text: string) => app.page.keyboard.type(text, { delay: 60 });
+
+test("com o zoom ajustado, a barra que se abre e a janela que muda não interrompem quem escreve", async ({
+  app,
+  context,
+}) => {
+  await app.launch({
+    documents: [{ name: NAME, bytes: await annotated(context) }],
+    settings: { reading: { zoom: "page-fit" } },
+  });
+  const pageWidth = () => pageAt(app, 1).evaluate((page) => page.getBoundingClientRect().width);
+  await expect(app.workspace.locator(".freeTextAnnotation")).toBeVisible();
+  const before = await pageWidth();
+  // A barra tira altura da página inteira, que se ajusta.
+  await app.workspace.locator(".freeTextAnnotation").dblclick();
+  const text = app.workspace.locator(".freeTextEditor [contenteditable=true]");
+  await expect(text).toBeFocused();
+  await app.page.keyboard.press("End");
+  await write(app, " concluída");
+  await app.page.setViewportSize({ width: 1280, height: 600 });
+  await write(app, " hoje");
+  await expect(text).toHaveText("Revisão concluída hoje");
+  await app.page.keyboard.press("Escape");
+  await expect.poll(pageWidth, "o ajuste espera, mas vem").toBeLessThan(before * 0.9);
+  const notes = (await annotationsIn(await save(app))).filter(
+    ({ subtype }) => subtype === "FreeText",
+  );
+  expect(notes.map(({ contents }) => contents)).toEqual(["Revisão concluída hoje"]);
+});
+
 test("documento cujo autor não deixa anotar: explica e não oferece", async ({ app }) => {
   await app.launch({
     documents: [{ name: NAME, bytes: textPdf("Ofício", 2, { permissions: NO_ANNOTATIONS }) }],
@@ -259,6 +290,34 @@ test("numa máquina ocupada, o que se digita logo depois do clique entra inteiro
     ({ subtype }) => subtype === "FreeText",
   );
   expect(notes.map(({ contents }) => contents)).toEqual(["Conferir o prazo hoje"]);
+});
+
+test("numa máquina ocupada, abrir a barra e fechar logo em seguida volta à leitura", async ({
+  app,
+  context,
+}) => {
+  await app.launch({ documents: [{ name: NAME, bytes: await annotated(context) }] });
+  const note = app.workspace.locator(".freeTextAnnotation");
+  await expect(note).toBeVisible();
+  const release = await holdTimers(app);
+  const sheet = pageAt(app, 1);
+  const editorCame = await sheet.evaluateHandle((page) => {
+    for (const canvas of page.querySelectorAll("canvas")) canvas.dataset.before = "";
+    const came = { yet: false };
+    new MutationObserver(() => {
+      came.yet ||= page.querySelector(".freeTextEditor") !== null;
+    }).observe(page, { childList: true, subtree: true });
+    return came;
+  });
+  await app.page.keyboard.press("Control+e");
+  // A página se redesenhou para o modo de anotar, que só vale daqui a pouco: fecha-se nesse meio.
+  await expect(sheet.locator("canvas[data-before]")).toHaveCount(0);
+  await app.page.keyboard.press("Control+e");
+  await release();
+  await expect.poll(() => editorCame.evaluate(({ yet }) => yet)).toBe(true);
+  await expect(editors(app, "freeText")).toHaveCount(0);
+  await expect(note).toBeVisible();
+  await expect(bar(app)).toBeHidden();
 });
 
 test("numa máquina ocupada, toda seta move a anotação, e nenhuma rola a página", async ({

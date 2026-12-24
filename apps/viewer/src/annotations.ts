@@ -249,26 +249,49 @@ export class Annotator {
     this.state.switching = true;
     this.claimInk();
     this.host.changed();
-    const settled = new Promise<void>((resolve) => {
-      const done = (): void => {
-        this.bus.off("annotationeditormodechanged", done);
-        resolve();
+    let reached: number | null;
+    do {
+      const change = this.modeChange();
+      this.viewer.annotationEditorMode = {
+        mode,
+        editId: options.editId ?? null,
+        isFromKeyboard: false,
+        mustEnterInEditMode: options.typing ?? false,
+        editComment: false,
       };
-      this.bus.on("annotationeditormodechanged", done);
-      this.signal.addEventListener("abort", () => resolve(), { once: true });
-    });
-    this.viewer.annotationEditorMode = {
-      mode,
-      editId: options.editId ?? null,
-      isFromKeyboard: false,
-      mustEnterInEditMode: options.typing ?? false,
-      editComment: false,
-    };
-    await settled;
-    if (this.mode !== mode) return;
+      reached = await change;
+      if (this.mode !== mode || reached === null) return;
+      // Pedir a volta com a ida ainda por valer não faz nada no pdf.js, e a ida vale depois.
+    } while (reached !== mode);
     this.applyStyle();
     this.state.switching = false;
     this.refreshSelection();
+  }
+
+  /** O próximo modo que passar a valer; `null` se o documento se fechar antes. */
+  private modeChange(): Promise<number | null> {
+    return new Promise((resolve) => {
+      const done = ({ mode }: { mode: number }): void => {
+        this.bus.off("annotationeditormodechanged", done);
+        resolve(mode);
+      };
+      this.bus.on("annotationeditormodechanged", done);
+      this.signal.addEventListener("abort", () => resolve(null), { once: true });
+    });
+  }
+
+  /**
+   * O modo está mudando ou a pessoa escreve na página. Redesenhá-la agora daria o texto por
+   * terminado, e o que se digitasse em seguida não entraria nele.
+   */
+  get isBusy(): boolean {
+    const { activeElement } = document;
+    return (
+      this.state.switching ||
+      (activeElement instanceof HTMLElement &&
+        activeElement.isContentEditable &&
+        this.container.contains(activeElement))
+    );
   }
 
   /** O pdf.js pede outro modo: alguém selecionou ou quer editar uma anotação que já existe. */
