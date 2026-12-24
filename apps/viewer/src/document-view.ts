@@ -23,6 +23,7 @@ import {
 } from "./ipc";
 import { linkEventBus, Navigation } from "./navigation";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
+import { heightInArea } from "./page-point";
 import {
   ASSET_OPTIONS,
   createL10n,
@@ -240,8 +241,9 @@ export class DocumentView {
       this.loadingNote.remove();
       this.sidebar = new Sidebar(pdf, {
         goToPage: (page) => this.goToPage(page),
-        goToDestination: (dest) => void this.linkService.goToDestination(dest as string),
+        goToDestination: (dest) => this.linkService.goToDestination(dest as string),
         openLink: (url) => void this.openLink(url),
+        heightOf: (point) => heightInArea(this.container, this.viewer, point),
         // O visualizador solta os dados da página, se não a estiver mostrando.
         thumbnailRendered: (pageNumber, pdfPage) =>
           this.eventBus.dispatch("thumbnailrendered", { source: this, pageNumber, pdfPage }),
@@ -379,6 +381,7 @@ export class DocumentView {
       this.sidebar?.markCurrent(pageNumber);
       this.host.changed(this);
     });
+    bus.on("updateviewarea", () => this.sidebar?.readingMoved());
     bus.on("scalechanging", ({ scale, presetValue }: { scale: number; presetValue?: string }) => {
       this.state.scale = scale;
       this.state.scaleValue = presetValue ?? String(scale);

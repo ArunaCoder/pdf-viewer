@@ -1,13 +1,43 @@
 /* ── Barra lateral ───────────────────────────────────────────────────────── */
 
 .sidebar {
+  position: relative;
   display: flex;
   flex-direction: column;
-  width: var(--sidebar-w);
+  width: var(--sidebar-fit);
   height: 100%;
   background: var(--surface-glass);
   backdrop-filter: blur(18px);
   border-right: 1px solid var(--border);
+}
+
+/* A alça fica por dentro da borda: a coluna corta o que passa dela. */
+.sidebar-resizer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 3px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.sidebar-resizer:hover::after,
+.sidebar-resizer:active::after,
+.sidebar-resizer:focus-visible::after {
+  opacity: 1;
+}
+
+.sidebar-resizer:focus-visible {
+  outline-offset: -2px;
 }
 
 .segmented {
@@ -69,18 +99,28 @@
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   flex: 1;
   min-height: 0;
+  /* A barra de rolagem não fica debaixo da alça. */
+  margin-right: 7px;
 }
 
 .sidebar-panel {
   overflow-y: auto;
-  padding: 0 var(--space-3) var(--space-4);
+  padding: 0 5px var(--space-4) var(--space-3);
+}
+
+/* Com a barra larga, as miniaturas ficam lado a lado. */
+.thumb-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+  gap: var(--space-3) 0;
+  justify-items: center;
 }
 
 .thumb {
   display: grid;
   justify-items: center;
+  align-content: start;
   gap: 6px;
-  margin: 0 auto var(--space-3);
   padding: 8px;
   border: 0;
   border-radius: var(--radius-md);
@@ -133,27 +173,42 @@
   color: #fff;
 }
 
-.outline-group {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+.outline {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
-.outline-group .outline-group {
-  padding-left: 14px;
-  border-left: 1px solid var(--border);
-  margin-left: 11px;
+.panel-tools {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  gap: 2px;
+  padding-bottom: var(--space-1);
+}
+
+.outline-tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .outline-item {
+  /* Cada nível recua um pouco; do quarto em diante, menos, e nunca mais que um terço. */
+  --indent: calc(min(var(--level) - 1, 3) * 14px + max(var(--level) - 4, 0) * 6px);
+  position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 2px;
   min-height: 30px;
-  padding: 4px 6px 4px 0;
+  padding: 4px 6px 4px min(var(--indent), 33%);
   border-radius: var(--radius-xs);
   color: var(--text-2);
   font-size: var(--text-sm);
+  line-height: 1.4;
   cursor: pointer;
+  /* O item trazido à vista não fica colado na borda. */
+  scroll-margin-block: 44px;
 }
 
 .outline-item:hover {
@@ -161,34 +216,61 @@
   color: var(--text-1);
 }
 
-.outline-toggle {
+.outline-item[aria-current] {
+  background: var(--accent-soft);
+  color: var(--text-1);
+}
+
+.outline-item[aria-current]::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px 0;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.outline-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.outline-toggle,
+.outline-spacer {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
   flex: none;
-  padding: 0;
-  border: 0;
+  width: 24px;
+  height: 24px;
+}
+
+.outline-toggle {
   border-radius: 5px;
-  background: transparent;
   color: var(--text-3);
-  cursor: pointer;
+}
+
+.outline-toggle:hover {
+  background: var(--surface-active);
+  color: var(--text-1);
+}
+
+.outline-toggle > .icon {
   transition: transform var(--dur-fast) var(--ease-out);
 }
 
-.outline-toggle.open {
+.outline-item[aria-expanded="true"] > .outline-toggle > .icon {
   transform: rotate(90deg);
 }
 
-.outline-spacer {
-  width: 22px;
-  flex: none;
-}
-
+/* Título longo ocupa até três linhas; o resto fica na dica. */
 .outline-title {
+  display: -webkit-box;
+  min-width: 0;
+  /* O texto da primeira linha fica na altura da seta. */
+  margin-block: 2px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .outline-title.bold {

@@ -5,6 +5,7 @@ import { el } from "./dom";
 import { Outline, type OutlineHost } from "./outline";
 import type { PDFDocumentProxy } from "./pdfjs";
 import { SidebarSections } from "./sidebar-sections";
+import { sidebarResizer } from "./sidebar-width";
 import { type ThumbnailHost, ThumbnailList } from "./thumbnails";
 
 export interface SidebarHost extends ThumbnailHost, OutlineHost {}
@@ -16,9 +17,11 @@ export class Sidebar {
     this.sections.panels,
   ]);
   private thumbnails: ThumbnailList | null = null;
+  private outline: Outline | null = null;
   private labels: readonly string[] = [];
   private page = 1;
   private rotation = 0;
+  private destroyed = false;
 
   constructor(pdf: PDFDocumentProxy, host: SidebarHost) {
     this.sections.add({
@@ -41,11 +44,24 @@ export class Sidebar {
       icon: "list",
       create: (panel) => {
         const outline = new Outline(pdf, host);
+        outline.follow(this.page);
         panel.append(outline.root);
+        this.outline = outline;
         return outline;
       },
     });
+    this.root.append(sidebarResizer(this.root));
     this.root.hidden = true;
+    void this.openAsAsked(pdf);
+  }
+
+  /** O documento pode pedir para abrir no sumário; quem já está nas miniaturas fica nelas. */
+  private async openAsAsked(pdf: PDFDocumentProxy): Promise<void> {
+    const mode = await pdf.getPageMode().catch(() => null);
+    if (mode !== "UseOutlines") return;
+    const outline = await pdf.getOutline().catch(() => null);
+    const busy = this.root.contains(document.activeElement) || this.sections.current !== "pages";
+    if (outline && !busy && !this.destroyed) this.sections.show("outline");
   }
 
   /** Fechada, a barra sai do layout e não desenha miniatura nem segue a página. */
@@ -64,12 +80,18 @@ export class Sidebar {
     this.thumbnails?.markCurrent(page);
   }
 
+  /** A leitura andou no documento, com ou sem mudar de página. */
+  readingMoved(): void {
+    this.outline?.follow(this.page);
+  }
+
   setRotation(rotation: number): void {
     this.rotation = rotation;
     this.thumbnails?.setRotation(rotation);
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.sections.destroy();
   }
 }

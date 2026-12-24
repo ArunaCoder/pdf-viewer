@@ -10,11 +10,13 @@ import { error as logError } from "@tauri-apps/plugin-log";
 
 import { byId } from "./dom";
 import { webviewIsRecentEnough } from "./requirements";
+import { applySidebarWidth, storedSidebarWidth } from "./sidebar-width";
 import { failedStartScreen, outdatedWebviewScreen } from "./startup-screen";
 import { applyTheme, storedTheme } from "./theme";
 import { toast } from "./ui";
 
 applyTheme(storedTheme());
+applySidebarWidth(storedSidebarWidth());
 
 // Erro do webview vai para o mesmo arquivo de log do Rust, que é onde se investiga; e quem
 // usa fica sabendo que algo falhou, em vez de esperar por uma tela que não vai mudar.

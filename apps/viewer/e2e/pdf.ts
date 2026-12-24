@@ -36,13 +36,18 @@ export interface PageSpec {
 
 export interface OutlineEntry {
   title: string;
-  page: number;
+  /** Sem página, o item é só um título. */
+  page?: number;
+  /** A altura do destino na página, na régua do PDF; sem ela, a página inteira. */
+  top?: number;
   children?: OutlineEntry[];
 }
 
 export interface PdfSpec {
   pages: PageSpec[];
   outline?: OutlineEntry[];
+  /** O que o documento pede para mostrar ao abrir, por exemplo `UseOutlines`. */
+  pageMode?: string;
   /** O dicionário `/PageLabels` já escrito, por exemplo `<< /Nums [0 << /S /r >>] >>`. */
   pageLabels?: string;
   title?: string;
@@ -144,11 +149,11 @@ function outlineLevel(
 ): { first: number; last: number } {
   const ids = entries.map(() => table.reserve());
   entries.forEach((entry, index) => {
-    const parts = [
-      `/Title ${literal(entry.title)}`,
-      `/Parent ${parent} 0 R`,
-      `/Dest [${pageIds[entry.page - 1]} 0 R /Fit]`,
-    ];
+    const parts = [`/Title ${literal(entry.title)}`, `/Parent ${parent} 0 R`];
+    if (entry.page !== undefined) {
+      const kind = entry.top === undefined ? "/Fit" : `/XYZ 0 ${entry.top} null`;
+      parts.push(`/Dest [${pageIds[entry.page - 1]} 0 R ${kind}]`);
+    }
     if (index > 0) parts.push(`/Prev ${ids[index - 1]} 0 R`);
     if (index < ids.length - 1) parts.push(`/Next ${ids[index + 1]} 0 R`);
     const own = ids[index] ?? 0;
@@ -220,6 +225,7 @@ export function buildPdf(spec: PdfSpec): Buffer {
     table.set(outline, `<< /Type /Outlines /First ${first} 0 R /Last ${last} 0 R >>`);
     parts.push(`/Outlines ${outline} 0 R`);
   }
+  if (spec.pageMode) parts.push(`/PageMode /${spec.pageMode}`);
   if (spec.pageLabels) parts.push(`/PageLabels ${spec.pageLabels}`);
   if (fieldIds.length > 0) {
     const refs = fieldIds.map((id) => `${id} 0 R`).join(" ");
