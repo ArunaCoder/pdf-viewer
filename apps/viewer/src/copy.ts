@@ -85,7 +85,7 @@ export function readDocument(
 }
 
 /** Copia o texto do documento inteiro. */
-export async function copyDocumentText(source: TextSource, root: HTMLElement): Promise<void> {
+export async function copyDocumentText(source: PDFDocumentProxy, root: HTMLElement): Promise<void> {
   const reading = readDocument(source, root);
   if (!reading) return;
   let empty = false;
@@ -98,7 +98,7 @@ export async function copyDocumentText(source: TextSource, root: HTMLElement): P
   try {
     // Pedida agora, com o texto a caminho: o navegador só aceita a cópia logo após a tecla.
     await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
-    toast("success", "Texto do documento copiado.");
+    toast("success", `Texto do documento copiado.${await copyWarning(source)}`);
   } catch {
     if (empty) toast("info", "Este documento não tem texto para copiar.");
     else if (!reading.signal.aborted && root.isConnected) {
