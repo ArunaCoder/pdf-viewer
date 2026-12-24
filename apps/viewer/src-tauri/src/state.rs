@@ -17,6 +17,7 @@ use crate::documents::{DocumentId, Documents, display_name};
 use crate::error::IpcError;
 use crate::ipc::dto::{DocumentInfo, OpenFailure, OpenOutcome, Session};
 use crate::opened_copies::OpenedCopies;
+use crate::placement::Placement;
 use crate::recent::RecentFiles;
 use crate::session::SessionTabs;
 use crate::settings::SettingsFile;
@@ -67,6 +68,7 @@ pub struct AppState {
     pub closing: Closing,
     recent: Arc<Mutex<RecentFiles>>,
     settings: Arc<Mutex<SettingsFile>>,
+    placement: Arc<Mutex<Placement>>,
     session: Arc<Mutex<SessionTabs>>,
     /// Os documentos abertos de que a pessoa mandou esquecer.
     forgotten: Arc<Mutex<HashSet<DocumentId>>>,
@@ -82,6 +84,7 @@ impl AppState {
             opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
             recent: Arc::new(Mutex::new(RecentFiles::new(config_dir.join("recent.json")))),
             settings: Arc::new(Mutex::new(SettingsFile::new(config_dir.join("settings.json")))),
+            placement: Arc::new(Mutex::new(Placement::new(config_dir.join("window.json")))),
             session: Arc::new(Mutex::new(SessionTabs::new(config_dir.join("session.json")))),
             forgotten: Arc::default(),
             inbox: Arc::default(),
@@ -95,6 +98,10 @@ impl AppState {
 
     pub fn settings(&self) -> Result<MutexGuard<'_, SettingsFile>, IpcError> {
         lock(&self.settings)
+    }
+
+    pub fn placement(&self) -> Result<MutexGuard<'_, Placement>, IpcError> {
+        lock(&self.placement)
     }
 
     pub fn session(&self) -> Result<MutexGuard<'_, SessionTabs>, IpcError> {

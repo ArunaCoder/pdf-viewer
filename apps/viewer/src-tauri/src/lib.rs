@@ -30,6 +30,7 @@ mod logger;
 mod memory;
 mod navigation;
 mod opened_copies;
+mod placement;
 mod reading;
 mod recent;
 mod saving;
@@ -172,6 +173,7 @@ fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
                 window::paint_background(&window);
             }
         }
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => window::observe(window),
         _ => {}
     }
 }

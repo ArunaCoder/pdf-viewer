@@ -222,6 +222,9 @@ impl AppState {
         if let Ok(mut session) = self.session() {
             log_failure("the open tabs", session.finish());
         }
+        if let Ok(mut placement) = self.placement() {
+            log_failure("the window placement", placement.save());
+        }
     }
 
     /// O arquivo do documento `id`, se for um de que o app pode se lembrar.
