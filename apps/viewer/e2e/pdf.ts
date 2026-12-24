@@ -49,6 +49,10 @@ export interface PdfSpec {
   outline?: OutlineEntry[];
   /** O que o documento pede para mostrar ao abrir, por exemplo `UseOutlines`. */
   pageMode?: string;
+  /** A disposição das páginas que ele pede, por exemplo `TwoPageLeft`. */
+  pageLayout?: string;
+  /** O que ele pede para fazer ao abrir: ir a uma página, ou a ação já escrita. */
+  openAction?: { page: number } | string;
   /** O dicionário `/PageLabels` já escrito, por exemplo `<< /Nums [0 << /S /r >>] >>`. */
   pageLabels?: string;
   title?: string;
@@ -228,6 +232,11 @@ export function buildPdf(spec: PdfSpec): Buffer {
     parts.push(`/Outlines ${outline} 0 R`);
   }
   if (spec.pageMode) parts.push(`/PageMode /${spec.pageMode}`);
+  if (spec.pageLayout) parts.push(`/PageLayout /${spec.pageLayout}`);
+  if (typeof spec.openAction === "string") parts.push(`/OpenAction ${spec.openAction}`);
+  else if (spec.openAction) {
+    parts.push(`/OpenAction [${pageIds[spec.openAction.page - 1]} 0 R /XYZ null null 4]`);
+  }
   if (spec.pageLabels) parts.push(`/PageLabels ${spec.pageLabels}`);
   if (fieldIds.length > 0) {
     const refs = fieldIds.map((id) => `${id} 0 R`).join(" ");

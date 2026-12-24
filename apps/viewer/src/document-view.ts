@@ -27,6 +27,7 @@ import {
 } from "./ipc";
 import { linkText } from "./link-text";
 import { linkEventBus, Navigation } from "./navigation";
+import { NO_WISHES, openingWishes } from "./opening-wishes";
 import { watchPageFailures } from "./page-failures";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import { isInternalLink } from "./page-link";
@@ -126,6 +127,8 @@ export class DocumentView {
   private loading: Promise<void> | null = null;
   /** Se a pessoa quer o painel lateral, que numa janela estreita começa fechado mesmo assim. */
   private sidebarWanted: boolean;
+  /** Se já se sabe como o painel de anexos fica: a pessoa mexeu nele, agora ou da última vez. */
+  private drawerSettled: boolean;
   /** Se o Rust ainda espera saber que o documento apareceu. */
   private unannounced = true;
   private destroyed = false;
@@ -162,6 +165,7 @@ export class DocumentView {
     const { reading } = settings();
     const { view } = info;
     this.sidebarWanted = view?.sidebar ?? reading.sidebar;
+    this.drawerSettled = view !== null;
     this.state = {
       loaded: false,
       page: 1,
@@ -177,7 +181,7 @@ export class DocumentView {
       sidebarOpen: this.sidebarWanted && window.innerWidth >= 1100,
       sidebarShown: false,
       sidebarSection: null,
-      drawerOpen: false,
+      drawerOpen: view?.drawer ?? false,
       nightMode: reading.nightMode,
       attachmentCount: null,
       attachmentsFailed: false,
@@ -216,6 +220,7 @@ export class DocumentView {
     this.root = el("section", { class: "workspace", dataset: { doc: String(info.id) } }, [
       this.sidebarSlot,
       el("div", { class: "viewer-wrap" }, [this.signatureNotice.root, this.area.root]),
+      this.panel.announcement,
       this.panel.root,
     ]);
 
@@ -279,12 +284,15 @@ export class DocumentView {
         });
       };
       const pdf = await task.promise;
+      const wishes = this.info.view ? NO_WISHES : await openingWishes(pdf);
       if (this.destroyed) {
         void pdf.loadingTask.destroy();
         return;
       }
       this.pdf = pdf;
       this.saver.attach(pdf);
+      if (wishes.page !== null) this.memory.startAt(wishes.page);
+      this.state.spreadMode = wishes.spreadMode ?? this.state.spreadMode;
       watchPageFailures(pdf, this.viewer, this.eventBus);
       this.viewer.setDocument(pdf);
       // A primeira página ilegível falha aqui, depois de o documento já ter sido aceito.
@@ -386,7 +394,12 @@ export class DocumentView {
       this.panel.setListing(listing);
       this.state.attachmentCount = listing.attachments.length;
       this.state.attachmentsFailed = listing.incomplete && listing.attachments.length === 0;
-      if (listing.attachments.length > 0 && settings().attachments.notice) {
+      if (listing.openPanel && !this.drawerSettled) {
+        this.setDrawer(true);
+        this.panel.announceOpening();
+      }
+      const invites = !this.state.drawerOpen && settings().attachments.notice;
+      if (listing.attachments.length > 0 && invites) {
         const count = listing.attachments.length;
         this.dismissNotice = toast(
           "info",
@@ -494,6 +507,7 @@ export class DocumentView {
       scrollMode: modeName(SCROLL_MODES, scrollMode),
       spreadMode: modeName(SPREAD_MODES, spreadMode),
       sidebar: this.sidebarWanted,
+      drawer: this.state.drawerOpen,
     };
   }
 
@@ -735,6 +749,8 @@ export class DocumentView {
     // Com a gaveta aberta, o convite para abri-la sobra.
     if (open) this.dismissNotice?.();
     this.state.drawerOpen = open;
+    this.drawerSettled = true;
+    this.memory.changed();
     this.applyLayout();
   }
 

@@ -36,6 +36,8 @@ export interface ReadingView {
   scrollMode: ScrollModeName;
   spreadMode: SpreadModeName;
   sidebar: boolean;
+  /** Se o painel de anexos estava aberto. */
+  drawer: boolean;
 }
 
 export interface IpcErrorPayload {

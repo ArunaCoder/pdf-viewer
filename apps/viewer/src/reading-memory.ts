@@ -3,6 +3,7 @@
 
 import { type DocumentInfo, type ReadingView, rememberView } from "./ipc";
 import type { Navigation } from "./navigation";
+import type { PagePoint } from "./page-point";
 import type { PDFViewer } from "./pdfjs";
 
 /** Quanto a leitura fica parada antes de ser guardada, em ms. */
@@ -10,8 +11,8 @@ const PAUSE_MS = 500;
 
 export class ReadingMemory {
   private readonly documentId: number;
-  /** O ponto a retomar, enquanto o documento não assenta nele. */
-  private target: ReadingView | null;
+  /** O ponto em que começar, enquanto o documento não assenta nele. */
+  private target: PagePoint | null;
   /** Se o pdf.js já sabe o tamanho de todas as páginas. */
   private measured = false;
   private readonly settling = new AbortController();
@@ -29,8 +30,13 @@ export class ReadingMemory {
     this.target = view;
   }
 
+  /** Começa no alto da página `page`: sem leitura guardada, vale a que o documento pede. */
+  startAt(page: number): void {
+    this.target ??= { page, left: null, top: null };
+  }
+
   /**
-   * Volta ao ponto em que a leitura parou. É chamado quando o documento ganha as páginas e
+   * Vai ao ponto em que a leitura parou. É chamado quando o documento ganha as páginas e
    * quando a aba aparece: oculta, ela não tem o que rolar.
    */
   resume(): void {
