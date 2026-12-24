@@ -349,15 +349,44 @@ export function listing(fields: Partial<AttachmentListing> = {}): AttachmentList
   };
 }
 
+/**
+ * Em que pé está o desenho da primeira página da aba ativa. Roda dentro da página: é o que se
+ * teria perguntado a ela, se a falha acontecesse à vista de alguém.
+ */
+async function pageState() {
+  const area = document.querySelector<HTMLElement>(".workspace.active .viewer-container");
+  const page = area?.querySelector<HTMLElement>(".page");
+  const paints = await new Promise<boolean>((resolve) => {
+    requestAnimationFrame(() => resolve(true));
+    setTimeout(() => resolve(false), 2000);
+  });
+  return {
+    page: page?.className,
+    loaded: page?.dataset.loaded,
+    layers: [...(page?.children ?? [])].map(({ className }) => className),
+    canvas: page?.querySelector(".canvasWrapper")?.innerHTML.slice(0, 200),
+    area: [area?.scrollTop, area?.clientWidth, area?.clientHeight],
+    pages: area?.querySelectorAll(".page").length,
+    thumbnails: document.querySelectorAll(".thumb-frame.ready").length,
+    fonts: [...document.fonts].map(({ family, status }) => `${family}: ${status}`),
+    paints,
+    visibility: document.visibilityState,
+    asked: window.ipcCalls.map(({ command }) => command),
+  };
+}
+
 /** O app aberto, com os atalhos que os cenários repetem. */
 export class ViewerApp {
   /** Erros do webview durante o teste; todo cenário termina conferindo que não houve. */
   readonly errors: string[] = [];
+  /** O que o webview escreveu no console, para explicar uma página que não apareceu. */
+  private readonly messages: string[] = [];
   /** Os documentos do cenário, abertos ou por chegar. */
   private infos: DocumentInfo[] = [];
 
   constructor(readonly page: Page) {
     page.on("pageerror", (error) => this.errors.push(error.message));
+    page.on("console", (message) => this.messages.push(message.text().slice(0, 300)));
   }
 
   async launch({
@@ -468,7 +497,12 @@ export class ViewerApp {
 
   /** Espera a primeira página da aba ativa ter sido desenhada. */
   async waitForPage(): Promise<void> {
-    await expect(this.workspace.locator(".page canvas").first()).toBeVisible();
+    try {
+      await expect(this.workspace.locator(".page canvas").first()).toBeVisible();
+    } catch (error) {
+      const state = { ...(await this.page.evaluate(pageState)), console: this.messages };
+      throw new Error(`a primeira página não apareceu: ${JSON.stringify(state)}`, { cause: error });
+    }
   }
 
   tab(name: string) {
