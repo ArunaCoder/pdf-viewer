@@ -50,7 +50,7 @@ export type Origin = { kind: "document" } | { kind: "page"; number: number };
 export type AttachmentKind = "pdf" | "image" | "text" | "document" | "other";
 
 /** Por que um tipo de arquivo pede confirmação antes de abrir. */
-export type OpenRisk = "web_page" | "archive" | "office";
+export type OpenRisk = "web_page" | "archive" | "office" | "windows_feature";
 
 /**
  * O que acontece ao abrir o anexo com o programa padrão. A régua é do Rust, que a aplica de

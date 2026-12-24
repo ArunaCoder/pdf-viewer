@@ -92,6 +92,9 @@ pub enum Risk {
     /// Documento do Office nos formatos antigos, que podem carregar macro sem que a extensão
     /// o diga.
     Office,
+    /// Aciona uma função do Windows que liga a outra pessoa ou a um programa: o convite de
+    /// assistência remota, o cartão de contato.
+    WindowsFeature,
 }
 
 /// Programas, instaladores, bibliotecas e pacotes: executam, ou instalam o que executa.
@@ -164,6 +167,7 @@ const SYSTEM_EXTENSIONS: &[&str] = &[
     "diagcab",
     "diagpkg",
     "grp",
+    "ica",
     "inf",
     "ins",
     "isp",
@@ -174,6 +178,7 @@ const SYSTEM_EXTENSIONS: &[&str] = &[
     "mhtml",
     "msc",
     "pcd",
+    "ppkg",
     "prf",
     "printerexport",
     "rdp",
@@ -192,13 +197,13 @@ const SYSTEM_EXTENSIONS: &[&str] = &[
     "xnk",
 ];
 
-/// Office cujo formato existe para levar macro, bancos do Access, suplementos, consultas de
-/// dados e anotações com anexos: o código, ou a conexão, faz parte do arquivo.
+/// Office cujo formato existe para levar macro, assistentes, bancos e modelos do Access,
+/// suplementos, consultas de dados e anotações com anexos: o código, ou a conexão, faz parte do arquivo.
 const OFFICE_CODE_EXTENSIONS: &[&str] = &[
-    "accda", "accdb", "accde", "accdr", "ade", "adp", "docm", "dotm", "dqy", "iqy", "mad", "maf", "mag", "mam", "maq",
-    "mar", "mas", "mat", "mau", "mav", "maw", "mda", "mdb", "mde", "mdt", "mdw", "mdz", "odc", "one", "onepkg", "oqy",
-    "potm", "ppa", "ppam", "ppsm", "pptm", "pst", "rqy", "sldm", "slk", "udl", "vsdm", "vssm", "vstm", "wll", "xla",
-    "xlam", "xll", "xlm", "xlsb", "xlsm", "xltm",
+    "accda", "accdb", "accde", "accdr", "accdt", "ade", "adp", "docm", "dotm", "dqy", "iqy", "mad", "maf", "mag",
+    "mam", "maq", "mar", "mas", "mat", "mau", "mav", "maw", "mda", "mdb", "mde", "mdt", "mdw", "mdz", "odc", "one",
+    "onepkg", "oqy", "potm", "ppa", "ppam", "ppsm", "pptm", "pst", "pwz", "rqy", "sldm", "slk", "udl", "vsdm", "vssm",
+    "vstm", "wiz", "wll", "xla", "xlam", "xll", "xlm", "xlsb", "xlsm", "xltm",
 ];
 
 /// Imagens de disco: o Windows as monta como unidade, com o que houver dentro.
@@ -217,6 +222,9 @@ const ARCHIVE_EXTENSIONS: &[&str] = &[
 const OFFICE_EXTENSIONS: &[&str] = &[
     "doc", "dot", "mpp", "pot", "pps", "ppt", "pub", "rtf", "vsd", "wbk", "xls", "xlt", "xlw",
 ];
+
+/// Funções do Windows que se abrem por um arquivo e que têm uso legítimo entre conhecidos.
+const WINDOWS_FEATURE_EXTENSIONS: &[&str] = &["contact", "msrcincident"];
 
 const TEXT_EXTENSIONS: &[&str] = &[
     "txt", "text", "log", "csv", "tsv", "json", "xml", "md", "markdown", "yaml", "yml", "toml", "ini", "cfg", "conf",
@@ -335,6 +343,7 @@ pub fn open_verdict(name: &SafeFileName) -> OpenVerdict {
         (WEB_PAGE_EXTENSIONS, Risk::WebPage),
         (ARCHIVE_EXTENSIONS, Risk::Archive),
         (OFFICE_EXTENSIONS, Risk::Office),
+        (WINDOWS_FEATURE_EXTENSIONS, Risk::WindowsFeature),
     ]
     .into_iter()
     .find_map(|(list, risk)| is_in(list).then_some(OpenVerdict::Confirm(risk)))
@@ -456,6 +465,11 @@ mod tests {
             "consulta.iqy",
             "caderno.one",
             "instalador.appinstaller",
+            "assistente.wiz",
+            "assistente.pwz",
+            "modelo.accdt",
+            "configuracao.ppkg",
+            "sessao.ica",
             "nome.{3050F4D8-98B5-11CF-BB82-00AA00BDCE0B}",
             "nota.pdf.exe. . ",
         ] {
@@ -482,6 +496,8 @@ mod tests {
             ("planilha.xls", Risk::Office),
             ("aula.ppt", Risk::Office),
             ("carta.rtf", Risk::Office),
+            ("ajuda.msrcIncident", Risk::WindowsFeature),
+            ("ana.contact", Risk::WindowsFeature),
         ] {
             assert_eq!(open_verdict(name), OpenVerdict::Confirm(risk), "{name}");
         }

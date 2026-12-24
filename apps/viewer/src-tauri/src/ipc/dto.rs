@@ -140,6 +140,7 @@ pub enum RiskDto {
     WebPage,
     Archive,
     Office,
+    WindowsFeature,
 }
 
 impl From<Risk> for RiskDto {
@@ -148,6 +149,7 @@ impl From<Risk> for RiskDto {
             Risk::WebPage => Self::WebPage,
             Risk::Archive => Self::Archive,
             Risk::Office => Self::Office,
+            Risk::WindowsFeature => Self::WindowsFeature,
         }
     }
 }
@@ -713,8 +715,6 @@ pub struct SavedFile {
     pub path: String,
 }
 
-/// Um anexo gravado, com o que o usuário precisa saber dele.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 /// O que veio do pedido de fechar a janela.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -730,6 +730,8 @@ pub enum CloseOutcome {
     },
 }
 
+/// Um anexo gravado, com o que o usuário precisa saber dele.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedAttachment {
     pub path: String,
     /// Se o arquivo leva a marca de "veio da internet", que liga as proteções do Windows.
@@ -827,6 +829,10 @@ mod tests {
             json(r#"{"verdict":"confirm","risk":"web_page"}"#)?
         );
         assert_eq!(
+            serde_json::to_value(RiskDto::WindowsFeature)?,
+            json(r#""windows_feature""#)?
+        );
+        assert_eq!(
             serde_json::to_value(OpenVerdictDto::Blocked)?,
             json(r#"{"verdict":"blocked"}"#)?
         );
@@ -854,12 +860,6 @@ mod tests {
     }
 
     #[test]
-    fn saved_attachments_wire_form() -> TestResult {
-        let saved = SavedAttachment {
-            path: "C:\\x.zip".to_owned(),
-            marked: false,
-            integrity: IntegrityDto::Damaged,
-    #[test]
     fn close_outcome_wire_form() -> TestResult {
         let writing = CloseOutcome::Writing {
             names: vec!["contrato.pdf".to_owned()],
@@ -875,6 +875,12 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn saved_attachments_wire_form() -> TestResult {
+        let saved = SavedAttachment {
+            path: "C:\\x.zip".to_owned(),
+            marked: false,
+            integrity: IntegrityDto::Damaged,
         };
         assert_eq!(
             serde_json::to_value(&saved)?,
