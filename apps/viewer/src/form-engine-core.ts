@@ -68,6 +68,8 @@ export class EngineCrash extends Error {
 /** O maior texto que um campo recebe do código do documento, e o de todos juntos. */
 const MAX_VALUE = 32_768;
 const MAX_TOTAL = 4_000_000;
+/** O que cada aviso pesa além do texto: sem isso, um milhão de avisos vazios passaria. */
+const UPDATE_SIZE = 64;
 
 const SYNC = "ViewerSync";
 const CALCULATE = "ViewerCalculate";
@@ -167,7 +169,7 @@ export class FormEngineCore {
     const value = fieldValue(detail.value);
     const formattedValue =
       typeof detail.formattedValue === "string" ? limited(detail.formattedValue) : null;
-    this.size += JSON.stringify(value).length + (formattedValue?.length ?? 0);
+    this.size += UPDATE_SIZE + JSON.stringify(value).length + (formattedValue?.length ?? 0);
     if (this.size > MAX_TOTAL) throw new Error("the document writes too much");
     this.updates.push({ id: detail.id, value, formattedValue, cleared: "selRange" in detail });
   }

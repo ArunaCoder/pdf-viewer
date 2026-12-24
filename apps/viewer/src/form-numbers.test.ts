@@ -92,4 +92,10 @@ describe("formattedNumber", () => {
     expect(formattedNumber("5", undefined)).toBeNull();
     expect(formattedNumber(["5"], [REAIS])).toBeNull();
   });
+
+  it("o tempo de ler o código cresce com o tamanho dele, e não com o quadrado", () => {
+    const started = performance.now();
+    expect(formattedNumber("5", [`AFPercent_Format(2, 2)${" ".repeat(200_000)}x`])).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
 });

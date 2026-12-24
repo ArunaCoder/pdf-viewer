@@ -49,7 +49,7 @@ export function numberText(value: number): string {
  */
 export function formattedNumber(value: unknown, code: readonly string[] = []): string | null {
   const call =
-    /^\s*AF(Number|Percent)_Format\(\s*"?(\d{1,2})"?\s*,\s*"?([0-4])"?\s*(?:,\s*"?(\d)"?\s*,\s*"?\d"?\s*,\s*"([^"\\]*)"\s*,\s*(true|false)\s*)?\)\s*;?\s*$/;
+    /^\s*AF(Number|Percent)_Format\(\s*"?(\d{1,2})"?\s*,\s*"?([0-4])"?\s*(?:,\s*"?(\d)"?\s*,\s*"?\d"?\s*,\s*"([^"\\]*)"\s*,\s*(true|false)\s*)?\)\s*(?:;\s*)?$/;
   const [, kind, digits, style, negative, currency, before] = call.exec(code.join("\n")) ?? [];
   const isPercent = kind === "Percent";
   const isNumber = typeof value === "string" && /^-?\d{1,15}(?:\.\d+)?$/.test(value);

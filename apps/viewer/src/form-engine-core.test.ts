@@ -289,6 +289,12 @@ describe("o que o código do documento alcança", () => {
     expect(shown(commit(engine, "a", "1"), "x")).toBe(names.map(() => "undefined").join());
   });
 
+  it("o código que escreve sem parar é interrompido", async () => {
+    const code = 'for (let i = 0; i < 1e7; i += 1) getField("a").value = "";';
+    const engine = await form({ a: {}, x: { actions: { Calculate: code } } }, ["x"]);
+    expect(() => commit(engine, "a", "1")).toThrow();
+  });
+
   it("só o valor dos campos sai de lá", async () => {
     const code = `
       app.alert("oi"); app.launchURL("https://example.com"); this.print(); this.pageNum = 3;
