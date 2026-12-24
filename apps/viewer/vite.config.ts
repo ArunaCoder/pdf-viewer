@@ -1,4 +1,5 @@
 import { cpSync, readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vite";
@@ -8,16 +9,24 @@ const host = process.env.TAURI_DEV_HOST;
 
 /// Os recursos que o pdf.js busca em runtime, por URL, e que o bundler não enxerga: os
 /// CMaps das fontes CJK, as 14 fontes padrão, os decodificadores WebAssembly (JPEG 2000,
-/// JBIG2, perfis de cor) e o perfil ICC. Copiados para `public/pdfjs/` a cada build — a
-/// pasta é derivada e ignorada pelo git —, saem no `dist/` servidos pela própria origem do
-/// app, que é o que a CSP `default-src 'self'` permite.
-const PDFJS_ASSETS = ["cmaps", "standard_fonts", "wasm", "iccs"];
+/// JBIG2, perfis de cor), o perfil ICC e os ícones das anotações sem aparência própria.
+/// Copiados para `public/pdfjs/` a cada build — a pasta é derivada e ignorada pelo git —, saem
+/// no `dist/` servidos pela própria origem do app, que é o que a CSP `default-src 'self'`
+/// permite.
+const PDFJS_ASSETS: Array<{ from: string; to: string; only?: RegExp }> = [
+  ...["cmaps", "standard_fonts", "wasm", "iccs"].map((dir) => ({ from: dir, to: dir })),
+  // O resto da pasta são os botões do visualizador do pdf.js, que o app não usa.
+  { from: "web/images", to: "images", only: /^annotation-.*\.svg$/ },
+];
 
 function copyPdfjsAssets(): void {
-  for (const dir of PDFJS_ASSETS) {
-    const from = fileURLToPath(new URL(`node_modules/pdfjs-dist/${dir}`, import.meta.url));
-    const to = fileURLToPath(new URL(`public/pdfjs/${dir}`, import.meta.url));
-    cpSync(from, to, { recursive: true });
+  for (const { from, to, only } of PDFJS_ASSETS) {
+    const source = fileURLToPath(new URL(`node_modules/pdfjs-dist/${from}`, import.meta.url));
+    const target = fileURLToPath(new URL(`public/pdfjs/${to}`, import.meta.url));
+    cpSync(source, target, {
+      recursive: true,
+      filter: (path) => path === source || !only || only.test(basename(path)),
+    });
   }
 }
 

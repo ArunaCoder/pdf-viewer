@@ -23,7 +23,9 @@ import { linkEventBus, Navigation } from "./navigation";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import {
   ASSET_OPTIONS,
+  createL10n,
   type EventBus,
+  IMAGE_RESOURCES_PATH,
   type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
   type PDFLinkService,
@@ -76,6 +78,7 @@ export class DocumentView {
   private readonly navigation: Navigation;
   private readonly fit: ViewportFit;
   private readonly gestures: Gestures;
+  private readonly l10n = createL10n();
   private readonly panel: AttachmentsPanel;
   private readonly sidebarSlot = el("div", { class: "sidebar-slot" });
   private loadingTask: PDFDocumentLoadingTask | null = null;
@@ -144,8 +147,11 @@ export class DocumentView {
       eventBus: this.eventBus,
       linkService: this.linkService,
       findController: this.search.controller,
+      imageResourcesPath: IMAGE_RESOURCES_PATH,
+      l10n: this.l10n,
     });
     this.linkService.setViewer(this.viewer);
+    void this.l10n.translate(this.container);
     this.fit = new ViewportFit(this.container, this.viewer, () => this.state.scaleValue);
     this.gestures = new Gestures(this.container, this.viewer);
     this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
@@ -471,6 +477,7 @@ export class DocumentView {
     // fontes vão juntos.
     await this.loadingTask?.destroy();
     this.pdf = null;
+    void this.l10n.destroy();
     // O pdf.js guarda numa variável global o contêiner do primeiro documento aberto; vazio, ele
     // não segura as páginas nem as miniaturas.
     this.container.replaceChildren();

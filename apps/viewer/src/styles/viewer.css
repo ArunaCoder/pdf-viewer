@@ -101,6 +101,33 @@
   --highlight-selected-bg-color: rgb(217 70 239 / 0.62);
 }
 
+/* O balão do comentário: a cor de fundo vem da anotação, sempre clara; por isso o texto usa a
+ * cor do papel nos dois temas. */
+.viewer-container .annotationLayer .popup {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  outline-width: 1px;
+  background-color: var(--paper);
+  color: var(--paper-text);
+  box-shadow: var(--shadow-md);
+  font-family: var(--font-ui);
+}
+
+/* Com o documento reduzido, o texto do balão continua legível. */
+.viewer-container .annotationLayer .popup * {
+  font-size: max(var(--text-sm), calc(9px * var(--total-scale-factor)));
+}
+
+.viewer-container .annotationLayer .popupDate {
+  color: var(--paper-muted);
+}
+
+.viewer-container .annotationLayer .popupContent {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top-color: var(--paper-rule);
+}
+
 .viewer-container .textLayer ::selection {
   background: rgb(124 58 237 / 0.35);
 }
