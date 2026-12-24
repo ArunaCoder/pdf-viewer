@@ -84,6 +84,38 @@ test("o realce que já estava no arquivo muda de cor e é apagado pelo menu, na 
   expect(left.map(({ subtype }) => subtype)).toEqual(["FreeText"]);
 });
 
+test("anotação sem cor declarada ou malformada não impede de anotar o documento", async ({
+  app,
+}) => {
+  const at = (y: number) => ({ x: 71, y, width: 102, height: 16 });
+  const marks = [
+    { subtype: "Highlight", rect: at(700) },
+    { subtype: "Ink", rect: at(650) },
+    { subtype: "Highlight", rect: at(600), shape: "missing" },
+    { subtype: "Ink", rect: at(550), shape: "missing" },
+    { subtype: "Ink", rect: at(530), shape: "empty" },
+    { subtype: "Highlight", rect: at(500) },
+  ] as const;
+  const bytes = buildPdf({
+    pages: [{ lines: [TITLE], marks: marks.map((mark) => ({ ...mark })) }],
+  });
+  await app.launch({ documents: [{ name: NAME, bytes }] });
+  await app.page.keyboard.press("Control+e");
+  await expect(bar(app)).toHaveAttribute("aria-busy", "false");
+  await expect(editors(app, "highlight")).toHaveCount(2);
+  await expect(editors(app, "ink")).toHaveCount(1);
+  await expect(unsavedMark(app, NAME)).toHaveCount(0);
+
+  await selectBetween(app, TITLE, TITLE);
+  await app.page.keyboard.press("Control+h");
+  await expect(editors(app, "highlight")).toHaveCount(3);
+  const kinds = async (file: Buffer) =>
+    (await annotationsIn(file)).map(({ subtype }) => subtype).sort();
+  expect(await kinds(await save(app)), "as que já havia continuam lá").toEqual(
+    ["Highlight", ...(await kinds(bytes))].sort(),
+  );
+});
+
 test("o balão do comentário não cobre o menu do botão direito", async ({ app }) => {
   const lines = [TITLE, ...Array.from({ length: 30 }, () => "Texto da página")];
   const mark = {

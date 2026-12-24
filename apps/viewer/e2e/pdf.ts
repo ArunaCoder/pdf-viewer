@@ -23,7 +23,7 @@ export type FormField = { name: string; rect: Rect } & (
 
 /** Uma anotação feita noutro leitor. */
 export interface MarkSpec {
-  subtype: "Highlight" | "StrikeOut" | "Text" | "FreeText" | "Square";
+  subtype: "Highlight" | "StrikeOut" | "Text" | "FreeText" | "Square" | "Ink";
   rect: Rect;
   text?: string;
   author?: string;
@@ -39,6 +39,8 @@ export interface MarkSpec {
   state?: string;
   /** Os bits de `/F`; 2 esconde. */
   flags?: number;
+  /** Malformada: os pontos que dizem a forma dela faltam, ou a lista deles está vazia. */
+  shape?: "missing" | "empty";
 }
 
 export interface PageSpec {
@@ -212,8 +214,13 @@ function markBody(mark: MarkSpec): string {
     `/T ${literal(author)} /Contents ${literal(text)} /M (${date}) /DA (/F1 12 Tf 0 g)`,
   ];
   if (mark.color) parts.push(`/C [${mark.color.join(" ")}]`);
-  if (mark.subtype === "Highlight" || mark.subtype === "StrikeOut") {
+  const { subtype, shape } = mark;
+  if (!shape && (subtype === "Highlight" || subtype === "StrikeOut")) {
     parts.push(`/QuadPoints [${[left, top, right, top, left, y, right, y].join(" ")}]`);
+  }
+  if (subtype === "Ink" && shape !== "missing") {
+    const points = shape === "empty" ? [] : [x, y, right, top, right, y];
+    parts.push(`/InkList [[${points.join(" ")}]]`);
   }
   if (mark.state) parts.push(`/StateModel (Review) /State (${mark.state})`);
   return parts.join(" ");
