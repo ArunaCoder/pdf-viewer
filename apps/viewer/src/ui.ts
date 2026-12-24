@@ -113,12 +113,15 @@ const TOAST_ICONS: Record<ToastKind, IconName> = {
   warning: "shield-alert",
 };
 
-const TOAST_MS = 5500;
-/** Aviso com botão dá tempo de chegar até o botão. */
-const TOAST_ACTION_MS = 10_000;
+/** O tempo de notar o aviso, e o de ler cada letra dele, para quem lê devagar. */
+const TOAST_MS = 4000;
+const TOAST_LETTER_MS = 60;
+const TOAST_MIN_MS = 6000;
+/** Aviso com botão dá tempo também de chegar até o botão. */
+const TOAST_ACTION_MIN_MS = 10_000;
 const TOAST_LEAVE_MS = 220;
 /** Acima disso, os mais antigos saem: a pilha não pode cobrir o documento. */
-const MAX_TOASTS = 4;
+const MAX_TOASTS = 3;
 /** Quanto um trabalho corre antes de a tela falar dele. */
 const PROGRESS_DELAY_MS = 400;
 
@@ -188,30 +191,40 @@ export function mountToasts(): void {
   placeToasts();
 }
 
+/** Quanto o aviso fica: o caminho de um arquivo leva mais tempo para ler do que "Copiado". */
+function toastTime(message: string, hasAction: boolean): number {
+  const reading = TOAST_MS + message.length * TOAST_LETTER_MS;
+  return Math.max(reading, hasAction ? TOAST_ACTION_MIN_MS : TOAST_MIN_MS);
+}
+
 /**
  * Uma notificação no canto da tela. Passa sozinha, menos a de erro, que espera ser fechada;
- * com o mouse ou o foco nela, o tempo para. Devolve como tirá-la antes, quando ela perde o
- * sentido.
+ * com o mouse ou o foco nela, ou com a janela escondida, o tempo para. Devolve como tirá-la
+ * antes, quando ela perde o sentido.
  *
  * Com `refused`, a notificação é uma pergunta: espera a resposta, e fechá-la é responder não.
+ * O aviso novo toma o lugar do que tem a mesma `key`; sem ela, do que diz a mesma coisa.
  */
 export function toast(
   kind: ToastKind,
   message: string,
   action?: ToastAction,
-  question?: { refused: () => void },
+  options: { refused?: () => void; key?: string } = {},
 ): () => void {
   const { root, status, alert } = placeToasts();
+  const key = options.key ?? `${kind}:${message}`;
   for (const other of root.querySelectorAll<HTMLElement>(".toast")) {
-    // O mesmo aviso de novo não diz nada de novo: toma o lugar do que já estava lá.
-    if (other.dataset.message === `${kind}:${message}`) other.remove();
+    if (other.dataset.key === key) other.remove();
   }
+  const stays = kind === "error" || options.refused !== undefined;
   const item = el("div", {
     class: `toast toast-${kind}`,
-    dataset: { message: `${kind}:${message}` },
+    dataset: { key, stays: String(stays) },
   });
+  const shown = new AbortController();
   let timer = 0;
   const dismiss = (): void => {
+    shown.abort();
     window.clearTimeout(timer);
     if (item.contains(document.activeElement)) sendFocusHome();
     item.classList.add("leaving");
@@ -219,12 +232,13 @@ export function toast(
   };
   const start = (): void => {
     window.clearTimeout(timer);
-    if (kind === "error" || question) return;
-    timer = window.setTimeout(dismiss, action ? TOAST_ACTION_MS : TOAST_MS);
+    if (stays || document.hidden || item.contains(document.activeElement)) return;
+    timer = window.setTimeout(dismiss, toastTime(message, action !== undefined));
   };
   const pause = (): void => window.clearTimeout(timer);
   for (const type of ["pointerenter", "focusin"]) item.addEventListener(type, pause);
   for (const type of ["pointerleave", "focusout"]) item.addEventListener(type, start);
+  document.addEventListener("visibilitychange", start, { signal: shown.signal });
   item.append(
     el("span", { class: "toast-icon" }, [icon(TOAST_ICONS[kind], 16)]),
     el("span", { class: "toast-text", text: message }),
@@ -249,7 +263,7 @@ export function toast(
       size: "sm",
       onClick: () => {
         dismiss();
-        question?.refused();
+        options.refused?.();
       },
     }),
   );
@@ -259,10 +273,10 @@ export function toast(
   return dismiss;
 }
 
-/** Mantém a pilha no limite, tirando primeiro o que não é erro. */
+/** Mantém a pilha no limite, tirando primeiro o que passaria sozinho. */
 function dropOldest(root: HTMLElement): void {
   const items = [...root.querySelectorAll<HTMLElement>(".toast:not(.leaving, .toast-progress)")];
-  const passing = items.filter((item) => !item.classList.contains("toast-error"));
+  const passing = items.filter((item) => item.dataset.stays === "false");
   const excess = items.length - MAX_TOASTS;
   if (excess <= 0) return;
   const order = [...passing.slice(0, -1), ...items.filter((item) => !passing.includes(item))];

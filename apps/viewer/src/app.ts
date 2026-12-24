@@ -19,7 +19,6 @@ import {
   closeDocument,
   type DocumentInfo,
   installUpdate,
-  type OpenFailure,
   type OpenOutcome,
   onCloseRequested,
   onDocumentsOpened,
@@ -38,6 +37,7 @@ import {
 } from "./ipc";
 import { showJoin } from "./join-dialog";
 import { installLinkHint } from "./link-hint";
+import { reportFailures } from "./open-failures";
 import { OpeningNotice } from "./opening-notice";
 import { viewerLib } from "./pdfjs";
 import { focusOwnsKey, type ScrollGesture, scrollDocument } from "./reading-keys";
@@ -203,7 +203,7 @@ export class App {
   private restore(session: Session): void {
     receiveSettings(session.settings);
     this.opening.update(session.opening);
-    session.failed.forEach(reportFailure);
+    reportFailures(session.failed);
     for (const info of session.documents) this.countDelivery(info);
     for (const info of restoredOrder(session.documents, session.tabs)) {
       this.insert(info, this.views.length);
@@ -256,7 +256,7 @@ export class App {
   }
 
   private receive(outcome: OpenOutcome): void {
-    outcome.failed.forEach(reportFailure);
+    reportFailures(outcome.failed);
     for (const info of outcome.opened) this.add(info, !outcome.background);
   }
 
@@ -735,10 +735,6 @@ export class App {
     const index = this.active ? this.views.indexOf(this.active) : 0;
     this.activate(this.views[cycleIndex(index, this.views.length, delta)] ?? null);
   }
-}
-
-function reportFailure(failure: OpenFailure): void {
-  toast("error", `${failure.name}: ${toFailure(failure.error).message}`);
 }
 
 function scroll(view: DocumentView, gesture: ScrollGesture): boolean {

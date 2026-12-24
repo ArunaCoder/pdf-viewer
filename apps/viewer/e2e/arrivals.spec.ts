@@ -122,6 +122,41 @@ test("o recente fora do ar fica na lista, com o motivo, até a pessoa tirar", as
   ).toBeFocused();
 });
 
+test("vários arquivos que não abrem viram um aviso só, e a lista diz o motivo de cada um", async ({
+  app,
+}) => {
+  const { page } = app;
+  await app.launch({ documents: [{ name: "contrato.pdf", bytes: textPdf("Contrato", 2) }] });
+  const names = ["ata.pdf", "lei.pdf", "mapa.pdf", "nota.pdf", "oficio.pdf", "parecer.pdf"];
+  for (const name of names) {
+    await app.emit("documents-opened", {
+      opened: [],
+      failed: [{ name, error: { code: "not_a_pdf", message: "diagnostic" } }],
+      background: false,
+    });
+  }
+  const notice = page.getByRole("alert").locator(".toast:not(.leaving)");
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText("6 arquivos não puderam ser abertos.");
+  expect((await notice.boundingBox())?.height, "uma linha só").toBeLessThan(60);
+
+  // Do documento, os avisos são a área seguinte.
+  await expect(app.workspace.locator(".viewer-container")).toBeFocused();
+  await page.keyboard.press("F6");
+  await expect(
+    notice.getByRole("button", { name: "Ver quais" }),
+    "o F6 chega ao aviso",
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Arquivos que não abriram" });
+  await expect(dialog.getByRole("listitem")).toHaveCount(6);
+  await expect(dialog.getByRole("listitem").first()).toContainText("O arquivo não é um PDF");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(app.workspace.locator(".viewer-container")).toBeFocused();
+});
+
 test("o aviso do arquivo que sumiu oferece tirá-lo da lista", async ({ app }) => {
   await app.launch({
     recent: [
