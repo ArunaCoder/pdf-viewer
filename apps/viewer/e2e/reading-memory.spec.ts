@@ -103,6 +103,15 @@ test("a mudança de modo e do painel também é guardada", async ({ app }) => {
     .toMatchObject({ scrollMode: "horizontal", spreadMode: "none", sidebar: false });
 });
 
+test("o painel que a janela estreita fechou não conta como escolha", async ({ app }) => {
+  await app.page.setViewportSize({ width: 900, height: 700 });
+  await app.launch({ documents: [{ name: "a.pdf", bytes: textPdf("A", 4) }] });
+  await expect(app.workspace).not.toHaveClass(/sidebar-open/);
+  await goToPage(app, 2);
+  await untilRemembered(app, 2);
+  expect((await app.calls("remember_view")).at(-1)?.args.view).toMatchObject({ sidebar: true });
+});
+
 test("com páginas de tamanhos diferentes, a volta também acerta o ponto", async ({ app }) => {
   const pages = Array.from(
     { length: 12 },
@@ -219,6 +228,17 @@ test("fechar a oferta é dizer que não quer as abas", async ({ app }) => {
   await expect(offer).toHaveCount(0);
   expect((await app.calls("restore_tabs")).map(({ args }) => args.accepted)).toEqual([false]);
   await expect(app.page.locator(".tab")).toHaveCount(0);
+});
+
+test("limpar os recentes leva a oferta junto", async ({ app }) => {
+  await app.launch({
+    documents: lastTime,
+    interrupted: true,
+    recent: [{ name: "um.pdf", folder: "C:\\Documentos" }],
+  });
+  await expect(app.page.locator(".toast", { hasText: "não fechou direito" })).toBeVisible();
+  await app.page.getByRole("button", { name: "Limpar" }).click();
+  await expect(app.page.locator(".toast")).toHaveCount(0);
 });
 
 test("o Rust fica sabendo das abas e da ordem delas", async ({ app }) => {

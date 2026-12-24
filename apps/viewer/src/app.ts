@@ -95,6 +95,8 @@ export class App {
     (view) => this.activate(view),
   );
   private windowTitle = "";
+  /** Tira da tela a oferta das abas da última vez. */
+  private dismissOffer: (() => void) | null = null;
   /** Tira da tela o aviso de que um recente não abriu. */
   private dismissRecentFailure: (() => void) | null = null;
   private readonly toolbar: Toolbar;
@@ -200,7 +202,7 @@ export class App {
    * isso quem as reabre é a pessoa.
    */
   private offerTabs(count: number): void {
-    toast(
+    this.dismissOffer = toast(
       "warning",
       "O Violeta não fechou direito da última vez.",
       {
@@ -426,7 +428,13 @@ export class App {
     } catch (error) {
       toast("error", toFailure(error).message);
     }
-    await this.refreshRecent();
+    this.historyErased();
+  }
+
+  /** O que o Rust lembrava se foi, e com ele o que a tela ainda oferecia. */
+  private historyErased(): void {
+    this.dismissOffer?.();
+    void this.refreshRecent();
   }
 
   private async showInFolder(view = this.active): Promise<void> {
@@ -449,7 +457,7 @@ export class App {
   }
 
   private showSettings(): void {
-    showSettings(() => void this.refreshRecent());
+    showSettings(() => this.historyErased());
   }
 
   private toggleTheme(): void {

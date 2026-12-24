@@ -109,6 +109,8 @@ export class DocumentView {
   private pageLabels: string[] | null = null;
   private password: string | null = null;
   private loading: Promise<void> | null = null;
+  /** Se a pessoa quer o painel lateral, que numa janela estreita começa fechado mesmo assim. */
+  private sidebarWanted: boolean;
   /** Se o Rust ainda espera saber que o documento apareceu. */
   private unannounced = true;
   private destroyed = false;
@@ -136,6 +138,7 @@ export class DocumentView {
     this.findOptions = this.search.options;
     const { reading } = settings();
     const { view } = info;
+    this.sidebarWanted = view?.sidebar ?? reading.sidebar;
     this.state = {
       loaded: false,
       page: 1,
@@ -148,7 +151,7 @@ export class DocumentView {
       rotation: view?.rotation ?? 0,
       scrollMode: SCROLL_MODES[view?.scrollMode ?? reading.scrollMode],
       spreadMode: SPREAD_MODES[view?.spreadMode ?? reading.spreadMode],
-      sidebarOpen: (view?.sidebar ?? reading.sidebar) && window.innerWidth >= 1100,
+      sidebarOpen: this.sidebarWanted && window.innerWidth >= 1100,
       drawerOpen: false,
       nightMode: reading.nightMode,
       attachmentCount: null,
@@ -428,7 +431,7 @@ export class DocumentView {
   private readingView(): ReadingView | null {
     const { place } = this.navigation;
     if (this.destroyed || !place) return null;
-    const { scaleValue, rotation, scrollMode, spreadMode, sidebarOpen } = this.state;
+    const { scaleValue, rotation, scrollMode, spreadMode } = this.state;
     return {
       page: place.page,
       left: Math.round(place.left),
@@ -437,7 +440,7 @@ export class DocumentView {
       rotation,
       scrollMode: modeName(SCROLL_MODES, scrollMode),
       spreadMode: modeName(SPREAD_MODES, spreadMode),
-      sidebar: sidebarOpen,
+      sidebar: this.sidebarWanted,
     };
   }
 
@@ -606,6 +609,7 @@ export class DocumentView {
   setSidebar(open: boolean): void {
     if (!open && this.sidebarSlot.contains(document.activeElement)) this.focus();
     this.state.sidebarOpen = open;
+    this.sidebarWanted = open;
     this.memory.changed();
     this.applyLayout();
     void this.syncSidebar();
