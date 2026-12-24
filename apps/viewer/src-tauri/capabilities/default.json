@@ -45,6 +45,12 @@
     "allow-save-new-file",
     "allow-open-new-file",
     "allow-update-settings",
-    "allow-about"
+    "allow-open-default-apps",
+    "allow-about",
+    "allow-recent-log",
+    "allow-show-log-folder",
+    "allow-check-update",
+    "allow-download-update",
+    "allow-install-update"
   ]
 }

@@ -34,6 +34,7 @@ pub struct Settings {
     pub attachments: Attachments,
     pub privacy: Privacy,
     pub links: Links,
+    pub updates: UpdatePreferences,
 }
 
 /// A aparência do app.
@@ -166,6 +167,20 @@ impl Default for Privacy {
 pub struct Links {
     /// Os sites que abrem sem perguntar, pelo nome exato (vide `links.rs`).
     pub trusted_sites: Vec<String>,
+}
+
+/// A atualização do app (vide `updates.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdatePreferences {
+    /// Se procura uma versão nova sem ninguém pedir.
+    pub check: bool,
+}
+
+impl Default for UpdatePreferences {
+    fn default() -> Self {
+        Self { check: true }
+    }
 }
 
 impl Settings {
@@ -439,7 +454,8 @@ mod tests {
                 "reading":{"zoom":"auto","scrollMode":"vertical","spreadMode":"none","sidebar":true,"nightMode":false},
                 "attachments":{"notice":true},
                 "privacy":{"rememberDocuments":true,"resumeReading":true,"restoreTabs":true},
-                "links":{"trustedSites":[]}}"#,
+                "links":{"trustedSites":[]},
+                "updates":{"check":true}}"#,
         )?;
         assert_eq!(serde_json::to_value(Settings::default())?, expected);
         Ok(())

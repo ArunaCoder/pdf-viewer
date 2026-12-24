@@ -1,15 +1,17 @@
-// A tela Sobre: as versões, que são o que o suporte pergunta primeiro, e as licenças do que o
-// app traz dentro.
+// A tela Sobre: as versões e o diagnóstico, que são o que o suporte pergunta primeiro, e as
+// licenças do que o app traz dentro.
 
 import { copyText } from "./context-menu";
 import { propertyList } from "./dialogs";
 import { el } from "./dom";
-import { about, toFailure } from "./ipc";
+import { about, recentLog, showLogFolder, toFailure } from "./ipc";
 import { pdfjsLib } from "./pdfjs";
-import { button, modal } from "./ui";
+import { button, modal, toast } from "./ui";
 
-/** O arquivo de licenças, na pasta `public/`: a distribuição o preenche. */
+/** O arquivo de licenças, na pasta `public/`, escrito por `scripts/licenses.ts`. */
 const LICENSES_URL = "/licenses.txt";
+
+type Versions = ReadonlyArray<readonly [label: string, value: string | null]>;
 
 export async function showAbout(): Promise<void> {
   const { body, footer, close } = modal({
@@ -18,28 +20,19 @@ export async function showAbout(): Promise<void> {
     icon: "paperclip",
     size: "sm",
   });
-  let versions: Array<[label: string, value: string | null]> = [];
-  const copy = button({
-    label: "Copiar versões",
-    icon: "copy",
-    attrs: { disabled: "" },
-    onClick: () => copyText(versionsText(versions), "Versões copiadas."),
-  });
   footer.append(
     button({ label: "Licenças", onClick: () => void showLicenses() }),
-    copy,
     button({ label: "Fechar", variant: "primary", onClick: close }),
   );
   try {
     const { version, webview, system } = await about();
-    versions = [
+    const versions: Versions = [
       ["Violeta PDF", version],
       ["WebView2", webview],
       ["Sistema", system],
       ["pdf.js", pdfjsLib.version],
     ];
-    body.append(propertyList(versions));
-    copy.disabled = false;
+    body.append(propertyList(versions), supportSection(versions));
   } catch (error) {
     body.append(
       el("p", { class: "modal-text", text: toFailure(error).message, attrs: { role: "alert" } }),
@@ -47,9 +40,44 @@ export async function showAbout(): Promise<void> {
   }
 }
 
-/** Uma versão por linha, para colar numa mensagem. */
-export function versionsText(versions: ReadonlyArray<readonly [string, string | null]>): string {
-  return versions.map(([label, value]) => `${label}: ${value ?? "desconhecida"}`).join("\n");
+function supportSection(versions: Versions): HTMLElement {
+  const title = "Se algo deu errado";
+  return el("section", { class: "about-support", attrs: { "aria-label": title } }, [
+    el("h3", { text: title }),
+    el("p", {
+      class: "settings-note",
+      text: "O diagnóstico traz as versões e os últimos registros do programa, sem os nomes nem os caminhos dos seus arquivos. Copie-o e cole na mensagem para quem ajuda você.",
+    }),
+    el("div", { class: "about-actions" }, [
+      button({
+        label: "Copiar diagnóstico",
+        icon: "copy",
+        variant: "soft",
+        onClick: () => copyDiagnostics(versions),
+      }),
+      button({ label: "Abrir pasta de logs", icon: "folder-open", onClick: openLogFolder }),
+    ]),
+  ]);
+}
+
+async function copyDiagnostics(versions: Versions): Promise<void> {
+  const log = await recentLog().catch(() => null);
+  await copyText(diagnosticsText(versions, log), "Diagnóstico copiado.");
+}
+
+async function openLogFolder(): Promise<void> {
+  try {
+    await showLogFolder();
+  } catch {
+    toast("error", "Não foi possível abrir a pasta de logs. O diagnóstico ainda pode ser copiado.");
+  }
+}
+
+/** O que se cola numa mensagem: uma versão por linha e o fim do log, `null` se ele não se leu. */
+export function diagnosticsText(versions: Versions, log: string | null): string {
+  const lines = versions.map(([label, value]) => `${label}: ${value ?? "desconhecida"}`);
+  const records = log === null ? "não foi possível ler" : log || "nenhum";
+  return [...lines, "", "Últimos registros:", records].join("\n");
 }
 
 async function showLicenses(): Promise<void> {

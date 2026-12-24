@@ -102,6 +102,8 @@ pub struct Session {
     pub tabs: Tabs,
     /// Quantas abas ficaram de uma sessão que não terminou bem, para oferecer.
     pub interrupted: usize,
+    /// Se este app tem como se atualizar; sem isso a página não mostra a opção.
+    pub updates: bool,
 }
 
 /// As abas que a pessoa aceitou reabrir.
@@ -780,6 +782,14 @@ pub enum CloseOutcome {
     },
 }
 
+/// Uma versão mais nova do app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UpdateDto {
+    pub version: String,
+    /// O que mudou nela, uma linha por item.
+    pub notes: Vec<String>,
+}
+
 /// Um PDF que a pessoa escolheu para juntar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChosenFile {
@@ -836,7 +846,7 @@ mod tests {
         AboutDto, AttachmentDto, AttachmentListing, ChosenFile, CloseOutcome, DocumentInfo, DocumentPreviewDto,
         FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, NewFileDto, OmissionDto, OpenFailure,
         OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto, Reopened, RiskDto,
-        SavedAttachment, SavedBatch, SavedFile, Session, UnreadableDto, UnreadableReasonDto,
+        SavedAttachment, SavedBatch, SavedFile, Session, UnreadableDto, UnreadableReasonDto, UpdateDto,
     };
     use crate::documents::Entry;
     use crate::error::{IpcError, IpcErrorCode};
@@ -988,6 +998,19 @@ mod tests {
     }
 
     #[test]
+    fn update_wire_form() -> TestResult {
+        let update = UpdateDto {
+            version: "0.2.0".to_owned(),
+            notes: vec!["Novo".to_owned()],
+        };
+        assert_eq!(
+            serde_json::to_value(&update)?,
+            json(r#"{"version":"0.2.0","notes":["Novo"]}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
     fn saved_attachments_wire_form() -> TestResult {
         let saved = SavedAttachment {
             path: "C:\\x.zip".to_owned(),
@@ -1077,13 +1100,14 @@ mod tests {
                 active: Some(1),
             },
             interrupted: 3,
+            updates: false,
         };
         let settings = serde_json::to_string(&session.settings)?;
         assert_eq!(
             serde_json::to_value(&session)?,
             json(&format!(
                 r#"{{"documents":[],"failed":[],"opening":["a.pdf"],"settings":{settings},
-                    "tabs":{{"order":[2,1],"active":1}},"interrupted":3}}"#
+                    "tabs":{{"order":[2,1],"active":1}},"interrupted":3,"updates":false}}"#
             ))?
         );
         assert_eq!(
