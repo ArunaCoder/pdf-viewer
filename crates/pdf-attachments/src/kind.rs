@@ -89,10 +89,8 @@ pub enum Risk {
     WebPage,
     /// Compactado: o tipo do que vem dentro não se sabe daqui.
     Archive,
-    /// Imagem de disco: o Windows a monta como unidade, e o que vem dentro pode perder a
-    /// marca de arquivo baixado.
-    DiskImage,
-    /// Documento do Office que pode carregar macro.
+    /// Documento do Office nos formatos antigos, que podem carregar macro sem que a extensão
+    /// o diga.
     Office,
 }
 
@@ -194,12 +192,18 @@ const SYSTEM_EXTENSIONS: &[&str] = &[
     "xnk",
 ];
 
-/// Bancos do Access, suplementos do Office, consultas de dados e anotações com anexos: o
-/// código, ou a conexão, faz parte do formato.
+/// Office cujo formato existe para levar macro, bancos do Access, suplementos, consultas de
+/// dados e anotações com anexos: o código, ou a conexão, faz parte do arquivo.
 const OFFICE_CODE_EXTENSIONS: &[&str] = &[
-    "accda", "accde", "accdr", "ade", "adp", "dqy", "iqy", "mad", "maf", "mag", "mam", "maq", "mar", "mas", "mat",
-    "mau", "mav", "maw", "mda", "mdb", "mde", "mdt", "mdw", "mdz", "odc", "one", "onepkg", "oqy", "ppa", "ppam", "pst",
-    "rqy", "slk", "udl", "wll", "xla", "xlam", "xll",
+    "accda", "accdb", "accde", "accdr", "ade", "adp", "docm", "dotm", "dqy", "iqy", "mad", "maf", "mag", "mam", "maq",
+    "mar", "mas", "mat", "mau", "mav", "maw", "mda", "mdb", "mde", "mdt", "mdw", "mdz", "odc", "one", "onepkg", "oqy",
+    "potm", "ppa", "ppam", "ppsm", "pptm", "pst", "rqy", "sldm", "slk", "udl", "vsdm", "vssm", "vstm", "wll", "xla",
+    "xlam", "xll", "xlm", "xlsb", "xlsm", "xltm",
+];
+
+/// Imagens de disco: o Windows as monta como unidade, com o que houver dentro.
+const DISK_IMAGE_EXTENSIONS: &[&str] = &[
+    "dmg", "ima", "img", "iso", "nrg", "udf", "vdi", "vfd", "vhd", "vhdx", "vmdk", "wim",
 ];
 
 const WEB_PAGE_EXTENSIONS: &[&str] = &["htm", "html", "shtml", "svg", "svgz", "xht", "xhtml"];
@@ -209,14 +213,9 @@ const ARCHIVE_EXTENSIONS: &[&str] = &[
     "tbz2", "tgz", "txz", "tzst", "xz", "z", "zip", "zipx", "zst",
 ];
 
-const DISK_IMAGE_EXTENSIONS: &[&str] = &[
-    "dmg", "ima", "img", "iso", "nrg", "udf", "vdi", "vfd", "vhd", "vhdx", "vmdk", "wim",
-];
-
-/// O Office antigo, que guarda macro sem que a extensão o diga, e o que a declara.
+/// O Office antigo, que guarda macro sem que a extensão o diga.
 const OFFICE_EXTENSIONS: &[&str] = &[
-    "accdb", "doc", "docm", "dot", "dotm", "mpp", "pot", "potm", "pps", "ppsm", "ppt", "pptm", "pub", "rtf", "sldm",
-    "vsd", "vsdm", "vssm", "vstm", "wbk", "xlm", "xls", "xlsb", "xlsm", "xlt", "xltm", "xlw",
+    "doc", "dot", "mpp", "pot", "pps", "ppt", "pub", "rtf", "vsd", "wbk", "xls", "xlt", "xlw",
 ];
 
 const TEXT_EXTENSIONS: &[&str] = &[
@@ -325,6 +324,7 @@ pub fn open_verdict(name: &SafeFileName) -> OpenVerdict {
         SCRIPT_EXTENSIONS,
         SYSTEM_EXTENSIONS,
         OFFICE_CODE_EXTENSIONS,
+        DISK_IMAGE_EXTENSIONS,
     ]
     .into_iter()
     .any(is_in);
@@ -334,7 +334,6 @@ pub fn open_verdict(name: &SafeFileName) -> OpenVerdict {
     [
         (WEB_PAGE_EXTENSIONS, Risk::WebPage),
         (ARCHIVE_EXTENSIONS, Risk::Archive),
-        (DISK_IMAGE_EXTENSIONS, Risk::DiskImage),
         (OFFICE_EXTENSIONS, Risk::Office),
     ]
     .into_iter()
@@ -436,7 +435,11 @@ mod tests {
             "a.tar.bat",
             "sessao.rdp",
             "pagina.mht",
+            "macro.xlsm",
+            "planilha.xlsb",
             "suplemento.xlam",
+            "disco.iso",
+            "disco.vhdx",
             "consulta.iqy",
             "caderno.one",
             "instalador.appinstaller",
@@ -447,6 +450,157 @@ mod tests {
         }
     }
 
+    /// A lista de bloqueio só cresce: os grupos podem mudar de forma, e um tipo que já foi
+    /// recusado não pode passar a abrir por engano. Tirar um daqui é decisão de produto.
+    #[test]
+    fn no_type_ever_leaves_the_block_list() {
+        for extension in [
+            "ade",
+            "adp",
+            "app",
+            "application",
+            "appref-ms",
+            "appx",
+            "appxbundle",
+            "asp",
+            "aspx",
+            "bas",
+            "bat",
+            "bgi",
+            "cer",
+            "chm",
+            "cmd",
+            "cnt",
+            "com",
+            "cpl",
+            "crt",
+            "csh",
+            "der",
+            "diagcab",
+            "dll",
+            "docm",
+            "dotm",
+            "exe",
+            "fxp",
+            "gadget",
+            "grp",
+            "hlp",
+            "hpj",
+            "hta",
+            "htc",
+            "img",
+            "inf",
+            "ins",
+            "iso",
+            "isp",
+            "its",
+            "jar",
+            "jnlp",
+            "js",
+            "jse",
+            "ksh",
+            "library-ms",
+            "lnk",
+            "mad",
+            "maf",
+            "mag",
+            "mam",
+            "maq",
+            "mar",
+            "mas",
+            "mat",
+            "mau",
+            "mav",
+            "maw",
+            "mcf",
+            "mda",
+            "mdb",
+            "mde",
+            "mdt",
+            "mdw",
+            "mdz",
+            "msc",
+            "msh",
+            "msh1",
+            "msh1xml",
+            "msh2",
+            "msh2xml",
+            "mshxml",
+            "msi",
+            "msix",
+            "msixbundle",
+            "msp",
+            "mst",
+            "msu",
+            "ops",
+            "osd",
+            "pcd",
+            "pif",
+            "pl",
+            "plg",
+            "potm",
+            "ppam",
+            "ppsm",
+            "pptm",
+            "prf",
+            "prg",
+            "printerexport",
+            "ps1",
+            "ps1xml",
+            "ps2",
+            "ps2xml",
+            "psc1",
+            "psc2",
+            "psd1",
+            "psdm1",
+            "psm1",
+            "pst",
+            "py",
+            "pyc",
+            "pyo",
+            "pyw",
+            "pyz",
+            "pyzw",
+            "reg",
+            "scf",
+            "scr",
+            "sct",
+            "search-ms",
+            "settingcontent-ms",
+            "shb",
+            "shs",
+            "sldm",
+            "sys",
+            "theme",
+            "tmp",
+            "url",
+            "vb",
+            "vbe",
+            "vbp",
+            "vbs",
+            "vhd",
+            "vhdx",
+            "vsmacros",
+            "vsw",
+            "webpnp",
+            "website",
+            "ws",
+            "wsb",
+            "wsc",
+            "wsf",
+            "wsh",
+            "xbap",
+            "xlam",
+            "xll",
+            "xlsm",
+            "xltm",
+            "xnk",
+        ] {
+            let name = format!("anexo.{extension}");
+            assert_eq!(open_verdict(&name), OpenVerdict::Blocked, "{name}");
+        }
+    }
+
     #[test]
     fn risky_types_ask_first() {
         for (name, risk) in [
@@ -454,10 +608,9 @@ mod tests {
             ("logo.svg", Risk::WebPage),
             ("fotos.zip", Risk::Archive),
             ("backup.tar.gz", Risk::Archive),
-            ("disco.iso", Risk::DiskImage),
-            ("disco.vhdx", Risk::DiskImage),
             ("carta.doc", Risk::Office),
-            ("macro.xlsm", Risk::Office),
+            ("planilha.xls", Risk::Office),
+            ("aula.ppt", Risk::Office),
             ("carta.rtf", Risk::Office),
         ] {
             assert_eq!(open_verdict(name), OpenVerdict::Confirm(risk), "{name}");

@@ -464,7 +464,7 @@ class AttachmentPreview {
           ? placeholder(
               "shield-alert",
               "Pode executar código",
-              "Programas, scripts e atalhos anexados a um PDF são um meio comum de ataque.",
+              "Programas, scripts, atalhos e imagens de disco anexados a um PDF são um meio comum de ataque.",
             )
           : placeholder(
               "archive",

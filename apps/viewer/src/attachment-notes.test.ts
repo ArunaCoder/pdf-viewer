@@ -144,7 +144,7 @@ describe("missingNote", () => {
 
 describe("riskNote", () => {
   it("explica cada tipo que pede confirmação", () => {
-    for (const risk of ["web_page", "archive", "disk_image", "office"] as const) {
+    for (const risk of ["web_page", "archive", "office"] as const) {
       expect(riskNote(risk).type.length).toBeGreaterThan(0);
       expect(riskNote(risk).reason).toMatch(/\.$/);
     }

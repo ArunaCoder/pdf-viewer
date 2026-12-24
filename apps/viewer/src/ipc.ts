@@ -39,7 +39,7 @@ export type Origin = { kind: "document" } | { kind: "page"; number: number };
 export type AttachmentKind = "pdf" | "image" | "text" | "document" | "other";
 
 /** Por que um tipo de arquivo pede confirmação antes de abrir. */
-export type OpenRisk = "web_page" | "archive" | "disk_image" | "office";
+export type OpenRisk = "web_page" | "archive" | "office";
 
 /**
  * O que acontece ao abrir o anexo com o programa padrão. A régua é do Rust, que a aplica de
@@ -241,7 +241,7 @@ export function errorMessage(code: IpcErrorCode): string {
     case "malformed_document":
       return "A estrutura do documento está danificada; não foi possível pré-visualizá-lo.";
     case "blocked_executable":
-      return "Este tipo de arquivo pode executar código, e o visualizador não o abre. Salve-o e verifique-o com o antivírus antes de usar.";
+      return "Este tipo de arquivo pode executar código ou trazer programas, e o visualizador não o abre. Salve-o e verifique-o com o antivírus antes de usar.";
     case "confirmation_required":
       return "Este tipo de arquivo só é aberto depois da sua confirmação.";
     case "download_mark_failed":

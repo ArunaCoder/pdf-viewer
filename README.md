@@ -14,7 +14,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - **pré-visualização** de imagem e texto; anexo PDF abre **em nova aba** (e os anexos dele também);
   - **pré-visualização de leitura** de `.docx` e `.odt` — títulos, listas, tabelas, negrito/itálico e imagens —, com o formato decidido pelo conteúdo, macros só avisadas e nada externo buscado;
   - **salvar** um ou **todos** de uma vez, sem nunca sobrescrever arquivo existente;
-  - **abrir no app padrão**: recusado para o que executa código; páginas da web, compactados, imagens de disco e Office antigo ou com macro abrem só depois de uma confirmação;
+  - **abrir no app padrão**: recusado para o que executa código, inclusive Office com macro e imagem de disco; páginas da web, compactados e Office antigo abrem só depois de uma confirmação;
   - **conferência** contra o tamanho e o MD5 que o PDF declara, com aviso quando o anexo está danificado ou incompleto;
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
 - Propriedades do documento, leitura noturna, tema claro/escuro, tela cheia.

@@ -85,14 +85,10 @@ const RISKS: Record<OpenRisk, { type: string; reason: string }> = {
     type: "Arquivo compactado",
     reason: "Ele pode trazer outros arquivos dentro, inclusive programas.",
   },
-  disk_image: {
-    type: "Imagem de disco",
-    reason: "O Windows a abre como se fosse um pendrive, e ela pode trazer programas dentro.",
-  },
   office: {
-    type: "Documento do Office que aceita macros",
+    type: "Documento do Office em formato antigo",
     reason:
-      "Macros são pequenos programas dentro do documento. Se o Office perguntar, não habilite o conteúdo sem ter certeza da origem.",
+      "Ele pode trazer macros, que são pequenos programas dentro do documento. Se o Office perguntar, não habilite o conteúdo sem ter certeza da origem.",
   },
 };
 

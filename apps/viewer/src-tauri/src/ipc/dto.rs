@@ -123,7 +123,6 @@ impl From<OpenVerdict> for OpenVerdictDto {
 pub enum RiskDto {
     WebPage,
     Archive,
-    DiskImage,
     Office,
 }
 
@@ -132,7 +131,6 @@ impl From<Risk> for RiskDto {
         match risk {
             Risk::WebPage => Self::WebPage,
             Risk::Archive => Self::Archive,
-            Risk::DiskImage => Self::DiskImage,
             Risk::Office => Self::Office,
         }
     }
@@ -607,10 +605,8 @@ mod tests {
             json(r#"{"kind":"document"}"#)?
         );
         assert_eq!(
-            serde_json::to_value(OpenVerdictDto::Confirm {
-                risk: RiskDto::DiskImage
-            })?,
-            json(r#"{"verdict":"confirm","risk":"disk_image"}"#)?
+            serde_json::to_value(OpenVerdictDto::Confirm { risk: RiskDto::WebPage })?,
+            json(r#"{"verdict":"confirm","risk":"web_page"}"#)?
         );
         assert_eq!(
             serde_json::to_value(OpenVerdictDto::Blocked)?,
