@@ -5,7 +5,7 @@ name: hunt
 on:
   push:
     branches: [claude/magical-edison-6ix4nk]
-    paths: [.github/hunt/**, .github/workflows/hunt.yml]
+    paths: [.github/workflows/hunt.yml]
 
 permissions:
   contents: read
@@ -13,11 +13,11 @@ permissions:
 jobs:
   first-page:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     defaults:
       run:
         shell: bash
@@ -34,13 +34,9 @@ jobs:
           npm ci
           npm --prefix apps/viewer ci
           npm run build:web
-          cp .github/hunt/first-page.spec.ts apps/viewer/e2e/
+      # A bateria inteira, na ordem e na mistura em que a falha apareceu.
       - working-directory: apps/viewer
-        env:
-          HUNT_ROUNDS: 600
-          HUNT_LOG: hunt.txt
         run: |
-          npx playwright test e2e/first-page.spec.ts --trace off --reporter line > /dev/null || true
-          echo "aberturas: $(wc -l < hunt.txt); presas: $(grep -c '^-1' hunt.txt || true)"
-          cut -d' ' -f1 hunt.txt | sort -n | awk '{a[NR]=$1} END {print "mediana", a[int(NR/2)], "maior", a[NR]}'
-          grep '^-1' hunt.txt || true
+          npx playwright test --repeat-each=4 --trace off > hunt.txt 2>&1 || true
+          tail -n 3 hunt.txt
+          grep -E '^ +[0-9]+[)] |não apareceu' hunt.txt | sort -u || true
