@@ -355,27 +355,28 @@ pub struct OriginalSetAside(PathBuf);
 ///
 /// O `ReplaceFile` troca os nomes em dois passos, e pode parar entre eles. Com um nome reservado
 /// para o antigo, ele existe em qualquer ponto disso, e [`finish_swap`] conclui a troca ou a
-/// desfaz. Onde ele não funciona — há servidor de arquivos que não o aceita — o antigo não saiu
-/// do lugar, e vale o `rename`, que troca de uma vez mas não leva nada junto.
+/// desfaz. Quem diz onde ele parou é o que há na pasta, e não o código do erro
+/// (`ERROR_UNABLE_TO_MOVE_REPLACEMENT`, 1176, e `…_2`, 1177), que muda de sentido com o nome
+/// reservado. Se nada saiu do lugar — há servidor de arquivos que não aceita o `ReplaceFile` —,
+/// vale o `rename`, que troca de uma vez mas não leva nada junto.
 #[cfg(windows)]
 fn swap(temporary: &Path, path: &Path) -> io::Result<()> {
-    use winsafe::co::{ERROR, REPLACEFILE};
+    use winsafe::co::REPLACEFILE;
 
     let aside = temporary.with_extension("old");
     let names = [path, temporary, &aside].map(|path| unlimited(path).to_str().map(str::to_owned));
-    if let [Some(replaced), Some(replacement), Some(backup)] = names {
+    if let [Some(replaced), Some(replacement), Some(backup)] = names
+        && path.exists()
+    {
         // Quem pode gravar o arquivo mas não mudar as permissões dele ainda o salva.
         let flags = REPLACEFILE::IGNORE_MERGE_ERRORS | REPLACEFILE::IGNORE_ACL_ERRORS;
-        match winsafe::ReplaceFile(&replaced, &replacement, Some(&backup), flags) {
-            Ok(()) => {
-                forget_original(&aside);
-                return Ok(());
-            }
-            Err(ERROR::UNABLE_TO_MOVE_REPLACEMENT_2) => return finish_swap(temporary, &aside, path),
-            Err(error) if path.exists() => {
-                log::info!("replacing {} without its attributes: {error}", path.display());
-            }
-            Err(_) => {}
+        let Err(error) = winsafe::ReplaceFile(&replaced, &replacement, Some(&backup), flags) else {
+            forget_original(&aside);
+            return Ok(());
+        };
+        log::warn!("could not replace {} with its attributes: {error}", path.display());
+        if aside.exists() && !path.exists() {
+            return finish_swap(temporary, &aside, path);
         }
     }
     fs::rename(temporary, path)
