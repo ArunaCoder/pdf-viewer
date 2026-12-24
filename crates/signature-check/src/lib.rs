@@ -577,7 +577,7 @@ impl<P: Platform> Inquiry<'_, P> {
         let trust = match (roots, authority) {
             (Roots::System, _) => Trust::Trusted,
             (Roots::Only(_), Some(_)) => Trust::Recognized,
-            // Diz que chegou a uma das raízes do app, e ela não está na cadeia.
+            // O sistema diz que a cadeia chega a uma das raízes do app, e ela não está lá.
             (Roots::Only(_), None) => Trust::Unchecked,
         };
         Answer { trust, authority }
