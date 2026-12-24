@@ -29,6 +29,16 @@ function form(name: string, extra: Partial<FakeDocument> = {}, password?: string
   return { name, bytes, ...extra };
 }
 
+/** Um documento de uma página com um campo de texto e um link para `url`. */
+function linkedForm(name: string, url: string): FakeDocument {
+  const at = (y: number) => ({ x: 60, y, width: 300, height: 24 });
+  const page = {
+    fields: [{ kind: "text" as const, name: "nome", rect: at(600) }],
+    links: [{ rect: at(500), url }],
+  };
+  return { name, bytes: buildPdf({ pages: [page] }) };
+}
+
 const field = (app: ViewerApp, name: string) => app.workspace.locator(`[name="${name}"]`);
 const question = (page: Page, name: string) => page.getByRole("dialog", { name });
 const unsaved = (page: Page) => question(page, "Salvar as alterações?");
@@ -442,4 +452,20 @@ test("fechar a janela pergunta por documento alterado, e cancelar deixa tudo abe
   await expect.poll(async () => (await app.calls("close_window")).length).toBe(1);
   const [saved] = await app.calls("save_document");
   expect(saved?.headers).toEqual({ "document-id": "3" });
+});
+
+test("um link para o endereço do próprio app não recarrega a janela", async ({ app, baseURL }) => {
+  const url = `${baseURL}/`;
+  await app.launch({ documents: [linkedForm("convite.pdf", url)] });
+  await field(app, "nome").fill("Ana");
+  let loads = 0;
+  app.page.on("load", () => {
+    loads += 1;
+  });
+  await app.workspace.locator(".linkAnnotation a").click();
+  await expect
+    .poll(async () => (await app.calls("open_external_link")).map((call) => call.args))
+    .toEqual([{ url }]);
+  await expect(field(app, "nome")).toHaveValue("Ana");
+  expect(loads, "a janela não foi trocada").toBe(0);
 });

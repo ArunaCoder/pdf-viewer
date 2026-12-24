@@ -63,6 +63,11 @@ impl Closing {
         }
     }
 
+    /// Se algum documento tem alteração por salvar.
+    pub fn has_unsaved(&self) -> bool {
+        !self.gate().unsaved.is_empty()
+    }
+
     /// Uma página acabou de subir, com os documentos como estão em arquivo. As alterações
     /// eram da página anterior, se havia uma: perguntar por elas seria perguntar pelo que já
     /// não existe.
