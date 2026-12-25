@@ -2,7 +2,11 @@
 
 O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga. O formato é o do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e a numeração, a do [SemVer](https://semver.org/lang/pt-BR/). As notas de cada versão saem daqui: são elas que o app mostra ao oferecer uma atualização.
 
-## [Não lançado]
+## [0.2.0] - 2026-12-25
+
+Para instalar, baixe o arquivo que termina em `setup.exe`. O Windows avisa que protegeu o computador, porque o programa ainda não tem certificado: clique em **Mais informações** e em **Executar assim mesmo**.
+
+Esta versão ainda não se atualiza sozinha: a próxima se instala à mão, por cima dela.
 
 ### Novo
 
