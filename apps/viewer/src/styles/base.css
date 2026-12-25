@@ -67,7 +67,7 @@ kbd {
 }
 
 ::selection {
-  background: rgb(168 85 247 / 0.35);
+  background: var(--selection);
 }
 
 /* Barras de rolagem finas, no tom do tema. */
@@ -168,14 +168,12 @@ kbd {
   background: var(--gradient-brand);
   background-position: 100% 50%;
   color: var(--text-on-accent);
-  box-shadow:
-    0 0 0 1px rgb(217 70 239 / 0.55),
-    0 14px 40px -10px rgb(217 70 239 / 0.75);
+  box-shadow: var(--glow-hover);
 }
 
 .btn-soft {
   background: var(--accent-soft);
-  border-color: rgb(167 139 250 / 0.22);
+  border-color: var(--accent-line-soft);
   color: var(--accent-text);
 }
 
@@ -207,8 +205,8 @@ kbd {
   margin-left: -7px;
   border: 2px solid currentColor;
   border-top-color: transparent;
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+  border-radius: var(--radius-pill);
+  animation: spin var(--dur-spin) linear infinite;
 }
 
 /* Com rótulo, o ícone fica no começo do botão, e o giro também. */

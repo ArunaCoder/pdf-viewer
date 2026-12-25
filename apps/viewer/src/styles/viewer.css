@@ -91,10 +91,10 @@
 }
 
 .pdfViewer .page {
-  --page-bg-color: #fff;
+  --page-bg-color: var(--paper);
   margin: var(--space-4) auto;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-2xs);
   box-shadow: var(--shadow-page);
 }
 
@@ -251,7 +251,7 @@
 }
 
 .viewer-container .textLayer ::selection {
-  background: rgb(124 58 237 / 0.35);
+  background: var(--selection-paper);
 }
 
 /* Só aparece quando a espera existe: o documento comum abre antes disso. */
@@ -265,7 +265,7 @@
   padding: var(--space-5);
   color: var(--text-2);
   pointer-events: none;
-  animation: load-note var(--dur-med) var(--ease-out) 300ms both;
+  animation: load-note var(--dur-med) var(--ease-out) var(--dur-linger) both;
 }
 
 @keyframes load-note {

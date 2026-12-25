@@ -62,7 +62,7 @@
   height: 28px;
   padding: 0 6px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-3);
   font-size: var(--text-sm);
@@ -180,15 +180,15 @@
 .thumb-frame {
   width: 148px;
   aspect-ratio: var(--thumb-ratio, 1 / 1.414);
-  border-radius: 3px;
-  background: rgb(255 255 255 / 0.06);
+  border-radius: var(--radius-2xs);
+  background: var(--light-wash);
   overflow: hidden;
   box-shadow: var(--shadow-md);
   transition: box-shadow var(--dur-med) var(--ease-out);
 }
 
 .thumb-frame.ready {
-  background: #fff;
+  background: var(--paper);
 }
 
 .thumb-frame canvas {
@@ -207,15 +207,13 @@
 }
 
 .thumb.current .thumb-frame {
-  box-shadow:
-    0 0 0 2px var(--purple-500),
-    0 8px 28px -6px rgb(168 85 247 / 0.65);
+  box-shadow: var(--glow-current);
 }
 
 .thumb.current .thumb-label {
   border-radius: var(--radius-pill);
   background: var(--gradient-brand);
-  color: #fff;
+  color: var(--text-on-accent);
 }
 
 .outline {
@@ -289,7 +287,7 @@
 }
 
 .outline-toggle {
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   color: var(--text-3);
 }
 

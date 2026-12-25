@@ -20,7 +20,7 @@
   inset: 0 0 auto;
   box-shadow: none;
   transform: translateY(calc(-100% - var(--topbar-h)));
-  transition: transform var(--dur-med) var(--ease-out) 400ms;
+  transition: transform var(--dur-med) var(--ease-out) var(--dur-linger);
 }
 
 .shell.immersive > .topbar {

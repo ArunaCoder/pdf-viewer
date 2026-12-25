@@ -94,13 +94,13 @@
 .zoom-box:has(.zoom-input:focus) {
   outline: none;
   border-color: var(--accent-ring);
-  box-shadow: 0 0 0 1px var(--accent-ring);
+  box-shadow: var(--ring);
 }
 
 .page-input[aria-invalid="true"],
 .zoom-box:has(.zoom-input[aria-invalid="true"]) {
   border-color: var(--danger);
-  box-shadow: 0 0 0 1px var(--danger);
+  box-shadow: var(--ring-danger);
 }
 
 .zoom-field {
@@ -188,7 +188,7 @@
 
 .search-box:has(.search-input:focus) {
   border-color: var(--accent-ring);
-  box-shadow: 0 0 0 1px var(--accent-ring);
+  box-shadow: var(--ring);
 }
 
 .search-box.not-found {
@@ -244,8 +244,8 @@
 .attachments-button.has-attachments {
   color: var(--accent-text);
   background: var(--accent-soft);
-  border-color: rgb(167 139 250 / 0.3);
-  animation: attention 2.4s var(--ease-out) 2;
+  border-color: var(--accent-line-soft);
+  animation: attention var(--dur-pulse) var(--ease-out) 2;
 }
 
 .attachments-button.active {
@@ -282,9 +282,9 @@
 @keyframes attention {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgb(217 70 239 / 0);
+    box-shadow: 0 0 0 0 transparent;
   }
   40% {
-    box-shadow: 0 0 0 6px rgb(217 70 239 / 0.25);
+    box-shadow: var(--glow-pulse);
   }
 }

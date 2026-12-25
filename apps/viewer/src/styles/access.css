@@ -1,7 +1,7 @@
 /* ── Preferências de acessibilidade do sistema ───────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
-  /* As duas têm duração própria, fora dos tokens, e uma não termina nunca. */
+  /* Zerar a duração faria as duas piscar, e uma não termina nunca: elas saem. */
   .first-use .hero-mark,
   .attachments-button.has-attachments {
     animation: none;
@@ -10,12 +10,6 @@
   .btn:active:not(:disabled),
   .recent-item:hover {
     transform: none;
-  }
-
-  /* O giro diz que há trabalho em andamento; devagar, continua dizendo. */
-  .spinner,
-  .btn.busy::before {
-    animation-duration: 2.4s;
   }
 }
 

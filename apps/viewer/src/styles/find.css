@@ -72,7 +72,7 @@
 }
 
 .find-excerpt > mark {
-  border-radius: 3px;
+  border-radius: var(--radius-2xs);
   background: var(--accent-soft);
   color: var(--accent-text);
   font-weight: 700;
