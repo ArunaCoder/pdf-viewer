@@ -33,6 +33,11 @@ export type FormField = { name: string; rect: Rect } & (
       /** O texto que o arquivo desenha no campo, quando não é o próprio valor. */
       drawn?: string;
       readOnly?: boolean;
+      /** Quantas letras cabem nele. */
+      maxLength?: number;
+      /** Dividido em casas, uma por letra; pede `maxLength`. */
+      cells?: boolean;
+      multiline?: boolean;
       scripts?: FieldScripts;
     }
   | { kind: "check"; exportValue: string }
@@ -222,11 +227,12 @@ function appearance(table: ObjectTable, { width, height }: Rect, content: string
 }
 
 function textBody(table: ObjectTable, field: FormField & { kind: "text" }): string {
-  const { value = "", drawn, readOnly, scripts, rect } = field;
+  const { value = "", drawn, readOnly, multiline, cells, maxLength, scripts, rect } = field;
   const text = `/Tx BMC q BT /F1 12 Tf 0 g 2 6 Td ${literal(drawn ?? "")} Tj ET Q EMC`;
   return [
     `/FT /Tx /V ${literal(value)}`,
-    readOnly ? "/Ff 1" : "",
+    `/Ff ${(readOnly ? 1 : 0) + (multiline ? 4096 : 0) + (cells ? 16_777_216 : 0)}`,
+    maxLength === undefined ? "" : `/MaxLen ${maxLength}`,
     scripts ? additionalActions(scripts) : "",
     drawn === undefined ? "" : `/AP << /N ${appearance(table, rect, text)} >>`,
   ].join(" ");

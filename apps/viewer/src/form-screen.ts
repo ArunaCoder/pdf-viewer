@@ -83,24 +83,29 @@ export class FormScreen {
     return stored === null || formattedValue === null || stored.formattedValue === formattedValue;
   }
 
-  /** Põe no campo, em toda página em que ele aparece, o que o motor respondeu. */
-  write(plan: FormPlan, field: FormField, { value, formattedValue }: FieldUpdate): void {
-    if (field.kind === "text") {
-      const single = Array.isArray(value) ? value.join() : value;
-      const { stored, shown } = presented(plan, field, single, formattedValue);
-      this.writeText(field, shown);
-      for (const { id } of field.widgets) this.keep(id, { value: stored, formattedValue });
-      return;
-    }
-    const values = Array.isArray(value) ? value : [asText(value)];
+  /**
+   * Põe no campo, em toda página em que ele aparece, o que o motor respondeu, no que cabe nele.
+   * `false` se não coube tudo: o motor conta com um valor que não é o do campo.
+   */
+  write(plan: FormPlan, field: FormField, update: FieldUpdate): boolean {
+    if (field.kind === "text") return this.present(plan, field, update);
+    const values = [engineValue(update)].flat();
     for (const { id, exportValue } of field.widgets) {
       const element = fieldElement(this.root, id);
       const on = values.includes(exportValue);
       if (element instanceof HTMLInputElement) element.checked = on;
       if (element instanceof HTMLSelectElement) choose(element, values);
-      const chosen = Array.isArray(value) ? values : asText(value);
-      this.storage.setValue(id, { value: field.kind === "button" ? on : chosen });
+      this.storage.setValue(id, { value: field.kind === "button" ? on : engineValue(update) });
     }
+    return true;
+  }
+
+  private present(plan: FormPlan, field: FormField, update: FieldUpdate): boolean {
+    const value = Array.isArray(update.value) ? update.value.join() : update.value;
+    const { stored, formatted, whole } = presented(plan, field, value, update.formattedValue);
+    this.writeText(field, formatted ?? stored);
+    for (const { id } of field.widgets) this.keep(id, { value: stored, formattedValue: formatted });
+    return whole;
   }
 
   private writeText(field: FormField, text: string): void {

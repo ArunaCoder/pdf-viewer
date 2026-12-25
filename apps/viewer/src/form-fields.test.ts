@@ -96,18 +96,57 @@ describe("o que o campo mostra e guarda", () => {
     const form = plan({ a: text("a", "", MONEY) });
     const show = (value: number, formatted: string) =>
       presented(form, field(form, "a"), value, formatted);
-    expect(show(1234.5, "R$ 1.234,50")).toEqual({ stored: "1234.5", shown: "R$ 1.234,50" });
-    expect(show(1.234, "R$ 1,23")).toEqual({ stored: "1.2340", shown: "R$ 1,23" });
-    expect(show(0.125, "R$ 0,13")).toEqual({ stored: "0.125", shown: "R$ 0,13" });
+    expect(show(1234.5, "R$ 1.234,50")).toMatchObject({
+      stored: "1234.5",
+      formatted: "R$ 1.234,50",
+    });
+    expect(show(1.234, "R$ 1,23")).toMatchObject({ stored: "1.2340", formatted: "R$ 1,23" });
+    expect(show(0.125, "R$ 0,13")).toMatchObject({ stored: "0.125", formatted: "R$ 0,13" });
   });
 
   it("o número sem formato sai com vírgula, como se escreve", () => {
     const form = plan({ a: text("a") });
-    expect(presented(form, field(form, "a"), 0.1 + 0.2, null)).toEqual({
+    expect(presented(form, field(form, "a"), 0.1 + 0.2, null)).toMatchObject({
       stored: "0,3",
-      shown: "0,3",
+      formatted: null,
     });
-    expect(presented(form, field(form, "a"), null, null)).toEqual({ stored: "", shown: "" });
+    expect(presented(form, field(form, "a"), null, null)).toMatchObject({
+      stored: "",
+      formatted: null,
+    });
+  });
+
+  it.each([
+    [{ charLimit: 5 }, "ABCDEFG", null, { stored: "ABCDE", formatted: null, whole: false }],
+    [{ charLimit: 7 }, "ABCDEFG", null, { stored: "ABCDEFG", formatted: null, whole: true }],
+    [{ charLimit: 0 }, "ABCDEFG", null, { stored: "ABCDEFG", formatted: null, whole: true }],
+    [{}, "a\r\nb\nc", null, { stored: "abc", formatted: null, whole: true }],
+    [{ charLimit: 3 }, "a\nb\nc", null, { stored: "abc", formatted: null, whole: true }],
+    [{ multiline: true }, "a\nb", null, { stored: "a\nb", formatted: null, whole: true }],
+    // O texto do formato fala do valor inteiro: cortado o valor, ele não serve.
+    [{ charLimit: 5 }, "ABCDEFG", "abc-defg", { stored: "ABCDE", formatted: null, whole: false }],
+    [
+      { charLimit: 5 },
+      "12345",
+      "12.345-0",
+      { stored: "12345", formatted: "12.345-0", whole: true },
+    ],
+    [
+      { charLimit: 4 },
+      12345.5,
+      "12.345,50",
+      { stored: "12345.5", formatted: "12.345,50", whole: true },
+    ],
+    [
+      { charLimit: 6, comb: true },
+      12345.5,
+      "12.345,50",
+      { stored: "12345.5", formatted: "12.345", whole: false },
+    ],
+    [{}, 0, "", { stored: "0", formatted: "", whole: true }],
+  ] as const)("%j com %j e o formato %j", (room, value, formatted, expected) => {
+    const form = plan({ a: { ...text("a"), ...room } });
+    expect(presented(form, field(form, "a"), value, formatted)).toEqual(expected);
   });
 });
 

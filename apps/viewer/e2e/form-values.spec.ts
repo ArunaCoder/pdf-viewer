@@ -90,6 +90,71 @@ test.describe("o formato que não mostra nada", () => {
   });
 });
 
+test.describe("o limite do campo", () => {
+  const limited = (code: string, extra: Partial<FormField & { kind: "text" }>) =>
+    sheet([line("a", 0), line("total", 1, { scripts: { calculate: code }, ...extra })]);
+
+  for (const [what, extra] of [
+    ["de texto", {}],
+    ["de casas", { cells: true }],
+  ] as const) {
+    test(`o texto calculado para no limite do campo ${what}`, async ({ app }) => {
+      await open(app, limited('event.value = "ABCDEFGH";', { maxLength: 5, ...extra }));
+      await type(app, "a", "1");
+      await expect(input(app, "total")).toHaveValue("ABCDE");
+      await expect(notice(app), "o que se perdeu se diz").toContainText(NOT_ALL);
+      await redraw(app);
+      await expect(input(app, "total")).toHaveValue("ABCDE");
+      const { fields } = await saved(app);
+      expect(fields.total?.value).toBe("ABCDE");
+      expect(fields.total?.drawn.replaceAll(/\s/g, "")).toBe("ABCDE");
+    });
+  }
+
+  test("numa linha só não entra quebra de linha; em várias, entra", async ({ app }) => {
+    const code = 'event.value = "rua\\nda\\r\\naurora";';
+    await open(app, limited(code, { maxLength: 11 }));
+    await type(app, "a", "1");
+    await expect(input(app, "total")).toHaveValue("ruadaaurora");
+    await expect(notice(app), "nenhuma letra se perdeu").toBeHidden();
+    expect((await saved(app)).fields.total).toEqual({ value: "ruadaaurora", drawn: "ruadaaurora" });
+
+    await open(app, limited('event.value = "rua\\nda aurora";', { multiline: true }));
+    await type(app, "a", "1");
+    await expect(input(app, "total")).toHaveValue("rua\nda aurora");
+  });
+
+  test("o número com formato fica inteiro, e nas casas só vai o que cabe", async ({ app }) => {
+    const scripts = {
+      calculate: 'event.value = Number(getField("a").value) / 3;',
+      format: 'AFNumber_Format(2, 2, 0, 0, "", true);',
+    };
+    await open(
+      app,
+      sheet(
+        [
+          line("a", 0),
+          line("total", 1, { maxLength: 5, scripts }),
+          line("casas", 2, { maxLength: 5, cells: true, scripts }),
+        ],
+        { calculationOrder: ["total", "casas"] },
+      ),
+    );
+    await type(app, "a", "1");
+    await expect(input(app, "total")).toHaveValue("0,33");
+    await expect(input(app, "casas")).toHaveValue("0,33");
+    await expect(notice(app)).toBeHidden();
+    await type(app, "a", "3000");
+    await expect(input(app, "total")).toHaveValue("1.000,00");
+    await expect(input(app, "casas")).toHaveValue("1.000");
+    await expect(notice(app)).toContainText(NOT_ALL);
+    const { fields } = await saved(app);
+    expect(fields.total).toEqual({ value: "1000", drawn: "1.000,00" });
+    expect(fields.casas?.value).toBe("1000");
+    expect(fields.casas?.drawn.replaceAll(/\s/g, "")).toBe("1.000");
+  });
+});
+
 for (const [what, code] of [
   ["um erro", "naoExiste();"],
   ["a falta de memória", "const all = []; while (true) all.push(new Array(100000).fill(1));"],

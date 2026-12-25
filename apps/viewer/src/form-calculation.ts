@@ -315,24 +315,41 @@ export class FormCalculator {
   private apply(plan: FormPlan, result: EngineResult | null, source: Source | null): void {
     const { screen } = this;
     if (!result || !screen || this.lifetime.signal.aborted) return;
+    let whole = !result.failed;
     const last = new Map<FormField, FieldUpdate>();
     for (const update of result.updates) {
       const field = plan.byId.get(update.id);
       if (field) last.set(field, update);
     }
     for (const [field, update] of last) {
-      if (this.isTyping(field)) continue;
-      // Sem formato, o que a pessoa escreveu fica como ela escreveu.
-      const asWritten =
-        field === source?.field &&
-        update.formattedValue === null &&
-        sameValue(source.value, engineValue(update));
-      if (!asWritten && !screen.shows(plan, field, update)) screen.write(plan, field, update);
-      this.known.set(field.name, screen.value(plan, field));
+      if (!this.isTyping(field) && !this.place(plan, field, update, source)) whole = false;
     }
     // O que a conta deixou no campo em que a pessoa está é o que uma recusa traz de volta.
     const { before } = this;
     if (before && !this.typing.has(before.id)) this.before = screen.snapshot(before.id);
-    if (result.failed) this.notice.show("partial");
+    if (!whole) this.notice.show("partial");
+  }
+
+  /**
+   * Leva à tela a resposta para um campo; `false` se ela não coube nele. O motor fica então com o
+   * valor dele, e a próxima conta o acerta com o da tela.
+   */
+  private place(
+    plan: FormPlan,
+    field: FormField,
+    update: FieldUpdate,
+    source: Source | null,
+  ): boolean {
+    const { screen } = this;
+    if (!screen) return true;
+    // Sem formato, o que a pessoa escreveu fica como ela escreveu.
+    const asWritten =
+      field === source?.field &&
+      update.formattedValue === null &&
+      sameValue(source.value, engineValue(update));
+    const fits =
+      asWritten || screen.shows(plan, field, update) || screen.write(plan, field, update);
+    if (fits) this.known.set(field.name, screen.value(plan, field));
+    return fits;
   }
 }

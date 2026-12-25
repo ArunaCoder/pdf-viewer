@@ -10,6 +10,10 @@ export interface FieldObject {
   type?: string;
   value?: unknown;
   exportValues?: unknown;
+  /** Quantas letras cabem num campo de texto; zero, sem limite. */
+  charLimit?: unknown;
+  comb?: unknown;
+  multiline?: unknown;
   actions?: ReadonlyMap<string, string[]> | null;
   [extra: string]: unknown;
 }
@@ -21,6 +25,15 @@ interface NumberFormat {
   percent: boolean;
 }
 
+/** O que cabe num campo de texto. */
+interface TextRoom {
+  /** Quantas letras; zero, sem limite. */
+  limit: number;
+  /** Dividido em casas, uma por letra. */
+  cells: boolean;
+  lines: boolean;
+}
+
 export interface FormField {
   name: string;
   kind: "text" | "choice" | "button";
@@ -29,6 +42,7 @@ export interface FormField {
   /** O valor no arquivo, já na forma do motor. */
   fileValue: string | string[];
   number: NumberFormat | null;
+  room: TextRoom;
   scripts: ReadonlyMap<string, string[]>;
   calculated: boolean;
 }
@@ -133,6 +147,11 @@ function fieldFrom(name: string, objects: readonly FieldObject[]): FormField | n
     })),
     fileValue: typeof first.value === "string" ? first.value : "",
     number: kind === "text" ? numberFormat(scripts) : null,
+    room: {
+      limit: typeof first.charLimit === "number" ? first.charLimit : 0,
+      cells: first.comb === true,
+      lines: first.multiline === true,
+    },
     scripts,
     calculated: scripts.has("Calculate"),
   };
@@ -267,25 +286,53 @@ export function changeEvents(
   ];
 }
 
-/** Como o campo mostra e guarda um valor que veio do motor. */
+/** Um valor que veio do motor, como o campo o guarda e mostra. */
+export interface Presented {
+  stored: string;
+  /** O texto que se mostra no lugar do valor; `null` quando é o próprio valor. */
+  formatted: string | null;
+  /** Nada se cortou para caber no campo. */
+  whole: boolean;
+}
+
 export function presented(
   plan: FormPlan,
   field: FormField,
   value: string | number | null,
   formatted: string | null,
-): { stored: string; shown: string } {
-  if (typeof value !== "number") {
-    const text = value ?? "";
-    return { stored: text, shown: formatted ?? text };
+): Presented {
+  const { limit, cells, lines } = field.room;
+  const inLine = (text: string): string => (lines ? text : text.replaceAll(/[\r\n]+/g, ""));
+  const fitting = (text: string): string => (limit > 0 ? text.slice(0, limit) : text);
+  const stored = inLine(
+    typeof value === "number" ? written(plan, field, value, formatted) : (value ?? ""),
+  );
+  // Num campo com formato, o número é o valor, e não o que se lê nele: cortado, seria outro.
+  const kept = typeof value === "number" && formatted !== null ? stored : fitting(stored);
+  // O formato foi feito do valor inteiro.
+  if (formatted === null || kept !== stored) {
+    return { stored: kept, formatted: null, whole: kept === stored };
   }
+  const text = inLine(formatted);
+  // Só as casas têm lugar contado: fora delas, o texto do formato pode passar do limite do valor.
+  const shown = cells ? fitting(text) : text;
+  return { stored, formatted: shown, whole: shown === text };
+}
+
+/** O número `value` em texto, como o campo o guarda. */
+function written(
+  plan: FormPlan,
+  field: FormField,
+  value: number,
+  formatted: string | null,
+): string {
   const text = numberText(value);
   // Sem formato, o que se lê na tela é o próprio valor: `1.234` seria lido como mil e tantos.
   if (formatted === null) {
-    const written = plan.comma && field.number === null ? text.replace(".", ",") : text;
-    return { stored: written, shown: written };
+    return plan.comma && field.number === null ? text.replace(".", ",") : text;
   }
   // Um zero a mais não muda o número, e quem abrir o arquivo não o toma por milhar.
-  return { stored: /^-?[1-9]\d{0,2}\.\d{3}$/.test(text) ? `${text}0` : text, shown: formatted };
+  return /^-?[1-9]\d{0,2}\.\d{3}$/.test(text) ? `${text}0` : text;
 }
 
 // Os espaços em volta de um valor que falta contam uma vez só: com duas repetições vizinhas deles,
