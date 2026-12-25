@@ -87,6 +87,21 @@ test("um PDF com a primeira página perdida diz que não abriu, também nas prop
   );
 });
 
+test("o aviso de que o arquivo não abriu fica no meio da janela", async ({ app }) => {
+  await app.launch({
+    documents: [{ name: "lixo.pdf", bytes: Buffer.from("isto não é um PDF") }],
+    waitForPage: false,
+  });
+  // O painel, que não tem o que mostrar, não guarda lugar.
+  const card = app.workspace.locator(".load-error");
+  await expect(card).toBeVisible();
+  const off = await card.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return Math.abs(box.left + box.width / 2 - window.innerWidth / 2);
+  });
+  expect(off).toBeLessThan(10);
+});
+
 test("um arquivo que não é PDF não deixa a gaveta esperando para sempre", async ({ app }) => {
   await app.launch({
     documents: [{ name: "lixo.pdf", bytes: Buffer.from("isto não é um PDF") }],
