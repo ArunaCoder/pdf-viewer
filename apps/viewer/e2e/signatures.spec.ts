@@ -32,7 +32,7 @@ test("o documento assinado avisa, sem dizer que a assinatura vale, e lista as as
   // A faixa empurra a página para baixo em vez de cobri-la.
   const [band, viewer] = await Promise.all([
     notice.boundingBox(),
-    app.workspace.getByLabel("Documento", { exact: true }).boundingBox(),
+    app.workspace.locator(".viewer-container").boundingBox(),
   ]);
   expect(viewer?.y).toBeGreaterThanOrEqual((band?.y ?? 0) + (band?.height ?? 0));
 
@@ -56,8 +56,9 @@ test("o documento assinado avisa, sem dizer que a assinatura vale, e lista as as
   await expect(open).toBeFocused();
 
   // Ocultada a faixa, a lista continua no menu.
-  await notice.getByRole("button", { name: "Ocultar aviso" }).click();
+  await notice.getByRole("button", { name: "Ocultar aviso" }).press("Enter");
   await expect(notice).toBeHidden();
+  await expect(app.workspace.locator(".viewer-container"), "o foco não se perde").toBeFocused();
   await app.page.getByRole("button", { name: "Mais opções" }).click();
   await app.page.getByRole("menuitem", { name: "Assinaturas digitais" }).click();
   await expect(dialog).toBeVisible();

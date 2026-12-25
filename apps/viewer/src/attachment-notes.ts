@@ -102,9 +102,29 @@ export function riskNote(risk: OpenRisk): { type: string; reason: string } {
   return RISKS[risk];
 }
 
-/** Os anexos que o app se recusa a abrir. */
-export function blockedOnes(attachments: Attachment[]): Attachment[] {
-  return attachments.filter((attachment) => attachment.open.verdict === "blocked");
+/** O que o núcleo recusa abrir, dito onde não cabe o porquê. */
+export const RUNS_CODE = "Pode executar código";
+
+/** Se o app se recusa a abrir o anexo. */
+export function isBlocked(attachment: Attachment): boolean {
+  return attachment.open.verdict === "blocked";
+}
+
+/** Os nomes que o padrão do PDF dá à relação do anexo com o documento. */
+const RELATIONSHIPS = new Map([
+  ["Source", "Arquivo de origem"],
+  ["Data", "Dados do documento"],
+  ["Alternative", "Versão alternativa"],
+  ["Supplement", "Complemento"],
+  ["EncryptedPayload", "Conteúdo criptografado"],
+  ["FormData", "Dados do formulário"],
+  ["Schema", "Esquema dos dados"],
+]);
+
+/** A relação do anexo com o documento; a que o padrão não conhece fica como o autor escreveu. */
+export function relationshipLabel(relationship: string | null): string | null {
+  if (relationship === null || relationship === "Unspecified") return null;
+  return RELATIONSHIPS.get(relationship) ?? relationship;
 }
 
 /** O aviso depois de salvar um anexo. */
@@ -112,14 +132,14 @@ export function savedNotice(attachment: Attachment, saved: SavedAttachment): Not
   const { suspect, text } = integrityNote(saved.integrity);
   const warnings: string[] = [];
   if (suspect) warnings.push(text);
-  if (attachment.open.verdict === "blocked") {
+  if (isBlocked(attachment)) {
     warnings.push("Este tipo de arquivo pode executar código: verifique-o antes de abrir.");
   }
   if (!saved.marked && attachment.open.verdict !== "free") warnings.push(UNMARKED);
   return notice(`Anexo salvo em ${saved.path}`, warnings);
 }
 
-/** O aviso depois de salvar todos. */
+/** O aviso depois de salvar vários. */
 export function batchNotice(batch: SavedBatch): Notice {
   const warnings: string[] = [];
   if (batch.failed.length > 0) {
@@ -147,10 +167,13 @@ function notice(text: string, warnings: string[]): Notice {
   return { kind: "warning", text: `${text}. ${warnings.join(" ")}` };
 }
 
-/** O que falta na lista, ou `null` quando ela foi lida inteira. */
+/**
+ * O que falta na lista, ou `null` quando ela foi lida inteira. A causa não se afirma: pode ser
+ * dano no arquivo ou um PDF que pede para ser lido mais do que o app aceita.
+ */
 export function missingNote(listing: AttachmentListing): string | null {
   if (!listing.incomplete) return null;
   return listing.attachments.length === 0
-    ? "Parte da estrutura do PDF está danificada, e ele pode ter anexos que não aparecem aqui."
-    : "A lista pode estar incompleta: parte da estrutura do PDF está danificada, e ele pode ter mais anexos.";
+    ? "Parte da estrutura do PDF não pôde ser lida, e ele pode ter anexos que não aparecem aqui."
+    : "A lista pode estar incompleta: parte da estrutura do PDF não pôde ser lida, e ele pode ter mais anexos.";
 }

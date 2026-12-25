@@ -33,7 +33,15 @@
   gap: 2px;
 }
 
-/* Um conjunto que entra e sai da barra de uma vez (girar, voltar e avançar). */
+.toolbar .btn:not(.btn-sm) {
+  height: var(--bar-control);
+}
+
+.toolbar .btn-icon:not(.btn-sm) {
+  width: var(--bar-control);
+}
+
+/* Um conjunto que entra e sai da barra de uma vez (voltar e avançar). */
 .toolbar-piece {
   display: flex;
   align-items: center;
@@ -61,27 +69,69 @@
   font-size: var(--text-sm);
 }
 
-.page-input {
-  width: 56px;
-  height: 30px;
-  padding: 0 6px;
+.page-input,
+.zoom-box {
+  height: 28px;
   border: 1px solid var(--control-border);
   border-radius: var(--radius-xs);
   background: var(--surface-2);
+}
+
+.page-input,
+.zoom-input {
   text-align: center;
+  font-size: var(--text-sm);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-.page-input:focus {
+.page-input {
+  width: 52px;
+  padding: 0 6px;
+}
+
+.page-input:focus,
+.zoom-box:has(.zoom-input:focus) {
   outline: none;
   border-color: var(--accent-ring);
   box-shadow: 0 0 0 1px var(--accent-ring);
 }
 
-.page-input[aria-invalid="true"] {
+.page-input[aria-invalid="true"],
+.zoom-box:has(.zoom-input[aria-invalid="true"]) {
   border-color: var(--danger);
   box-shadow: 0 0 0 1px var(--danger);
+}
+
+.zoom-field {
+  position: relative;
+}
+
+/* O número que se digita e a seta dos níveis são um campo só para quem olha. */
+.zoom-box {
+  display: flex;
+  align-items: center;
+}
+
+.zoom-input {
+  width: 50px;
+  height: 100%;
+  padding: 0 0 0 6px;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+
+.zoom-box > .zoom-menu:not(.btn-sm) {
+  width: 24px;
+  height: 100%;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+}
+
+/* O desenho do modo em uso, e a seta de que há outros. */
+.toolbar .mode-button:not(.btn-sm) {
+  gap: 2px;
+  width: 44px;
 }
 
 /* O recado de um campo da barra: página que não existe, busca sem resultado. Vazio, ele
@@ -95,7 +145,8 @@
   white-space: nowrap;
 }
 
-.page-field .toolbar-note {
+.page-field .toolbar-note,
+.zoom-field .toolbar-note {
   left: 0;
 }
 
@@ -118,20 +169,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-.zoom-value {
-  min-width: 78px;
-  gap: 4px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-1);
-}
-
 .search-box {
   position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
-  width: clamp(200px, 26vw, 340px);
-  height: 34px;
+  width: clamp(280px, 30vw, 368px);
+  height: var(--bar-control);
   padding: 0 4px 0 11px;
   border: 1px solid var(--control-border);
   border-radius: var(--radius-pill);
@@ -161,9 +205,10 @@
   padding: 0 7px 0 14px;
 }
 
+/* Falte o que faltar, uma palavra digitada aparece inteira. */
 .search-input {
   flex: 1;
-  min-width: 0;
+  min-width: 88px;
   height: 100%;
   padding: 0 6px;
   border: 0;
@@ -177,6 +222,9 @@
 }
 
 .search-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--text-xs);
   font-weight: 700;
   color: var(--text-3);

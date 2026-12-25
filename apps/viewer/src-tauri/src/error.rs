@@ -51,6 +51,8 @@ pub enum IpcErrorCode {
     NotAPdf,
     /// O PDF passa do tamanho que o visualizador carrega na memória.
     DocumentTooLarge,
+    /// O PDF cabe sozinho, mas não ao lado do que já está aberto.
+    TooMuchOpen,
     /// O PDF pede senha para ler os anexos.
     PasswordRequired,
     /// A senha não abre o PDF.
@@ -88,8 +90,20 @@ pub enum IpcErrorCode {
     OriginalSetAside,
     /// O conteúdo a gravar não é um acréscimo ao documento que foi aberto.
     EditMismatch,
+    /// O arquivo escolhido não é uma imagem que o app põe na página.
+    UnsupportedImage,
+    /// A imagem passa do tamanho que o app põe na página.
+    ImageTooLarge,
+    /// O arquivo novo tomaria o lugar de um de onde ele saiu, ou de um que está aberto.
+    OverwritesSource,
     /// O item da lista de recentes não existe mais.
     UnknownRecent,
+    /// Não deu para saber se há versão nova.
+    UpdateCheckFailed,
+    /// A versão nova não foi baixada, ou o que veio não confere.
+    UpdateDownloadFailed,
+    /// O instalador da versão nova não começou.
+    UpdateInstallFailed,
     /// Falha interna do app — trava envenenada, tarefa que não terminou.
     Internal,
 }
@@ -133,7 +147,8 @@ impl IpcError {
             IpcErrorCode::FileNotFound if !volume_answers(path) => IpcErrorCode::LocationUnavailable,
             code => code,
         };
-        Self::new(code, format!("reading {}: {error}", path.display()))
+        // O caminho não vai para o log, que uma pessoa pode mandar a quem lhe presta suporte.
+        Self::new(code, format!("reading a file: {error}"))
     }
 }
 
@@ -202,9 +217,10 @@ impl From<OpenError> for IpcError {
             OpenError::PasswordRequired => IpcErrorCode::PasswordRequired,
             OpenError::WrongPassword => IpcErrorCode::WrongPassword,
             OpenError::UnsupportedEncryption => IpcErrorCode::UnsupportedEncryption,
-            OpenError::Malformed(_) | OpenError::MissingCatalog | OpenError::UnreadableSignatures => {
-                IpcErrorCode::MalformedPdf
-            }
+            OpenError::Malformed
+            | OpenError::MissingCatalog
+            | OpenError::TooCostly
+            | OpenError::UnreadableSignatures => IpcErrorCode::MalformedPdf,
         };
         Self::new(code, error.to_string())
     }

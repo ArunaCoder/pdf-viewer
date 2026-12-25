@@ -1,197 +1,168 @@
-// A barra lateral do documento: miniaturas das páginas e o sumário (outline) do PDF.
+// A barra lateral do documento: as miniaturas das páginas, o sumário do PDF e as ocorrências da
+// busca, e as seções que outras partes do app acrescentam em `sections`.
 
 import { el } from "./dom";
-import { icon } from "./icons";
+import { FindPanel, type FindPanelHost } from "./find-panel";
+import { Outline, type OutlineHost } from "./outline";
 import type { PDFDocumentProxy } from "./pdfjs";
+import { MATCHES, SidebarSections } from "./sidebar-sections";
+import { sidebarResizer } from "./sidebar-width";
 import { type ThumbnailHost, ThumbnailList } from "./thumbnails";
 
-export interface SidebarHost extends ThumbnailHost {
-  goToDestination(dest: unknown): void;
-  openLink(url: string): void;
-}
-
-type SidebarTab = "pages" | "outline";
-
-interface OutlineItem {
-  title: string;
-  dest: unknown;
-  url: string | null;
-  bold?: boolean;
-  italic?: boolean;
-  items: OutlineItem[];
+export interface SidebarHost extends ThumbnailHost, OutlineHost, FindPanelHost {
+  /** Outra seção ficou à vista. */
+  sectionChanged(id: string | null): void;
 }
 
 export class Sidebar {
+  readonly sections: SidebarSections;
   readonly root: HTMLElement;
-  private readonly thumbnails: ThumbnailList;
-  private readonly outline = el("div", { class: "outline", attrs: { role: "tree" } });
-  private readonly tabs: Record<SidebarTab, HTMLButtonElement>;
-  private tab: SidebarTab = "pages";
-  private open = false;
+  private thumbnails: ThumbnailList | null = null;
+  private outline: Outline | null = null;
+  private matches: FindPanel | null = null;
+  /** A seção que estava à vista antes de a busca começar. */
+  private beforeSearch: string | null = null;
+  private labels: readonly string[] = [];
+  private page = 1;
+  private rotation = 0;
   private destroyed = false;
 
+  /** `aboveOutline` fica no alto do sumário: é o que a própria pessoa marcou no documento. */
   constructor(
     private readonly pdf: PDFDocumentProxy,
-    private readonly host: SidebarHost,
+    host: SidebarHost,
+    aboveOutline: HTMLElement,
   ) {
-    this.tabs = {
-      pages: this.tabButton("pages", "Páginas", "layers"),
-      outline: this.tabButton("outline", "Sumário", "list"),
-    };
-    const body = el("div", { class: "sidebar-body" });
-    this.thumbnails = new ThumbnailList(pdf, body, host);
-    body.append(this.thumbnails.root, this.outline);
+    this.sections = new SidebarSections(() => host.sectionChanged(this.sections.current));
     this.root = el("aside", { class: "sidebar", attrs: { "aria-label": "Navegação" } }, [
-      el("div", { class: "segmented", attrs: { role: "tablist" } }, [
-        this.tabs.pages,
-        this.tabs.outline,
-      ]),
-      body,
+      this.sections.strip,
+      this.sections.panels,
     ]);
+    this.root.append(sidebarResizer(this.root));
     this.root.hidden = true;
-    this.show("pages");
-    void this.buildOutline();
-  }
-
-  private tabButton(
-    which: SidebarTab,
-    label: string,
-    iconName: "layers" | "list",
-  ): HTMLButtonElement {
-    return el(
-      "button",
-      {
-        class: "segment",
-        attrs: { type: "button", role: "tab" },
-        on: { click: () => this.show(which) },
+    this.sections.add({
+      id: "pages",
+      label: "Páginas",
+      icon: "layers",
+      create: (panel) => {
+        const list = new ThumbnailList(pdf, panel, host);
+        list.setLabels(this.labels);
+        list.setRotation(this.rotation);
+        list.markCurrent(this.page);
+        panel.append(list.root);
+        this.thumbnails = list;
+        return list;
       },
-      [icon(iconName, 15), el("span", { text: label })],
-    );
+    });
+    this.sections.add({
+      id: "outline",
+      label: "Sumário",
+      icon: "list",
+      create: (panel) => {
+        const outline = new Outline(pdf, host);
+        outline.follow(this.page);
+        panel.append(el("div", { class: "outline-section" }, [aboveOutline, outline.root]));
+        this.outline = outline;
+        return outline;
+      },
+    });
+    this.sections.add({
+      id: MATCHES,
+      label: "Busca",
+      icon: "search",
+      create: (panel) => {
+        const matches = new FindPanel(host);
+        panel.append(matches.root);
+        this.matches = matches;
+        return matches;
+      },
+    });
   }
 
-  private show(which: SidebarTab): void {
-    this.tab = which;
-    for (const [key, tab] of Object.entries(this.tabs)) {
-      const active = key === which;
-      tab.classList.toggle("active", active);
-      tab.setAttribute("aria-selected", String(active));
-    }
-    this.thumbnails.root.hidden = which !== "pages";
-    this.outline.hidden = which !== "outline";
-    this.thumbnails.setShown(this.open && which === "pages");
+  /** Com todas as seções no lugar, começa em `section`, a seção em que a pessoa já estava neste
+   * documento; sem ela, quem escolhe é ele. */
+  begin(section: string | null): void {
+    if (section === null) void this.openAsAsked();
+    else this.sections.show(section);
+  }
+
+  /** A seção em que a pessoa está. A das ocorrências só dura o que a busca durar. */
+  get section(): string | null {
+    const { current } = this.sections;
+    return current === MATCHES ? this.beforeSearch : current;
+  }
+
+  /** O documento pode pedir para abrir no sumário; quem já está nas miniaturas fica nelas. */
+  private async openAsAsked(): Promise<void> {
+    const mode = await this.pdf.getPageMode().catch(() => null);
+    if (mode !== "UseOutlines") return;
+    const outline = await this.pdf.getOutline().catch(() => null);
+    const busy = this.root.contains(document.activeElement) || this.sections.current !== "pages";
+    if (outline && !busy && !this.destroyed) this.sections.show("outline");
   }
 
   /** Fechada, a barra sai do layout e não desenha miniatura nem segue a página. */
   setOpen(open: boolean): void {
-    this.open = open;
     this.root.hidden = !open;
-    this.thumbnails.setShown(open && this.tab === "pages");
+    this.sections.setOpen(open);
   }
 
   setLabels(labels: readonly string[]): void {
-    this.thumbnails.setLabels(labels);
+    this.labels = labels;
+    this.thumbnails?.setLabels(labels);
+    this.matches?.renamePages();
   }
 
   markCurrent(page: number): void {
-    this.thumbnails.markCurrent(page);
+    this.page = page;
+    this.thumbnails?.markCurrent(page);
+  }
+
+  /** As páginas selecionadas nas miniaturas, em ordem. */
+  get selectedPages(): number[] {
+    return this.thumbnails?.selected ?? [];
+  }
+
+  /** A leitura andou no documento, com ou sem mudar de página. */
+  readingMoved(): void {
+    this.outline?.follow(this.page);
   }
 
   setRotation(rotation: number): void {
-    this.thumbnails.setRotation(rotation);
+    this.rotation = rotation;
+    this.thumbnails?.setRotation(rotation);
   }
 
-  // ── Sumário ───────────────────────────────────────────────────────────────
+  // ── Busca ─────────────────────────────────────────────────────────────────
 
-  private async buildOutline(): Promise<void> {
-    const items = (await this.pdf.getOutline()) as OutlineItem[] | null;
-    if (this.destroyed) return;
-    if (!items || items.length === 0) {
-      this.outline.append(
-        el("div", { class: "empty-note" }, [
-          icon("list", 22),
-          el("p", { text: "Este PDF não tem sumário." }),
-        ]),
-      );
-      return;
+  /** Uma busca começou: as ocorrências tomam o lugar do que estava à vista, até ela acabar. */
+  searchStarted(): void {
+    if (this.sections.current === MATCHES) return;
+    this.beforeSearch = this.sections.current;
+    this.sections.show(MATCHES);
+  }
+
+  /** A busca foi limpa. Quem escolheu outra seção no meio dela fica onde está. */
+  searchCleared(): void {
+    if (this.beforeSearch && this.sections.current === MATCHES) {
+      this.sections.show(this.beforeSearch);
     }
-    this.outline.append(this.outlineLevel(items, 0));
+    this.beforeSearch = null;
   }
 
-  private outlineLevel(items: OutlineItem[], depth: number): HTMLElement {
-    const group = el("div", {
-      class: "outline-group",
-      attrs: { role: depth === 0 ? "presentation" : "group" },
-    });
-    for (const item of items) {
-      const children = item.items.length > 0 ? this.outlineLevel(item.items, depth + 1) : null;
-      // Os níveis de cima abertos, os de baixo fechados — como os leitores costumam fazer.
-      if (children) children.hidden = depth >= 1;
-      group.append(this.outlineRow(item, children));
-      if (children) group.append(children);
-    }
-    return group;
+  /** As ocorrências, ou a que está em destaque, mudaram. */
+  searchChanged(): void {
+    this.matches?.update();
   }
 
-  private outlineRow(item: OutlineItem, children: HTMLElement | null): HTMLElement {
-    const classes = ["outline-title"];
-    if (item.bold) classes.push("bold");
-    if (item.italic) classes.push("italic");
-    return el(
-      "div",
-      {
-        class: "outline-item",
-        attrs: { role: "treeitem", tabindex: "0" },
-        title: item.title,
-        on: {
-          click: () => this.follow(item),
-          keydown: (event) => {
-            // O Enter na seta de expandir é dela, e não do item.
-            if (event.key === "Enter" && event.target === event.currentTarget) this.follow(item);
-          },
-        },
-      },
-      [
-        children ? outlineToggle(children) : el("span", { class: "outline-spacer" }),
-        el("span", { class: classes.join(" "), text: item.title }),
-      ],
-    );
-  }
-
-  private follow(item: OutlineItem): void {
-    if (item.dest !== null && item.dest !== undefined) {
-      this.host.goToDestination(item.dest);
-    } else if (item.url) {
-      this.host.openLink(item.url);
-    }
+  /** Leva o foco à lista de ocorrências. */
+  focusMatches(): void {
+    this.sections.show(MATCHES);
+    this.matches?.focus();
   }
 
   destroy(): void {
     this.destroyed = true;
-    this.thumbnails.destroy();
+    this.sections.destroy();
   }
-}
-
-/** O botão que abre e fecha o nível `children` do sumário. */
-function outlineToggle(children: HTMLElement): HTMLButtonElement {
-  const toggle = el(
-    "button",
-    {
-      class: children.hidden ? "outline-toggle" : "outline-toggle open",
-      attrs: {
-        type: "button",
-        "aria-label": "Expandir",
-        "aria-expanded": String(!children.hidden),
-      },
-      on: {
-        click: (event) => {
-          event.stopPropagation();
-          children.hidden = !children.hidden;
-          toggle.classList.toggle("open", !children.hidden);
-          toggle.setAttribute("aria-expanded", String(!children.hidden));
-        },
-      },
-    },
-    [icon("chevron-right", 14)],
-  );
-  return toggle;
 }

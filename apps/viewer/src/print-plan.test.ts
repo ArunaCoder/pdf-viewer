@@ -5,6 +5,7 @@ import {
   layoutSheet,
   type Numbering,
   PAPERS,
+  pageListText,
   parsePageRange,
   printResolution,
   selectPages,
@@ -87,6 +88,12 @@ describe("posição das páginas em palavras", () => {
     expect(describePositions([4, 5, 6])).toBe("da 4ª à 6ª");
     expect(describePositions([1, 2, 5, 7, 8])).toBe("da 1ª à 2ª, a 5ª e da 7ª à 8ª");
     expect(describePositions([1, 3, 5, 7, 9, 11])).toBe("entre a 1ª e a 11ª");
+  });
+
+  it("escreve a lista como se digita um intervalo, com os números do documento", () => {
+    expect(pageListText([1, 2, 3, 7], null)).toBe("1-3, 7");
+    expect(pageListText([2, 3, 5], ["i", "ii", "1", "2", "3"])).toBe("ii-1, 3");
+    expect(pageListText([], null)).toBe("");
   });
 });
 

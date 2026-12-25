@@ -1,12 +1,21 @@
 // A barra de ferramentas: uma só, ligada à aba ativa. Ela não guarda estado do documento —
 // lê o `ViewState` da aba a cada mudança e devolve os gestos à aba.
 
+import { ariaShortcut, commandName, shortcutText } from "./commands";
+import type { FindOptions } from "./document-find";
 import type { DocumentView } from "./document-view";
 import { el } from "./dom";
-import { formatZoom } from "./format";
-import { type IconName, icon } from "./icons";
-import { viewerLib } from "./pdfjs";
+import {
+  FIND_OPTION_NAMES,
+  FIND_RESTRICTIONS,
+  NO_TEXT_TO_SEARCH,
+  narrowingNames,
+} from "./find-texts";
+import { icon } from "./icons";
+import { pageModeEntries, pageModeIcon } from "./page-mode-menu";
+import { MATCHES } from "./sidebar-sections";
 import { button, closeMenu, commandEntry, type MenuEntry, showMenu } from "./ui";
+import { ZoomField } from "./zoom-field";
 
 export interface ToolbarActions {
   open(): void;
@@ -15,16 +24,22 @@ export interface ToolbarActions {
   saveCopy(): void;
   showInFolder(): void;
   print(): void;
-  toggleFullscreen(): void;
+  extractPages(): void;
+  joinFiles(): void;
+  /** Mostra o documento uma página por vez, na tela inteira. */
+  present(): void;
 }
 
 /** O que a barra usa da aba: o estado e os gestos, não quem os executa. */
 export type ToolbarView = Pick<
   DocumentView,
   | "clearFind"
+  | "copyRegion"
+  | "exportText"
   | "find"
   | "findOptions"
   | "focus"
+  | "focusMatches"
   | "goBack"
   | "goForward"
   | "goToLabel"
@@ -34,24 +49,21 @@ export type ToolbarView = Pick<
   | "properties"
   | "rotate"
   | "setDrawer"
-  | "setNightMode"
+  | "setFindOption"
   | "setScale"
   | "setScrollMode"
   | "setSidebar"
   | "setSpreadMode"
   | "showSignatures"
   | "state"
+  | "toggleAnnotations"
+  | "toggleBookmark"
+  | "toggleMatches"
+  | "usePointer"
   | "zoomIn"
   | "zoomOut"
+  | "zoomToArea"
 >;
-
-const ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
-
-/** O que a busca pode exigir a mais do que acha. */
-const FIND_OPTIONS = [
-  { label: "Diferenciar maiúsculas", option: "caseSensitive" },
-  { label: "Palavras inteiras", option: "entireWord" },
-] as const;
 
 /** Um conjunto da barra que cede lugar quando falta espaço, e onde ele passa a estar. */
 interface Piece {
@@ -66,12 +78,29 @@ export class Toolbar {
   private readonly pageInput: HTMLInputElement;
   private readonly pageTotal = el("span", { class: "page-total", attrs: { id: "page-total" } });
   private readonly pageNote = note();
-  private readonly zoomText = el("span", { class: "zoom-text" });
-  private readonly zoomButton: HTMLButtonElement;
+  private readonly zoomNote = note();
+  private readonly zoomField = new ZoomField(
+    () => this.view,
+    this.zoomNote,
+    () => this.renderRows(),
+  );
+  /** Leva à largura ou à página inteira: à que não está à vista. */
+  private readonly fitButton: HTMLButtonElement;
+  private readonly modeButton: HTMLButtonElement;
+  private readonly selectButton: HTMLButtonElement;
+  private readonly handButton: HTMLButtonElement;
+  /** Não há lugar na barra para escolher entre selecionar e arrastar. */
+  private pointerCrowded = false;
   private readonly searchInput: HTMLInputElement;
   private readonly searchCount = el("span", { class: "search-count" });
   private readonly searchNote = note();
   private readonly searchOptions: HTMLButtonElement;
+  /** O que o leitor de tela diz da busca: a contagem à vista muda a cada página procurada. */
+  private readonly searchSpoken = el("div", {
+    class: "visually-hidden",
+    attrs: { role: "status" },
+  });
+  private readonly matchesButton: HTMLButtonElement;
   private readonly searchBox: HTMLElement;
   private readonly searchButton: HTMLButtonElement;
   private readonly sidebarButton: HTMLButtonElement;
@@ -79,6 +108,7 @@ export class Toolbar {
   /** Não há lugar na barra para o botão de salvar. */
   private saveCrowded = false;
   private readonly printButton: HTMLButtonElement;
+  private readonly annotateButton: HTMLButtonElement;
   private readonly attachmentsButton: HTMLButtonElement;
   private readonly attachmentsLabel = el("span", { text: "Anexos" });
   private readonly attachmentsBadge = el("span", { class: "badge" });
@@ -88,7 +118,6 @@ export class Toolbar {
   private readonly nextButton: HTMLButtonElement;
   private readonly moreButton: HTMLButtonElement;
   private readonly zoomButtons: HTMLButtonElement[];
-  private readonly rotateButtons: HTMLButtonElement[];
   /** Os conjuntos que saem da barra, do que faz menos falta ao que faz mais. */
   private readonly pieces: Piece[];
   /** Quantos deles estão fora agora. */
@@ -128,23 +157,30 @@ export class Toolbar {
       onClick: () => this.view?.nextPage(),
     });
     this.pageInput = this.pageField();
-    this.zoomButton = el(
-      "button",
-      {
-        class: "btn btn-ghost btn-md zoom-value",
-        attrs: { type: "button", "aria-haspopup": "menu", "aria-expanded": "false" },
-        on: { click: () => this.zoomMenu() },
-      },
-      [this.zoomText, icon("chevron-down", 14)],
-    );
     this.zoomButtons = [
       button({ icon: "minus", command: "zoomOut", onClick: () => this.view?.zoomOut() }),
       button({ icon: "plus", command: "zoomIn", onClick: () => this.view?.zoomIn() }),
     ];
-    this.rotateButtons = [
-      button({ icon: "rotate-ccw", command: "rotateLeft", onClick: () => this.view?.rotate(-90) }),
-      button({ icon: "rotate-cw", command: "rotateRight", onClick: () => this.view?.rotate(90) }),
-    ];
+    this.fitButton = button({ command: "fitWidth", onClick: () => this.toggleFit() });
+    this.modeButton = button({
+      icon: "pages-vertical",
+      title: "Modo de página",
+      class: "mode-button",
+      attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+      onClick: () => this.pageModeMenu(),
+    });
+    this.selectButton = button({
+      icon: "text-cursor",
+      command: "selectTool",
+      attrs: { "aria-pressed": "true" },
+      onClick: () => this.view?.usePointer("select"),
+    });
+    this.handButton = button({
+      icon: "hand",
+      command: "handTool",
+      attrs: { "aria-pressed": "false" },
+      onClick: () => this.view?.usePointer(this.view.state.pointer === "hand" ? "select" : "hand"),
+    });
     this.searchInput = this.searchField();
     this.searchOptions = button({
       icon: "more",
@@ -152,6 +188,13 @@ export class Toolbar {
       size: "sm",
       attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
       onClick: () => this.searchMenu(),
+    });
+    this.matchesButton = button({
+      icon: "list-search",
+      title: "Lista de ocorrências",
+      size: "sm",
+      attrs: { "aria-pressed": "false" },
+      onClick: () => this.view?.toggleMatches(),
     });
     this.searchBox = el("div", { class: "search-box", attrs: { role: "search" } }, [
       icon("search", 16),
@@ -169,6 +212,7 @@ export class Toolbar {
         size: "sm",
         onClick: () => this.findNext(false),
       }),
+      this.matchesButton,
       this.searchOptions,
       this.searchNote,
     ]);
@@ -190,6 +234,13 @@ export class Toolbar {
       command: "print",
       onClick: () => this.actions.print(),
     });
+    this.annotateButton = button({
+      icon: "highlighter",
+      command: "annotate",
+      attrs: { "aria-pressed": "false" },
+      // `detail` é zero no botão acionado pelo teclado, que segue para a barra que se abriu.
+      onClick: ({ detail }) => this.view?.toggleAnnotations({ byKeyboard: detail === 0 }),
+    });
     this.attachmentsButton = button({
       icon: "paperclip",
       command: "attachments",
@@ -207,38 +258,8 @@ export class Toolbar {
 
     const history = piece([this.backButton, this.forwardButton]);
     const pageButtons = [this.previousButton, this.nextButton];
-    const rotation = piece([el("span", { class: "divider" }), ...this.rotateButtons]);
     this.pieces = [
       { hide: (hidden) => this.attachmentsLabel.toggleAttribute("hidden", hidden) },
-      // Sem linhas próprias: "Imprimir…" está sempre no menu.
-      { hide: (hidden) => this.printButton.toggleAttribute("hidden", hidden) },
-      {
-        hide: (hidden) => rotation.toggleAttribute("hidden", hidden),
-        entries: () => [
-          commandEntry("rotateLeft", {
-            icon: "rotate-ccw",
-            run: () => this.view?.rotate(-90),
-          }),
-          commandEntry("rotateRight", { icon: "rotate-cw", run: () => this.view?.rotate(90) }),
-        ],
-      },
-      { hide: (hidden) => this.collapseSearch(hidden) },
-      {
-        hide: (hidden) => {
-          for (const node of this.zoomButtons) node.toggleAttribute("hidden", hidden);
-        },
-        entries: () => [
-          commandEntry("zoomIn", { icon: "plus", run: () => this.view?.zoomIn() }),
-          commandEntry("zoomOut", { icon: "minus", run: () => this.view?.zoomOut() }),
-        ],
-      },
-      // Sem linhas próprias: "Salvar" está sempre no menu.
-      {
-        hide: (hidden) => {
-          this.saveCrowded = hidden;
-          this.renderSave();
-        },
-      },
       {
         hide: (hidden) => history.toggleAttribute("hidden", hidden),
         entries: () => [
@@ -251,6 +272,64 @@ export class Toolbar {
             icon: "arrow-right",
             disabled: !this.view?.state.canGoForward,
             run: () => this.view?.goForward(),
+          }),
+        ],
+      },
+      {
+        hide: (hidden) => {
+          this.pointerCrowded = hidden;
+          this.renderPointer();
+        },
+        entries: () => [
+          commandEntry("selectTool", {
+            icon: "text-cursor",
+            checked: this.pointer === "select",
+            run: () => this.view?.usePointer("select"),
+          }),
+          commandEntry("handTool", {
+            icon: "hand",
+            checked: this.pointer === "hand",
+            run: () => this.view?.usePointer("hand"),
+          }),
+        ],
+      },
+      { hide: (hidden) => this.collapseSearch(hidden) },
+      // Sem linhas próprias: "Imprimir…" está sempre no menu.
+      { hide: (hidden) => this.printButton.toggleAttribute("hidden", hidden) },
+      {
+        hide: (hidden) => {
+          for (const node of this.zoomButtons) node.toggleAttribute("hidden", hidden);
+        },
+        entries: () => [
+          commandEntry("zoomIn", { icon: "plus", run: () => this.view?.zoomIn() }),
+          commandEntry("zoomOut", { icon: "minus", run: () => this.view?.zoomOut() }),
+        ],
+      },
+      {
+        hide: (hidden) => this.annotateButton.toggleAttribute("hidden", hidden),
+        entries: () => [
+          commandEntry("annotate", {
+            icon: "highlighter",
+            kind: "toggle",
+            checked: this.view?.state.annotating === true,
+            disabled: this.annotateButton.disabled,
+            run: () => this.view?.toggleAnnotations(),
+          }),
+        ],
+      },
+      // Sem linhas próprias: "Salvar" está sempre no menu.
+      {
+        hide: (hidden) => {
+          this.saveCrowded = hidden;
+          this.renderSave();
+        },
+      },
+      {
+        hide: (hidden) => this.fitButton.toggleAttribute("hidden", hidden),
+        entries: () => [
+          commandEntry(this.fitCommand, {
+            icon: this.fitCommand === "fitWidth" ? "fit-width" : "fit-page",
+            run: () => this.toggleFit(),
           }),
         ],
       },
@@ -286,16 +365,32 @@ export class Toolbar {
           el("div", { class: "page-field" }, [this.pageInput, this.pageTotal, this.pageNote]),
           this.nextButton,
         ]),
-        el("div", { class: "toolbar-group" }, [zoomOut, this.zoomButton, zoomIn, rotation]),
+        el("div", { class: "toolbar-group" }, [
+          zoomOut,
+          this.zoomField.root,
+          zoomIn,
+          this.fitButton,
+          this.modeButton,
+        ]),
+        // O que o mouse faz na página: uma das três coisas, e o botão ligado diz qual.
+        el(
+          "div",
+          {
+            class: "toolbar-group pointer-tools",
+            attrs: { role: "group", "aria-label": "Ferramenta" },
+          },
+          [this.selectButton, this.handButton, this.annotateButton],
+        ),
         el("div", { class: "toolbar-spacer" }),
         el("div", { class: "toolbar-group" }, [
           this.searchButton,
           this.searchBox,
-          this.saveButton,
           this.printButton,
+          this.saveButton,
           this.attachmentsButton,
           this.moreButton,
         ]),
+        this.searchSpoken,
       ],
     );
     this.root.addEventListener("click", (event) => this.returnToDocument(event));
@@ -347,6 +442,9 @@ export class Toolbar {
           if (event.key === "Enter") {
             event.preventDefault();
             this.view?.find(this.searchInput.value, { again: true, previous: event.shiftKey });
+          } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            this.view?.focusMatches();
           } else if (event.key === "Escape") {
             event.preventDefault();
             this.closeSearch();
@@ -396,6 +494,39 @@ export class Toolbar {
     this.renderRows();
   }
 
+  // ── Zoom e ferramenta ─────────────────────────────────────────────────────
+
+  /** O ajuste a que o botão leva: quem já vê a largura inteira quer a página, e vice-versa. */
+  private get fitCommand(): "fitPage" | "fitWidth" {
+    const { state } = this.view ?? {};
+    if (state?.scaleValue === "page-fit") return "fitWidth";
+    return state?.scaleValue === "page-width" || state?.fillsWidth ? "fitPage" : "fitWidth";
+  }
+
+  private toggleFit(): void {
+    this.view?.setScale(this.fitCommand === "fitPage" ? "page-fit" : "page-width");
+  }
+
+  private get pointer(): "annotate" | "hand" | "select" {
+    const { state } = this.view ?? {};
+    return state?.annotating ? "annotate" : (state?.pointer ?? "select");
+  }
+
+  /** Sem lugar, os dois vão para o menu; a mão ligada fica, para se ver em que modo se está. */
+  private renderPointer(): void {
+    const { pointer } = this;
+    for (const [node, name] of [
+      [this.selectButton, "select"],
+      [this.handButton, "hand"],
+      [this.annotateButton, "annotate"],
+    ] as const) {
+      node.classList.toggle("active", pointer === name);
+      node.ariaPressed = String(pointer === name);
+    }
+    this.selectButton.hidden = this.pointerCrowded;
+    this.handButton.hidden = this.pointerCrowded && pointer !== "hand";
+  }
+
   // ── Busca ─────────────────────────────────────────────────────────────────
 
   focusSearch(): void {
@@ -414,6 +545,15 @@ export class Toolbar {
     this.searchOpen = false;
     this.renderSearchBox();
     this.render();
+  }
+
+  /** Encerra a busca em curso; `false` se não havia nenhuma. */
+  dropSearch(): boolean {
+    if (this.searchInput.value === "" && !this.searchBox.classList.contains("floating")) {
+      return false;
+    }
+    this.closeSearch();
+    return true;
   }
 
   private collapseSearch(collapsed: boolean): void {
@@ -442,7 +582,9 @@ export class Toolbar {
   private renderRows(): void {
     const floating = this.searchBox.classList.contains("floating");
     const noted =
-      this.pageNote.textContent !== "" || (!floating && this.searchNote.textContent !== "");
+      this.pageNote.textContent !== "" ||
+      this.zoomNote.textContent !== "" ||
+      (!floating && this.searchNote.textContent !== "");
     for (const [row, shown] of [
       ["with-search", floating],
       ["with-note", noted],
@@ -493,6 +635,7 @@ export class Toolbar {
     this.searchOpen = this.searchInput.value !== "";
     this.searchBox.classList.remove("not-found");
     this.rejectPage("");
+    this.zoomField.reject("");
     this.renderSearchBox();
     this.render();
   }
@@ -506,10 +649,14 @@ export class Toolbar {
     this.root.classList.toggle("disabled", !loaded);
     for (const control of [
       ...this.zoomButtons,
-      ...this.rotateButtons,
-      this.zoomButton,
+      this.fitButton,
+      this.modeButton,
+      this.selectButton,
+      this.handButton,
+      this.annotateButton,
       this.pageInput,
       this.searchButton,
+      this.matchesButton,
       this.sidebarButton,
       this.saveButton,
       this.printButton,
@@ -522,15 +669,35 @@ export class Toolbar {
     this.previousButton.disabled = !loaded || state.page <= 1;
     this.nextButton.disabled = !loaded || state.page >= state.pages;
     this.renderPage(view);
-    this.zoomText.textContent = formatZoom(state.scale);
-    this.zoomButton.setAttribute("aria-label", `Zoom: ${formatZoom(state.scale)}`);
-    this.zoomButton.title = "Zoom";
-    this.sidebarButton.classList.toggle("active", state.sidebarShown);
-    this.sidebarButton.setAttribute("aria-expanded", String(state.sidebarShown));
+    this.zoomField.render();
+    this.renderView(view);
+    this.renderPointer();
+    // Antes de o documento abrir, e no que não abriu, o painel ainda não tem o que mostrar.
+    const sidebarShown = loaded && state.sidebarShown;
+    this.sidebarButton.classList.toggle("active", sidebarShown);
+    this.sidebarButton.setAttribute("aria-expanded", String(sidebarShown));
     this.renderSave();
     this.renderSearch(view);
     this.renderAttachments(view);
     this.fit();
+  }
+
+  /** O desenho dos dois botões que mudam com a vista: para onde o ajuste leva e o modo em uso. */
+  private renderView({ state }: ToolbarView): void {
+    const { fitCommand } = this;
+    if (this.fitButton.dataset.fit !== fitCommand) {
+      this.fitButton.dataset.fit = fitCommand;
+      const name = commandName(fitCommand);
+      this.fitButton.title = `${name} (${shortcutText(fitCommand)})`;
+      this.fitButton.setAttribute("aria-label", name);
+      this.fitButton.setAttribute("aria-keyshortcuts", ariaShortcut(fitCommand));
+      this.fitButton.replaceChildren(icon(fitCommand === "fitWidth" ? "fit-width" : "fit-page"));
+    }
+    const mode = pageModeIcon(state);
+    if (this.modeButton.dataset.mode !== mode) {
+      this.modeButton.dataset.mode = mode;
+      this.modeButton.replaceChildren(icon(mode), icon("chevron-down", 12));
+    }
   }
 
   /** O botão de salvar só existe enquanto há alteração por salvar. */
@@ -557,12 +724,15 @@ export class Toolbar {
   }
 
   private renderSearch({ state, findOptions }: ToolbarView): void {
-    const { status, current, total } = state.find;
-    const narrowing = FIND_OPTIONS.filter(({ option }) => findOptions[option]);
+    const { status, current, total, searching: counting } = state.find;
+    const narrowing = narrowingNames(findOptions);
     this.searchOptions.classList.toggle("active", narrowing.length > 0);
-    const options = ["Opções de busca", narrowing.map(({ label }) => label).join(", ")];
+    const options = ["Opções de busca", narrowing.join(", ")];
     this.searchOptions.title = options.filter(Boolean).join(": ");
     this.searchOptions.setAttribute("aria-label", this.searchOptions.title);
+    const listed = state.sidebarShown && state.sidebarSection === MATCHES;
+    this.matchesButton.classList.toggle("active", listed);
+    this.matchesButton.setAttribute("aria-pressed", String(listed));
     const searching = this.searchInput.value.trim() !== "";
     const textless = state.hasText === false;
     // Enquanto a próxima busca corre, vale o que a anterior disse: a barra não pisca a cada
@@ -575,11 +745,14 @@ export class Toolbar {
     const focused = document.activeElement === this.searchInput;
     const message =
       textless && (searching || focused)
-        ? "Este PDF é uma imagem: não há texto para buscar."
+        ? NO_TEXT_TO_SEARCH
         : missing
-          ? missingText(narrowing.map(({ label }) => label))
+          ? missingText(narrowing)
           : "";
     if (this.searchNote.textContent !== message) this.searchNote.textContent = message;
+    const settled = searching && !textless && !counting && current > 0;
+    const spoken = settled ? `Ocorrência ${current} de ${total}` : "";
+    if (this.searchSpoken.textContent !== spoken) this.searchSpoken.textContent = spoken;
     this.renderRows();
   }
 
@@ -610,9 +783,9 @@ export class Toolbar {
     const key = [
       width,
       this.pageTotal.textContent,
-      this.zoomText.textContent,
       this.attachmentsBadge.textContent,
       this.view?.state.modified,
+      this.pointer === "hand",
     ].join("|");
     if (key === this.measured) return;
     this.measured = key;
@@ -633,41 +806,29 @@ export class Toolbar {
 
   // ── Menus ─────────────────────────────────────────────────────────────────
 
-  private zoomMenu(): void {
+  private pageModeMenu(): void {
     const { view } = this;
-    if (!view) return;
-    const current = view.state.scaleValue;
-    const choice = (value: string, iconName?: IconName) => ({
-      ...(iconName ? { icon: iconName } : {}),
-      checked: current === value,
-      run: () => view.setScale(value),
-    });
-    showMenu(this.zoomButton, [
-      commandEntry("fitWidth", choice("page-width", "fit-width")),
-      commandEntry("fitPage", choice("page-fit", "fit-page")),
-      { label: "Automático", ...choice("auto") },
-      commandEntry("actualSize", choice("page-actual")),
-      { separator: true },
-      ...ZOOM_PRESETS.map((scale) => ({ label: formatZoom(scale), ...choice(String(scale)) })),
-    ]);
+    if (view)
+      showMenu(
+        this.modeButton,
+        pageModeEntries(view, () => this.actions.present()),
+      );
   }
 
   private searchMenu(): void {
     const { view } = this;
     if (!view) return;
-    showMenu(
-      this.searchOptions,
-      FIND_OPTIONS.map(({ label, option }) => ({
-        label,
-        kind: "toggle",
-        checked: view.findOptions[option],
-        run: () => {
-          view.findOptions[option] = !view.findOptions[option];
-          view.find(this.searchInput.value, { again: false, previous: false });
-          this.render();
-        },
-      })),
-    );
+    const toggle = (option: keyof FindOptions): MenuEntry => ({
+      label: FIND_OPTION_NAMES[option],
+      kind: "toggle",
+      checked: view.findOptions[option],
+      run: () => view.setFindOption(option, !view.findOptions[option]),
+    });
+    showMenu(this.searchOptions, [
+      ...FIND_RESTRICTIONS.map(toggle),
+      { separator: true },
+      toggle("highlightAll"),
+    ]);
   }
 
   private moreMenu(): void {
@@ -675,19 +836,6 @@ export class Toolbar {
     if (!view) return;
     const { state } = view;
     const disabled = !state.loaded;
-    const { ScrollMode, SpreadMode } = viewerLib;
-    const scroll = (label: string, mode: number): MenuEntry => ({
-      label,
-      disabled,
-      checked: state.scrollMode === mode,
-      run: () => view.setScrollMode(mode),
-    });
-    const spread = (label: string, mode: number): MenuEntry => ({
-      label,
-      disabled,
-      checked: state.spreadMode === mode,
-      run: () => view.setSpreadMode(mode),
-    });
     const signatures: MenuEntry[] = state.signed
       ? [
           {
@@ -711,38 +859,39 @@ export class Toolbar {
       }),
       commandEntry("saveCopy", { icon: "download", run: () => this.actions.saveCopy() }),
       commandEntry("print", { icon: "printer", disabled, run: () => this.actions.print() }),
+      { separator: true },
+      commandEntry("extractPages", {
+        icon: "scissors",
+        disabled,
+        run: () => this.actions.extractPages(),
+      }),
+      commandEntry("joinFiles", { icon: "merge", run: () => this.actions.joinFiles() }),
+      commandEntry("copyRegion", {
+        icon: "copy-region",
+        disabled,
+        run: () => void view.copyRegion(),
+      }),
+      commandEntry("exportText", {
+        icon: "file-text",
+        disabled,
+        run: () => void view.exportText(),
+      }),
+      { separator: true },
+      commandEntry("bookmark", {
+        icon: "bookmark",
+        kind: "toggle",
+        disabled,
+        checked: state.bookmarked,
+        run: () => view.toggleBookmark(),
+      }),
       {
         label: "Mostrar na pasta",
         icon: "folder-open",
         disabled: view.info.path === null,
         run: () => this.actions.showInFolder(),
       },
-      commandEntry("properties", { icon: "info", disabled, run: () => void view.properties() }),
       ...signatures,
-      { separator: true },
-      { heading: "Rolagem" },
-      scroll("Vertical", ScrollMode.VERTICAL),
-      scroll("Horizontal", ScrollMode.HORIZONTAL),
-      scroll("Em grade", ScrollMode.WRAPPED),
-      scroll("Uma página por vez", ScrollMode.PAGE),
-      { separator: true },
-      { heading: "Páginas lado a lado" },
-      spread("Nenhuma", SpreadMode.NONE),
-      spread("Ímpares à esquerda", SpreadMode.ODD),
-      spread("Pares à esquerda", SpreadMode.EVEN),
-      { separator: true },
-      {
-        label: "Leitura noturna",
-        icon: "moon",
-        kind: "toggle",
-        disabled,
-        checked: state.nightMode,
-        run: () => view.setNightMode(!state.nightMode),
-      },
-      commandEntry("fullscreen", {
-        icon: "maximize",
-        run: () => this.actions.toggleFullscreen(),
-      }),
+      commandEntry("properties", { icon: "info", disabled, run: () => void view.properties() }),
     ]);
   }
 }
@@ -762,9 +911,9 @@ function isDisabled(entry: MenuEntry): boolean {
 
 /** O filtro ligado e esquecido é o motivo mais comum de não achar o que está na página. */
 function missingText(narrowing: string[]): string {
-  if (narrowing.length > 1) return "Nenhum resultado com as opções ligadas.";
+  if (narrowing.length > 1) return "Nenhuma ocorrência com as opções ligadas.";
   const [only] = narrowing;
-  return only ? `Nenhum resultado com “${only}”.` : "Nenhum resultado.";
+  return only ? `Nenhuma ocorrência com “${only}”.` : "Nenhuma ocorrência.";
 }
 
 function countText(status: string, current: number, total: number): string {

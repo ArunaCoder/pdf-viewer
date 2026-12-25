@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tabs-after-update"
+description = "Enables the tabs_after_update command without any pre-configured scope."
+commands.allow = ["tabs_after_update"]
+
+[[permission]]
+identifier = "deny-tabs-after-update"
+description = "Denies the tabs_after_update command without any pre-configured scope."
+commands.deny = ["tabs_after_update"]

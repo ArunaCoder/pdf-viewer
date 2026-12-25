@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 
 import { expect, test, type ViewerApp } from "./app";
 import { buildPdf, textPdf } from "./pdf";
+import { area, settle } from "./view";
 
 const documents = [{ name: "relatorio.pdf", bytes: textPdf("Relatório", 12) }];
 
@@ -29,6 +30,68 @@ test("PageDown, espaço e setas rolam depois de um clique na barra", async ({ ap
   await expectScrolls(app, "PageDown");
 });
 
+/**
+ * Aperta `first` e, enquanto a rolagem dela termina, `second`. A página fica ocupada no meio, e a
+ * animação, que não depende dela, acaba antes de a segunda tecla ser atendida. Com `zoom`, ele
+ * muda no primeiro passo da rolagem. Devolve de onde a segunda tecla partiu.
+ */
+async function pressAtTheEnd(
+  app: ViewerApp,
+  [first, second]: [string, string],
+  { zoom = false } = {},
+): Promise<number> {
+  await area(app).evaluate((container, zooming) => {
+    const occupy = (): void => {
+      console.debug("ocupada");
+      const start = performance.now();
+      while (performance.now() - start < 600);
+    };
+    const change = (): void => {
+      container.addEventListener("scrollend", occupy, { once: true });
+      document.querySelector<HTMLElement>('[aria-label^="Aumentar zoom"]')?.click();
+      container.focus({ preventScroll: true });
+    };
+    container.addEventListener("scroll", zooming ? change : occupy, { once: true });
+    const note = (event: KeyboardEvent): void => {
+      container.dataset.from = `${event.code} ${container.scrollTop}`;
+    };
+    window.addEventListener("keydown", note, { capture: true });
+  }, zoom);
+  const occupied = app.page.waitForEvent("console", (message) => message.text() === "ocupada");
+  await app.page.keyboard.press(first);
+  await occupied;
+  await app.page.keyboard.press(second);
+  await expect(area(app)).toHaveAttribute("data-from", new RegExp(`^${second} `));
+  return Number((await area(app).getAttribute("data-from"))?.split(" ")[1]);
+}
+
+const screenStep = (app: ViewerApp): Promise<number> =>
+  area(app).evaluate((container) => container.clientHeight * 0.875);
+
+test("a tecla que chega quando a rolagem da anterior está acabando não se perde", async ({
+  app,
+}) => {
+  await app.launch({ documents });
+  await area(app).focus();
+  const top = await scrollTop(app);
+  const steps = 2 * (await screenStep(app));
+  await pressAtTheEnd(app, ["PageDown", "Space"]);
+  await expect.poll(() => scrollTop(app)).toBeGreaterThan(top + steps - 3);
+  await settle(app);
+  await pressAtTheEnd(app, ["ArrowDown", "ArrowDown"]);
+  await expect.poll(() => scrollTop(app)).toBeGreaterThan(top + steps + 80 - 3);
+  await settle(app);
+  expect(await scrollTop(app), "nem anda a mais").toBeLessThan(top + steps + 80 + 3);
+});
+
+test("nem a que chega depois de um zoom no meio da rolagem", async ({ app }) => {
+  await app.launch({ documents });
+  await area(app).focus();
+  const from = await pressAtTheEnd(app, ["PageDown", "Space"], { zoom: true });
+  const step = await screenStep(app);
+  await expect.poll(() => scrollTop(app)).toBeGreaterThan(from + step - 3);
+});
+
 test("com o foco do teclado num botão, espaço é do botão e PageDown, do documento", async ({
   app,
 }) => {
@@ -44,7 +107,7 @@ test("com o foco do teclado num botão, espaço é do botão e PageDown, do docu
 test("a escolha num menu devolve o teclado a quem lê", async ({ app }) => {
   await app.launch({ documents });
   const { page } = app;
-  const zoom = page.getByRole("button", { name: /^Zoom/ });
+  const zoom = page.getByRole("button", { name: "Níveis de zoom" });
   await zoom.click();
   await page.getByRole("menuitemradio", { name: "150%" }).click();
   await expect(app.workspace.locator(".viewer-container")).toBeFocused();
@@ -59,7 +122,7 @@ test("em uma página por vez, as teclas de leitura viram a página", async ({ ap
   await app.launch({ documents });
   const { page } = app;
   await page.keyboard.press("Control+0");
-  await page.getByRole("button", { name: "Mais opções" }).click();
+  await page.getByRole("button", { name: "Modo de página" }).click();
   await page.getByRole("menuitemradio", { name: "Uma página por vez" }).click();
   const current = page.locator(".page-input");
   await expect(current).toHaveValue("1");
@@ -254,14 +317,14 @@ test.describe("menus", () => {
     await expect(menuFocus(page)).toHaveText("Salvar cópia…");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
-    await expect(menuFocus(page), "sobe do primeiro para o último").toHaveText("Tela cheia");
+    await expect(menuFocus(page), "sobe do primeiro para o último").toHaveText("Propriedades");
     await page.keyboard.press("Home");
     await page.keyboard.press("End");
-    await expect(menuFocus(page)).toHaveText("Tela cheia");
-    await page.keyboard.press("p");
     await expect(menuFocus(page)).toHaveText("Propriedades");
-    await page.keyboard.press("p");
-    await expect(menuFocus(page)).toHaveText("Pares à esquerda");
+    await page.keyboard.press("e");
+    await expect(menuFocus(page)).toHaveText("Extrair páginas…");
+    await page.keyboard.press("e");
+    await expect(menuFocus(page)).toHaveText("Exportar texto…");
     await expect(page.locator(".page-input")).toHaveValue("1");
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
@@ -273,14 +336,16 @@ test.describe("menus", () => {
     await app.launch({ documents });
     const { page } = app;
     await page.keyboard.press("Control+2");
-    await page.getByRole("button", { name: /^Zoom/ }).press("Enter");
+    await page.getByRole("button", { name: "Níveis de zoom" }).press("Enter");
     await expect(menuFocus(page)).toHaveText("Ajustar à largura");
     await page.keyboard.press("Tab");
     await expect(page.getByRole("menu"), "o Tab sai do menu e o fecha").toHaveCount(0);
 
-    await page.getByRole("button", { name: "Mais opções" }).click();
+    await page.getByRole("button", { name: "Modo de página" }).click();
     const group = page.getByRole("group", { name: "Rolagem" });
     await expect(group.getByRole("menuitemradio", { name: "Vertical" })).toBeChecked();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Aparência" }).click();
     await expect(page.getByRole("menuitemcheckbox", { name: "Leitura noturna" })).not.toBeChecked();
   });
 

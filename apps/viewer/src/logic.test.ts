@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeText } from "./attachments";
+import { decodeText } from "./attachment-preview";
 import { errorMessage, IpcFailure, toFailure } from "./ipc";
 import { comboOf } from "./shortcuts";
-import { cycleIndex, indexAfterClose, insertionIndex, restoredOrder } from "./tab-order";
+import { cycleIndex, indexAfterClose, insertionIndex, moveItem, restoredOrder } from "./tab-order";
 
 describe("ordem das abas", () => {
   it("ativa a da direita ao fechar, ou a da esquerda quando era a última", () => {
@@ -16,6 +16,19 @@ describe("ordem das abas", () => {
     expect(cycleIndex(2, 3, 1)).toBe(0);
     expect(cycleIndex(0, 3, -1)).toBe(2);
     expect(cycleIndex(0, 0, 1)).toBe(0);
+  });
+
+  it("muda uma aba de lugar, e para nas pontas", () => {
+    const moved = (from: number, to: number) => {
+      const tabs = ["a", "b", "c"];
+      moveItem(tabs, from, to);
+      return tabs.join("");
+    };
+    expect(moved(0, 1)).toBe("bac");
+    expect(moved(0, 2)).toBe("bca");
+    expect(moved(2, 0)).toBe("cab");
+    expect(moved(0, -1)).toBe("abc");
+    expect(moved(1, 9)).toBe("acb");
   });
 
   const file = (id: number) => ({ id, parentId: null });

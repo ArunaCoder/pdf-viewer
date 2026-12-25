@@ -1,0 +1,114 @@
+/* ── Configurações, atalhos e licenças ───────────────────────────────────── */
+
+.settings-section + .settings-section {
+  margin-top: var(--space-5);
+}
+
+.about-support {
+  margin-top: var(--space-5);
+}
+
+.about-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.settings-section > h3,
+.about-support > h3,
+.shortcuts h3 {
+  margin: 0 0 var(--space-2);
+  color: var(--accent-text);
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.settings-note,
+.settings-hint {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.settings-note {
+  margin: 0 0 var(--space-2);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 44px;
+  padding: var(--space-1) 0;
+}
+
+.settings-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-site {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-select,
+.settings-text-field {
+  flex: none;
+  width: 220px;
+  height: 34px;
+  font-size: var(--text-md);
+}
+
+.settings-select option {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+
+.settings-toggle {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.shortcuts {
+  columns: 340px;
+  column-gap: var(--space-6);
+}
+
+.shortcuts > section {
+  margin-bottom: var(--space-5);
+  break-inside: avoid;
+}
+
+.shortcuts dl {
+  margin: 0;
+}
+
+.shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+
+.shortcut dd {
+  flex: none;
+  margin: 0;
+  color: var(--text-2);
+}
+
+.licenses {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

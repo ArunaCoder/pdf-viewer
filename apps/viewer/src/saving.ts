@@ -24,7 +24,7 @@ import { type Progress, showProgress, toast, withProgress } from "./ui";
 
 /** O que se usa do `PDFDocumentProxy`, para os testes o imitarem. */
 export interface EditablePdf {
-  readonly annotationStorage: { readonly size: number; resetModified(): void };
+  readonly annotationStorage: { resetModified(): void };
   saveDocument(): Promise<Uint8Array>;
 }
 
@@ -40,6 +40,13 @@ export interface SaverHost {
   written(): void;
   /** Se o documento é assinado, quando já se souber. */
   signed(): Promise<SignedState>;
+  /**
+   * Põe no documento o que a pessoa ainda está escrevendo ou desenhando nele; `null` quando já
+   * está tudo lá.
+   */
+  finishEditing(): Promise<void> | null;
+  /** Se o que o pdf.js guarda para gravar está como veio do arquivo. */
+  untouched(): boolean;
 }
 
 /** As falhas de gravar no original que uma cópia em outro lugar contorna. */
@@ -71,6 +78,8 @@ const SAVING = "Salvando…";
 
 export class DocumentSaver {
   private pdf: EditablePdf | null = null;
+  /** O que o `annotationStorage` recebe agora veio do próprio arquivo, e não da pessoa. */
+  private loading = false;
   private running: Promise<SaveOutcome> | null = null;
   /** A gravação em curso é a de uma cópia que a pessoa pediu. */
   private copying = false;
@@ -122,8 +131,10 @@ export class DocumentSaver {
     this.pdf = pdf;
     // O pdf.js tipa os dois como `null`, o valor inicial deles.
     Object.assign(pdf.annotationStorage, {
-      onSetModified: () => this.touch(),
-      onResetModified: () => this.emptied(pdf),
+      onSetModified: () => {
+        if (!this.loading) this.touch();
+      },
+      onResetModified: () => this.settleIfUntouched(),
     });
   }
 
@@ -144,11 +155,42 @@ export class DocumentSaver {
     this.setUnsavedState(true);
   }
 
-  /** A última alteração foi desfeita: sem nada gravado, o documento voltou ao que era. */
-  private emptied(pdf: EditablePdf): void {
-    if (pdf.annotationStorage.size > 0 || this.originalWasWritten) return;
+  /** Algo foi desfeito: é uma alteração como as outras, ou a volta ao documento original. */
+  undone(): void {
+    this.touch();
+    this.settleIfUntouched();
+  }
+
+  /**
+   * Faz `work` sem que o que ele guarda no `annotationStorage` conte como alteração: são as
+   * anotações que o arquivo já tinha, carregadas para poder editá-las.
+   */
+  quietly(work: () => void): void {
+    this.loading = true;
+    try {
+      work();
+    } finally {
+      this.loading = false;
+      // O `annotationStorage` só avisa da primeira alteração desde a última limpeza, e a
+      // próxima ainda está por vir.
+      this.pdf?.annotationStorage.resetModified();
+    }
+  }
+
+  /** Sem alteração nenhuma e sem nada gravado, o documento voltou ao que era. */
+  private settleIfUntouched(): void {
+    if (this.hasChanges || this.originalWasWritten) return;
     this.originalIsBehind = false;
     this.setUnsavedState(false);
+  }
+
+  private get hasChanges(): boolean {
+    return this.pdf !== null && !this.host.untouched();
+  }
+
+  /** Se o documento está na tela diferente do arquivo que o Rust leu ao abri-lo. */
+  get differsFromFile(): boolean {
+    return this.hasChanges || this.originalWasWritten;
   }
 
   /**
@@ -185,6 +227,7 @@ export class DocumentSaver {
    * perda aceita pela pessoa.
    */
   async confirmClose(): Promise<boolean> {
+    await this.host.finishEditing();
     while (this.running) await this.running;
     if (!this.unsaved) return true;
     // A pergunta já está na tela, vinda de outro gesto: é ela que decide.
@@ -227,7 +270,9 @@ export class DocumentSaver {
   }
 
   private run(work: () => Promise<SaveOutcome>): Promise<SaveOutcome> {
-    const running = work().finally(() => {
+    // Sem nada a esperar, o arquivo é gerado já: o que se fizer daqui em diante é outra alteração.
+    const editing = this.host.finishEditing();
+    const running = (editing === null ? work() : editing.then(work)).finally(() => {
       // A gravação que esperava por esta já tomou o lugar dela.
       if (this.running === running) this.running = null;
       this.host.changed();
@@ -320,7 +365,7 @@ export class DocumentSaver {
 
   private async copy(): Promise<SaveOutcome> {
     // Sem alteração nenhuma, a cópia é a dos bytes que o Rust já tem.
-    const untouched = (this.pdf?.annotationStorage.size ?? 0) === 0 && !this.originalWasWritten;
+    const untouched = !this.differsFromFile;
     let written: { edited: Edited | null; result: SavedFile | null } | null;
     try {
       written = untouched
@@ -424,7 +469,8 @@ export class WindowCloser<View extends ClosableView> {
     private readonly activate: (view: View) => void,
   ) {}
 
-  async run(): Promise<void> {
+  /** `finish` é o que fecha: a janela, ou o app inteiro, para se atualizar. */
+  async run(finish = closeWindow): Promise<void> {
     // Antes de qualquer pergunta: é o que diz ao Rust que o webview está atendendo.
     await acknowledgeClose();
     if (this.closing) {
@@ -437,7 +483,9 @@ export class WindowCloser<View extends ClosableView> {
     const decided = new Map<View, number>();
     try {
       let again = true;
-      while (again) again = (await this.resolveUnsaved(decided)) && (await this.closeOrWait());
+      while (again) {
+        again = (await this.resolveUnsaved(decided)) && (await this.closeOrWait(finish));
+      }
     } catch (error) {
       toast("error", toFailure(error).message);
     } finally {
@@ -458,18 +506,18 @@ export class WindowCloser<View extends ClosableView> {
   }
 
   /**
-   * Fecha a janela. Devolve se é preciso tentar de novo: com algo sendo gravado, o Rust espera
-   * um pouco e diz como ficou, e nesse meio-tempo a pessoa pode ter alterado um documento.
+   * Fecha com `finish`. Devolve se é preciso tentar de novo: com algo sendo gravado, o Rust
+   * espera um pouco e diz como ficou, e nesse meio-tempo a pessoa pode ter alterado um documento.
    */
-  private async closeOrWait(): Promise<boolean> {
-    const outcome = await closeWindow(false);
+  private async closeOrWait(finish: typeof closeWindow): Promise<boolean> {
+    const outcome = await finish(false);
     if (outcome.state === "retry") return true;
     if (outcome.state !== "writing") return false;
     if (this.waiting && !this.insisted) return true;
     this.insisted = false;
     this.waiting?.end();
     const answer = await this.askAboutWriting(outcome.names);
-    if (answer === "interrupt") await closeWindow(true);
+    if (answer === "interrupt") await finish(true);
     if (answer !== "wait") return false;
     this.waiting = showProgress(
       `Gravando ${outcome.names.join(", ")}. A janela fecha quando terminar.`,

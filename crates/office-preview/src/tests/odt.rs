@@ -74,6 +74,24 @@ fn character_formatting_is_resolved() -> TestResult {
 }
 
 #[test]
+fn a_link_says_where_it_goes_when_its_text_does_not() -> TestResult {
+    let body = r##"
+        <text:p>Veja <text:a xlink:href="https://exemplo.gov.br/edital">o edital</text:a>.</text:p>
+        <text:p><text:a xlink:href="https://exemplo.gov.br/">exemplo.gov.br</text:a></text:p>
+        <text:p><text:a xlink:href="#clausula">cláusula 2</text:a></text:p>"##;
+    let preview = preview(&odt("", body, &[])?)?;
+    assert_eq!(
+        lines(&preview.blocks),
+        [
+            "Veja o edital <https://exemplo.gov.br/edital>.",
+            "exemplo.gov.br",
+            "cláusula 2"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn boxes_shapes_and_groups_show_their_text() -> TestResult {
     let body = "
         <text:p>âncora<draw:frame><draw:text-box><text:p>caixa</text:p></draw:text-box></draw:frame></text:p>

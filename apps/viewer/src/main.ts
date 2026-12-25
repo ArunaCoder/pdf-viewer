@@ -10,11 +10,13 @@ import { error as logError } from "@tauri-apps/plugin-log";
 
 import { byId } from "./dom";
 import { webviewIsRecentEnough } from "./requirements";
+import { followSidebarWidth } from "./sidebar-width";
 import { failedStartScreen, outdatedWebviewScreen } from "./startup-screen";
-import { applyTheme, storedTheme } from "./theme";
+import { adoptOldTheme, followTheme } from "./theme";
 import { toast } from "./ui";
 
-applyTheme(storedTheme());
+followTheme();
+followSidebarWidth();
 
 // Erro do webview vai para o mesmo arquivo de log do Rust, que é onde se investiga; e quem
 // usa fica sabendo que algo falhou, em vez de esperar por uma tela que não vai mudar.
@@ -39,7 +41,8 @@ function reportFailure(): void {
 const mount = byId("app");
 
 if (webviewIsRecentEnough()) {
-  import("./app")
+  adoptOldTheme()
+    .then(() => import("./app"))
     .then(({ App }) => new App(mount).start())
     .catch((error: unknown) => {
       void logError(`webview failed to start: ${String(error)}`);

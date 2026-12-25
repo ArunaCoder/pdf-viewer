@@ -14,9 +14,14 @@ use pdf_attachments::kind::{FileKind, OpenVerdict, Risk};
 use pdf_attachments::{Attachment, AttachmentId, AttachmentIndex, Integrity, Origin, Unreadable, UnreadableReason};
 use serde::Serialize;
 
-use crate::documents::{DocumentId, OpenDocument, Source};
+use crate::assembly::FileId;
+use crate::bookmarks::BookmarkList;
+use crate::documents::{DocumentId, Entry, OpenDocument, Source, display_name};
 use crate::error::IpcError;
-use crate::recent::RecentId;
+use crate::reading::ReadingView;
+use crate::recent::{RecentId, RecentItem};
+use crate::session::Tabs;
+use crate::settings::Settings;
 
 /// Um documento aberto, como a aba o mostra.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -24,11 +29,14 @@ use crate::recent::RecentId;
 pub struct DocumentInfo {
     pub id: DocumentId,
     pub name: String,
-    pub size: u64,
+    /// O tamanho em bytes; `None` enquanto o arquivo não foi lido.
+    pub size: Option<u64>,
     /// O caminho em disco, para exibir; `None` no documento que veio de um anexo.
     pub path: Option<String>,
     /// O documento de onde o anexo saiu.
     pub parent_id: Option<DocumentId>,
+    /// Como ele foi deixado da última vez, se há o que retomar.
+    pub view: Option<ReadingView>,
 }
 
 impl From<&OpenDocument> for DocumentInfo {
@@ -40,9 +48,26 @@ impl From<&OpenDocument> for DocumentInfo {
         Self {
             id: document.id,
             name: document.name.clone(),
-            size: document.size(),
+            size: Some(document.size()),
             path,
             parent_id,
+            view: None,
+        }
+    }
+}
+
+impl From<(DocumentId, Entry)> for DocumentInfo {
+    fn from((id, entry): (DocumentId, Entry)) -> Self {
+        match entry {
+            Entry::Open(document) => Self::from(document.as_ref()),
+            Entry::Waiting(path) => Self {
+                id,
+                name: display_name(&path),
+                size: None,
+                path: Some(path.display().to_string()),
+                parent_id: None,
+                view: None,
+            },
         }
     }
 }
@@ -71,6 +96,54 @@ pub struct Session {
     pub failed: Vec<OpenFailure>,
     /// Os nomes dos arquivos que ainda estão abrindo.
     pub opening: Vec<String>,
+    /// As preferências como estão agora; as que a página recebeu ao nascer podem ser de antes
+    /// de uma recarga.
+    pub settings: Settings,
+    /// As abas: as de antes da recarga ou, na partida, as da última vez.
+    pub tabs: Tabs,
+    /// Quantas abas ficaram de uma sessão que não terminou bem, para oferecer.
+    pub interrupted: usize,
+    /// Se este app tem como se atualizar; sem isso a página não mostra a opção.
+    pub updates: bool,
+}
+
+/// As abas que a pessoa aceitou reabrir.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Reopened {
+    pub documents: Vec<DocumentInfo>,
+    pub active: Option<DocumentId>,
+}
+
+/// Como está no disco o arquivo de um documento aberto.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum FileOnDisk {
+    /// Ele guarda o que o documento mostra.
+    Same,
+    /// Outro programa o gravou. `version` só serve para comparar uma mudança com outra.
+    Changed { version: String },
+    /// Ele sumiu, ou a unidade não responde.
+    Away,
+}
+
+/// O desfecho de reabrir a última aba fechada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ReopenedTab {
+    /// Ela voltou; `place` é o lugar que tinha na faixa.
+    Opened { document: DocumentInfo, place: usize },
+    /// O documento dela não abre mais.
+    Failed(OpenFailure),
+    /// Não há aba fechada de que o app se lembre.
+    Nothing,
+}
+
+/// Os marcadores que a pessoa pôs num documento.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DocumentBookmarks {
+    pub bookmarks: BookmarkList,
+    /// Se eles ficam guardados; se não, duram o que a aba durar.
+    pub kept: bool,
 }
 
 /// Onde o anexo está preso.
@@ -513,6 +586,7 @@ pub enum InlineDto {
     Note { index: usize },
     PageNumber,
     PageCount,
+    LinkTarget { address: String },
     Omitted { kind: OmissionDto },
 }
 
@@ -528,6 +602,7 @@ impl From<Inline> for InlineDto {
             Inline::Note(index) => Self::Note { index },
             Inline::PageNumber => Self::PageNumber,
             Inline::PageCount => Self::PageCount,
+            Inline::LinkTarget(address) => Self::LinkTarget { address },
             Inline::Omitted(omission) => Self::Omitted { kind: omission.into() },
         }
     }
@@ -698,6 +773,20 @@ pub struct RecentDto {
     pub folder: String,
 }
 
+impl From<RecentItem> for RecentDto {
+    fn from(RecentItem { id, entry }: RecentItem) -> Self {
+        Self {
+            id,
+            name: entry.name,
+            folder: entry
+                .path
+                .parent()
+                .map(|folder| folder.display().to_string())
+                .unwrap_or_default(),
+        }
+    }
+}
+
 /// Se o arquivo de um recente está onde estava.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -707,6 +796,15 @@ pub enum RecentStateDto {
     Missing,
     /// A unidade ou a rede está fora do ar; o arquivo pode voltar com ela.
     Unreachable,
+}
+
+/// As versões que a tela Sobre mostra.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AboutDto {
+    pub version: String,
+    /// A versão do `WebView2`; `None` se o sistema não a diz.
+    pub webview: Option<String>,
+    pub system: String,
 }
 
 /// Um documento gravado.
@@ -731,6 +829,40 @@ pub enum CloseOutcome {
     Writing {
         names: Vec<String>,
     },
+}
+
+/// Uma versão mais nova do app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UpdateDto {
+    pub version: String,
+    /// O que mudou nela, uma linha por item.
+    pub notes: Vec<String>,
+}
+
+/// O que é das abas abertas quando o app fecha para se atualizar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct TabsAfterUpdate {
+    /// Quantas voltam.
+    pub returning: usize,
+    /// Os documentos que não voltam, na ordem da tela.
+    pub lost: Vec<String>,
+}
+
+/// Um PDF que a pessoa escolheu para juntar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChosenFile {
+    pub id: FileId,
+    pub name: String,
+    /// Zero quando o arquivo não responde.
+    pub size: u64,
+}
+
+/// Um arquivo novo que se acabou de gravar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NewFileDto {
+    pub path: String,
+    /// Com que abri-lo numa aba.
+    pub id: FileId,
 }
 
 /// Um anexo gravado, com o que o usuário precisa saber dele.
@@ -760,20 +892,25 @@ pub struct SavedBatch {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
+    use std::path::PathBuf;
 
     use office_preview::{
         Align, Block, Cell, Footnote, FootnoteKind, Format, Image, ImageType, Inline, Marker, MarkerGap, Marks, Notes,
         Omission, PageRegion, PageScope, Paragraph, Preview, Role, Row, Table,
     };
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::{
-        AttachmentDto, AttachmentListing, CloseOutcome, DocumentInfo, DocumentPreviewDto, FootnoteKindDto,
-        IntegrityDto, KindDto, MarkDto, MarkerGapDto, OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto,
-        PageScopeDto, RecentDto, RecentStateDto, RiskDto, SavedAttachment, SavedBatch, SavedFile, Session,
-        UnreadableDto, UnreadableReasonDto,
+        AboutDto, AttachmentDto, AttachmentListing, ChosenFile, CloseOutcome, DocumentBookmarks, DocumentInfo,
+        DocumentPreviewDto, FileOnDisk, FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, NewFileDto,
+        OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto,
+        Reopened, ReopenedTab, RiskDto, SavedAttachment, SavedBatch, SavedFile, Session, TabsAfterUpdate,
+        UnreadableDto, UnreadableReasonDto, UpdateDto,
     };
+    use crate::documents::Entry;
     use crate::error::{IpcError, IpcErrorCode};
+    use crate::session::Tabs;
+    use crate::settings::Settings;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -786,14 +923,34 @@ mod tests {
         let info = DocumentInfo {
             id: 3,
             name: "a.pdf".to_owned(),
-            size: 10,
+            size: Some(10),
             path: None,
             parent_id: Some(1),
+            view: None,
         };
         assert_eq!(
             serde_json::to_value(&info)?,
-            json(r#"{"id":3,"name":"a.pdf","size":10,"path":null,"parentId":1}"#)?
+            json(r#"{"id":3,"name":"a.pdf","size":10,"path":null,"parentId":1,"view":null}"#)?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_waiting_document_has_a_name_and_a_place() {
+        let path = PathBuf::from("pasta/a.pdf");
+        let info = DocumentInfo::from((3, Entry::Waiting(path)));
+        assert_eq!((info.id, info.name.as_str(), info.size), (3, "a.pdf", None));
+        assert_eq!(info.path.as_deref(), Some("pasta/a.pdf"));
+    }
+
+    #[test]
+    fn document_bookmarks_wire_form() -> TestResult {
+        let wire = json!({ "bookmarks": [{ "page": 2, "name": "Prazo" }], "kept": true });
+        let found = DocumentBookmarks {
+            bookmarks: serde_json::from_value(json!([{ "page": 2, "name": "Prazo" }]))?,
+            kept: true,
+        };
+        assert_eq!(serde_json::to_value(found)?, wire);
         Ok(())
     }
 
@@ -863,6 +1020,25 @@ mod tests {
     }
 
     #[test]
+    fn assembly_wire_forms() -> TestResult {
+        let chosen = ChosenFile {
+            id: 3,
+            name: "a.pdf".to_owned(),
+            size: 9,
+        };
+        assert_eq!(
+            serde_json::to_value(&chosen)?,
+            json(r#"{"id":3,"name":"a.pdf","size":9}"#)?
+        );
+        let new = NewFileDto {
+            path: "C:\\a.pdf".to_owned(),
+            id: 4,
+        };
+        assert_eq!(serde_json::to_value(&new)?, json(r#"{"path":"C:\\a.pdf","id":4}"#)?);
+        Ok(())
+    }
+
+    #[test]
     fn saved_file_wire_form() -> TestResult {
         let saved = SavedFile {
             path: "C:\\a.pdf".to_owned(),
@@ -888,6 +1064,32 @@ mod tests {
         ] {
             assert_eq!(serde_json::to_value(&outcome)?, json(expected)?);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn update_wire_form() -> TestResult {
+        let update = UpdateDto {
+            version: "0.2.0".to_owned(),
+            notes: vec!["Novo".to_owned()],
+        };
+        assert_eq!(
+            serde_json::to_value(&update)?,
+            json(r#"{"version":"0.2.0","notes":["Novo"]}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tabs_after_update_wire_form() -> TestResult {
+        let tabs = TabsAfterUpdate {
+            returning: 2,
+            lost: vec!["anexo.pdf".to_owned()],
+        };
+        assert_eq!(
+            serde_json::to_value(&tabs)?,
+            json(r#"{"returning":2,"lost":["anexo.pdf"]}"#)?
+        );
         Ok(())
     }
 
@@ -975,10 +1177,78 @@ mod tests {
             documents: Vec::new(),
             failed: Vec::new(),
             opening: vec!["a.pdf".to_owned()],
+            settings: Settings::default(),
+            tabs: Tabs {
+                order: vec![2, 1],
+                active: Some(1),
+            },
+            interrupted: 3,
+            updates: false,
         };
+        let settings = serde_json::to_string(&session.settings)?;
         assert_eq!(
             serde_json::to_value(&session)?,
-            json(r#"{"documents":[],"failed":[],"opening":["a.pdf"]}"#)?
+            json(&format!(
+                r#"{{"documents":[],"failed":[],"opening":["a.pdf"],"settings":{settings},
+                    "tabs":{{"order":[2,1],"active":1}},"interrupted":3,"updates":false}}"#
+            ))?
+        );
+        assert_eq!(
+            serde_json::to_value(Reopened::default())?,
+            json(r#"{"documents":[],"active":null}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_file_on_disk_wire_form() -> TestResult {
+        assert_eq!(serde_json::to_value(FileOnDisk::Same)?, json(r#"{"state":"same"}"#)?);
+        assert_eq!(serde_json::to_value(FileOnDisk::Away)?, json(r#"{"state":"away"}"#)?);
+        let changed = FileOnDisk::Changed {
+            version: "12-34".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(changed)?,
+            json(r#"{"state":"changed","version":"12-34"}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_reopened_tab_wire_form() -> TestResult {
+        let document = DocumentInfo::from((4, Entry::Waiting(PathBuf::from("a.pdf"))));
+        assert_eq!(
+            serde_json::to_value(ReopenedTab::Opened { document, place: 2 })?,
+            json(
+                r#"{"state":"opened","place":2,"document":
+                    {"id":4,"name":"a.pdf","size":null,"path":"a.pdf","parentId":null,"view":null}}"#
+            )?
+        );
+        let failed = ReopenedTab::Failed(OpenFailure {
+            name: "a.pdf".to_owned(),
+            error: IpcError::new(IpcErrorCode::FileNotFound, "gone"),
+        });
+        assert_eq!(
+            serde_json::to_value(failed)?,
+            json(r#"{"state":"failed","name":"a.pdf","error":{"code":"file_not_found","message":"gone"}}"#)?
+        );
+        assert_eq!(
+            serde_json::to_value(ReopenedTab::Nothing)?,
+            json(r#"{"state":"nothing"}"#)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_about_screen_wire_form() -> TestResult {
+        let about = AboutDto {
+            version: "0.1.0".to_owned(),
+            webview: None,
+            system: "Windows 11".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(&about)?,
+            json(r#"{"version":"0.1.0","webview":null,"system":"Windows 11"}"#)?
         );
         Ok(())
     }
@@ -1033,6 +1303,7 @@ mod tests {
                         Inline::Break,
                         Inline::Image(0),
                         Inline::Note(0),
+                        Inline::LinkTarget("https://a.br".to_owned()),
                         Inline::Omitted(Omission::Equation),
                     ],
                 ),
@@ -1072,7 +1343,8 @@ mod tests {
                 "blocks":[
                     {"type":"paragraph","role":{"kind":"heading","level":2},"marker":{"kind":"unknown"},"align":"center",
                      "inlines":[{"type":"text","text":"a","marks":["bold","italic"]},{"type":"break"},{"type":"image","index":0},
-                                {"type":"note","index":0},{"type":"omitted","kind":"equation"}]},
+                                {"type":"note","index":0},{"type":"link_target","address":"https://a.br"},
+                                {"type":"omitted","kind":"equation"}]},
                     {"type":"table","rows":[{"cells":[{"colSpan":2,"rowSpan":1,"blocks":[
                         {"type":"paragraph","role":{"kind":"list_item","level":1},
                          "marker":{"kind":"label","text":"1.","gap":"tab"},"align":"center","inlines":[]}]}]}]},

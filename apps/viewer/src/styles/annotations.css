@@ -1,0 +1,194 @@
+/* ── Barra de anotação ───────────────────────────────────────────────────── */
+
+/* A altura é a mesma em todas as ferramentas: a página não pula quando se troca de uma para
+ * outra. */
+.annotation-bar {
+  grid-row: 2;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+  container-type: inline-size;
+}
+
+.annotation-bar[aria-busy="true"] ~ .viewer-area {
+  cursor: progress;
+}
+
+.annotation-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  column-gap: var(--space-4);
+  height: 48px;
+  padding: 0 var(--space-3);
+}
+
+.annotation-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.annotation-style {
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.annotation-hint {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Sem lugar para os nomes, ficam os ícones; o nome continua na dica e no leitor de tela. */
+@container (max-width: 1160px) {
+  .annotation-tool span {
+    display: none;
+  }
+
+  .annotation-tool {
+    padding-inline: var(--space-2);
+  }
+}
+
+/* A cor e as medidas descem para a linha de baixo, que existe em todas as ferramentas. */
+@container (max-width: 820px) {
+  .annotation-row {
+    grid-template-columns: auto 1fr;
+    grid-template-rows: 44px 44px;
+    height: auto;
+    padding-bottom: var(--space-1);
+  }
+
+  .annotation-style {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .annotation-end {
+    justify-self: end;
+  }
+}
+
+.swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch,
+.swatch-other {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid var(--surface-1);
+  border-radius: var(--radius-pill);
+  outline: 1px solid var(--control-border);
+  cursor: pointer;
+}
+
+.swatch {
+  background: var(--swatch);
+}
+
+/* A cor que não está na paleta: a do sistema, com o arco-íris de quem abre um seletor. */
+.swatch-other {
+  overflow: hidden;
+  appearance: none;
+  background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red);
+}
+
+.swatch-other::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.swatch-other::-webkit-color-swatch {
+  border: 0;
+  opacity: 0;
+}
+
+.swatch-other.active::-webkit-color-swatch {
+  opacity: 1;
+}
+
+.swatch[aria-pressed="true"],
+.swatch-other.active {
+  outline: 2px solid var(--accent-ring);
+}
+
+.swatch:focus-visible,
+.swatch-other:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  width: 108px;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.slider input {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 2px 0 0;
+  accent-color: var(--accent-ring);
+}
+
+.slider-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-swatch {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  background: var(--swatch);
+}
+
+.comment-field {
+  height: auto;
+  min-height: 120px;
+  padding-block: var(--space-2);
+  resize: vertical;
+  line-height: 1.5;
+}
+
+/* ── As anotações na página ──────────────────────────────────────────────── */
+
+/* A barra de anotação já tem a cor e o apagar do que está selecionado, e o menu também. */
+.viewer-container .annotationEditorLayer .editToolbar {
+  display: none;
+}
+
+/* Cada ferramenta passa por cima das anotações dos outros tipos: risca-se sobre um realce e
+ * escreve-se sobre uma imagem, e quem seleciona qualquer uma é a ferramenta Selecionar. O
+ * pdf.js deixa na camada a classe da ferramenta anterior quando passa a ela ou à leitura. */
+.annotationEditorLayer:not(.commentEditing, .nonEditing) {
+  &.inkEditing
+    :is(.freeTextEditor, .stampEditor, .inkEditor, .highlightEditor, .highlightEditor .internal),
+  &.freetextEditing :is(.stampEditor, .inkEditor, .highlightEditor, .highlightEditor .internal),
+  &.highlightEditing :is(.freeTextEditor, .stampEditor, .inkEditor) {
+    pointer-events: none;
+  }
+}
+
+.annotationEditorLayer.commentEditing {
+  cursor: default;
+}
+
+/* O contorno do que está selecionado fica sobre o papel, que é claro nos dois temas. */
+:root {
+  --color-blue-60: var(--violet-600);
+  --color-gray-60: var(--violet-400);
+}

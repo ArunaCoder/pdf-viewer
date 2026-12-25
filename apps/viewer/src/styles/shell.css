@@ -32,8 +32,8 @@
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 8px;
   background: var(--gradient-brand);
   color: var(--text-on-accent);
@@ -57,6 +57,8 @@
 
 .topbar > .btn {
   flex: none;
+  width: var(--bar-control);
+  height: var(--bar-control);
 }
 
 /* ── Painéis fechados ────────────────────────────────────────────────────── */
@@ -83,7 +85,7 @@
   align-items: flex-end;
   gap: 4px;
   height: 100%;
-  padding-top: 7px;
+  padding-top: 5px;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
@@ -94,16 +96,52 @@
   display: none;
 }
 
+/* A borda esmaecida diz que há mais abas daquele lado; a que é trazida à vista para antes
+ * dela. */
+.tabs.crowded {
+  --fade: 28px;
+  scroll-padding-inline: var(--fade);
+}
+
+.tabs.more-before {
+  --fade-before: var(--fade);
+}
+
+.tabs.more-after {
+  --fade-after: var(--fade);
+}
+
+.tabs.more-before,
+.tabs.more-after {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-before, 0px),
+    black calc(100% - var(--fade-after, 0px)),
+    transparent
+  );
+}
+
+/* Na altura das abas, que descem da borda de cima. */
+.tab-list,
+.tab-new,
+.tab-recent {
+  margin-top: 4px;
+}
+
 .tab {
+  /* O lugar do botão de fechar existe em toda aba, e ela não muda de largura quando ele aparece:
+   * enquanto não aparece, é o nome que o usa. */
+  --close-space: 20px;
   position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
+  /* Encolhe até o mínimo do nome, em `.tab-name`. */
   flex: 0 1 auto;
-  min-width: 120px;
   max-width: 220px;
   height: 100%;
-  padding: 0 6px 0 12px;
+  padding: 0 12px;
   border-radius: 10px 10px 0 0;
   color: var(--text-3);
   cursor: pointer;
@@ -124,6 +162,7 @@
 }
 
 .tab.active {
+  padding-right: calc(12px + var(--close-space));
   background: var(--surface-1);
   color: var(--text-1);
   box-shadow: 0 -1px 0 0 var(--border) inset;
@@ -144,17 +183,53 @@
   color: var(--accent-text);
 }
 
+/* O que está escrito é o que coube (`tab-names.ts`). O nome inteiro, invisível, diz quanto a aba
+ * pede e o mínimo a que ela encolhe: o que deixa um nome longo ainda reconhecível, e nada além
+ * do nome curto. */
 .tab-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  --reserved: var(--close-space);
+  flex: 1 1 auto;
+  display: grid;
   font-size: var(--text-sm);
   font-weight: 600;
 }
 
+.tab.active .tab-name {
+  --reserved: 0px;
+}
+
+.tab-name::before,
+.tab-name::after {
+  content: attr(data-name);
+  grid-area: 1 / 1;
+  height: 0;
+  padding-right: var(--reserved);
+  overflow: clip;
+  visibility: hidden;
+}
+
+.tab-name::before {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tab-name::after {
+  width: max-content;
+  min-width: calc(54px + var(--reserved));
+  max-width: calc(104px + var(--reserved));
+  white-space: pre;
+}
+
+.tab-label {
+  grid-area: 1 / 1;
+  width: 0;
+  min-width: 100%;
+  overflow: hidden;
+  white-space: pre;
+}
+
 .tab-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -163,15 +238,47 @@
 }
 
 .tab-close {
-  opacity: 0;
+  position: absolute;
+  right: 4px;
+  visibility: hidden;
 }
 
 .tab:hover .tab-close,
 .tab:focus-within .tab-close,
 .tab.active .tab-close {
-  opacity: 1;
+  visibility: visible;
 }
 
-.tab-new {
-  margin-top: 6px;
+/* Por cima do fim do nome, que esmaece e não sai do lugar: o texto que se mexe debaixo do mouse
+ * faz errar o clique. */
+.tab:not(.active):hover .tab-label,
+.tab:not(.active):focus-within .tab-label {
+  mask-image: linear-gradient(
+    to left,
+    transparent var(--close-space),
+    black calc(var(--close-space) + 14px)
+  );
+}
+
+.tab:not(.active):hover .tab-dot,
+.tab:not(.active):focus-within .tab-dot {
+  visibility: hidden;
+}
+
+/* ── Uma aba mudando de lugar ────────────────────────────────────────────── */
+
+.tabs.reordering {
+  cursor: grabbing;
+}
+
+.tabs.reordering .tab {
+  cursor: inherit;
+  transition: translate var(--dur-med) var(--ease-out);
+}
+
+.tabs.reordering .tab.dragging {
+  z-index: 1;
+  background: var(--surface-active);
+  color: var(--text-1);
+  transition: none;
 }

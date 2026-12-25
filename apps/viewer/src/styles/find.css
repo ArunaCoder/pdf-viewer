@@ -1,0 +1,91 @@
+/* ── Ocorrências da busca ────────────────────────────────────────────────── */
+
+.find-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.find-summary {
+  flex: none;
+  padding: 0 var(--space-2) var(--space-2);
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.find-summary:empty {
+  display: none;
+}
+
+.find-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+}
+
+.find-rows {
+  position: relative;
+}
+
+/* A altura é a que `find-panel.ts` usa para saber quais linhas estão à vista. */
+.find-result {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  height: 52px;
+  padding: 7px var(--space-2);
+  border-radius: var(--radius-xs);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: 19px;
+  cursor: pointer;
+}
+
+.find-result:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.find-result[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--text-1);
+}
+
+.find-list:focus-visible .find-result.active {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: -2px;
+}
+
+.find-excerpt {
+  flex: 1;
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.find-excerpt > mark {
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.find-page {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

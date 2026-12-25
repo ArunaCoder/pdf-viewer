@@ -2,6 +2,7 @@
 // antes de seguir um link ou um item do sumário.
 
 import { NavigationHistory, type ReadingPosition } from "./navigation-history";
+import type { PagePoint } from "./page-point";
 import { type EventBus, type PDFLinkService, type PDFViewer, viewerLib } from "./pdfjs";
 
 interface ViewerLocation {
@@ -65,6 +66,12 @@ export class Navigation {
     return this.history.canGoForward;
   }
 
+  /** Toma o lugar de `other`, do mesmo documento: dá para voltar aos pontos dela. */
+  continueFrom(other: Navigation): void {
+    this.history.continueFrom(other.history);
+    this.changed();
+  }
+
   /** Chamado antes de um salto, para dar para voltar ao ponto de leitura atual. */
   leave(): void {
     this.arriving = null;
@@ -72,6 +79,16 @@ export class Navigation {
     if (!here) return;
     this.history.leave(here);
     this.changed();
+  }
+
+  /** Salta para um ponto da página, em pontos do PDF, com volta para onde se está. */
+  jump(pageNumber: number, { left, top }: { left: number; top: number }): void {
+    this.leave();
+    this.viewer.scrollPageIntoView({
+      pageNumber,
+      destArray: [null, { name: "XYZ" }, left, top, null],
+      allowNegativeOffset: true,
+    });
   }
 
   back(): void {
@@ -99,6 +116,23 @@ export class Navigation {
     text.focus({ preventScroll: true });
   }
 
+  /** Mostra `position` sem guardar o ponto de que se sai; sem `top`, o alto da página. */
+  show(position: PagePoint): void {
+    this.viewer.scrollPageIntoView({
+      // O arquivo pode ter encolhido desde então.
+      pageNumber: Math.min(position.page, this.viewer.pagesCount),
+      destArray: [null, { name: "XYZ" }, position.left, position.top, null],
+      allowNegativeOffset: true,
+    });
+  }
+
+  /** O ponto de leitura, como o pdf.js o contou da última vez. */
+  get place(): Omit<ReadingPosition, "scale"> | null {
+    if (!this.location) return null;
+    const { pageNumber, left, top } = this.location;
+    return { page: pageNumber, left, top };
+  }
+
   private travel(step: (here: ReadingPosition) => ReadingPosition | null): void {
     const here = this.position();
     if (!here) return;
@@ -106,11 +140,7 @@ export class Navigation {
     this.arriving = null;
     if (target) {
       if (target.scale !== here.scale) this.viewer.currentScaleValue = target.scale;
-      this.viewer.scrollPageIntoView({
-        pageNumber: target.page,
-        destArray: [null, { name: "XYZ" }, target.left, target.top, null],
-        allowNegativeOffset: true,
-      });
+      this.show(target);
     }
     this.changed();
   }
@@ -119,8 +149,7 @@ export class Navigation {
     // A rolagem só chega ao pdf.js no quadro seguinte; sem isto, dois saltos seguidos leriam
     // o ponto de antes do primeiro.
     this.viewer.update();
-    if (!this.location) return null;
-    const { pageNumber, left, top } = this.location;
-    return { page: pageNumber, left, top, scale: String(this.viewer.currentScaleValue) };
+    const { place } = this;
+    return place && { ...place, scale: String(this.viewer.currentScaleValue) };
   }
 }

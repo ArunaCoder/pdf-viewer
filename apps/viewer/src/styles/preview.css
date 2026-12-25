@@ -166,6 +166,13 @@
   color: inherit;
 }
 
+/* O endereço que o documento guarda no link e não escreve. */
+.doc-link-target {
+  color: var(--paper-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
 /* O que falta no texto: fica no lugar, sem se confundir com o que o autor escreveu. */
 .doc-place,
 .doc-marker.unknown {
@@ -392,6 +399,31 @@
   overflow-y: auto;
   border-left: 1px solid var(--border);
   background: var(--surface-1);
+}
+
+.preview-facts > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -4px;
+  border-radius: var(--radius-xs);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  list-style: none;
+  cursor: pointer;
+}
+
+.preview-facts > summary > .icon {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.preview-facts[open] > summary > .icon {
+  transform: rotate(90deg);
+}
+
+.preview-facts[open] > summary {
+  margin-bottom: var(--space-3);
 }
 
 .integrity {

@@ -8,15 +8,49 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type { IpcErrorCode } from "./ipc-error-codes.generated";
+import type { ScrollModeName, Settings, SettingsChange, SpreadModeName } from "./settings";
+import type { SavedTabs } from "./tab-order";
 
 export type { IpcErrorCode };
 
 export interface DocumentInfo {
   id: number;
   name: string;
-  size: number;
+  /** Em bytes; `null` enquanto o Rust não leu o arquivo, que é quando alguém escolhe a aba. */
+  size: number | null;
   path: string | null;
   parentId: number | null;
+  /** Como ele foi deixado da última vez, se há o que retomar. */
+  view: ReadingView | null;
+}
+
+/** O ponto de leitura e o modo de exibição de um documento. */
+export interface ReadingView {
+  page: number;
+  /** O canto visível da página, em pontos do PDF. */
+  left: number;
+  top: number;
+  /** Um ajuste (`page-width`) ou uma escala (`1.25`). */
+  zoom: string;
+  rotation: number;
+  scrollMode: ScrollModeName;
+  spreadMode: SpreadModeName;
+  sidebar: boolean;
+  /** Se o painel de anexos estava aberto. */
+  drawer: boolean;
+}
+
+/** Uma página que a pessoa marcou, com o nome que lhe deu. */
+export interface Bookmark {
+  page: number;
+  name: string;
+}
+
+export interface DocumentBookmarks {
+  /** Na ordem das páginas. */
+  bookmarks: Bookmark[];
+  /** Se eles ficam guardados; se não, duram o que a aba durar. */
+  kept: boolean;
 }
 
 export interface IpcErrorPayload {
@@ -43,6 +77,45 @@ export interface Session {
   failed: OpenFailure[];
   /** Os nomes dos arquivos que ainda estão abrindo. */
   opening: string[];
+  settings: Settings;
+  /** As abas de antes da recarga ou, na partida, as da última vez. */
+  tabs: SavedTabs;
+  /** Quantas abas ficaram de uma sessão que não terminou bem, para oferecer. */
+  interrupted: number;
+  /** Se este app tem como se atualizar. */
+  updates: boolean;
+}
+
+/** As abas que a pessoa aceitou reabrir. */
+export interface Reopened {
+  documents: DocumentInfo[];
+  active: number | null;
+}
+
+/** Como estava a aba que a pessoa fechou: o lugar dela na faixa e o ponto da leitura. */
+export interface LeftTab {
+  place: number;
+  view: ReadingView | null;
+}
+
+/** Como está no disco o arquivo de um documento aberto. `version` só serve para comparar uma
+ * mudança com outra. */
+export type FileOnDisk =
+  | { state: "same" }
+  | { state: "changed"; version: string }
+  | { state: "away" };
+
+/** O que deu o pedido de reabrir a última aba fechada. */
+export type ReopenedTab =
+  | { state: "opened"; document: DocumentInfo; place: number }
+  | ({ state: "failed" } & OpenFailure)
+  | { state: "nothing" };
+
+/** As versões que a tela Sobre mostra. */
+export interface AboutInfo {
+  version: string;
+  webview: string | null;
+  system: string;
 }
 
 export type Origin = { kind: "document" } | { kind: "page"; number: number };
@@ -191,6 +264,8 @@ export type DocumentInline =
   | { type: "note"; index: number }
   | { type: "page_number" }
   | { type: "page_count" }
+  /** Aonde leva o link que acabou aqui, quando o texto dele não diz. */
+  | { type: "link_target"; address: string }
   | { type: "omitted"; kind: DocumentOmission };
 
 export interface DocumentCell {
@@ -220,6 +295,23 @@ export interface SavedFile {
   path: string;
   /** Se é o arquivo de onde o documento veio, por mais que o caminho se escreva diferente. */
   original: boolean;
+}
+
+/** Um PDF que a pessoa escolheu para juntar a outros. */
+export interface ChosenFile {
+  id: number;
+  name: string;
+  size: number;
+}
+
+/** De onde saíram páginas de um arquivo novo. */
+export type PageOrigin = { kind: "document" | "file"; id: number };
+
+/** O arquivo novo, já gravado. */
+export interface NewFile {
+  path: string;
+  /** Com que `openNewFile` o abre. */
+  id: number;
 }
 
 export interface SavedAttachment {
@@ -289,14 +381,22 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
-/** Uma chamada cujo corpo são os bytes do documento, com o id dele no cabeçalho. */
-async function sendDocument<T>(command: string, documentId: number, bytes: Uint8Array): Promise<T> {
+/** Uma chamada cujo corpo são os bytes de um PDF; o que se diz sobre ele vai nos cabeçalhos. */
+async function sendPdf<T>(
+  command: string,
+  bytes: Uint8Array,
+  headers: Record<string, string>,
+): Promise<T> {
   try {
-    return await invoke<T>(command, bytes, { headers: { "document-id": String(documentId) } });
+    return await invoke<T>(command, bytes, { headers });
   } catch (error) {
     throw toFailure(error);
   }
 }
+
+/** Manda os bytes de um documento aberto. */
+const sendDocument = <T>(command: string, documentId: number, bytes: Uint8Array): Promise<T> =>
+  sendPdf(command, bytes, { "document-id": String(documentId) });
 
 /** O texto em português para o código. */
 export function errorMessage(code: IpcErrorCode): string {
@@ -324,19 +424,21 @@ export function errorMessage(code: IpcErrorCode): string {
     case "not_a_pdf":
       return "O arquivo não é um PDF, apesar do nome. Confira se o download terminou ou peça o arquivo de novo.";
     case "document_too_large":
-      return "O PDF passa do limite de 1 GB do visualizador.";
+      return "O PDF tem mais de 1 GB, que é o limite do Violeta.";
+    case "too_much_open":
+      return "Os PDFs abertos já ocupam quase todos os 2 GB que o Violeta usa. Feche algum e tente de novo.";
     case "password_required":
       return "O PDF é protegido por senha.";
     case "wrong_password":
       return "A senha está incorreta.";
     case "unsupported_encryption":
-      return "Este PDF usa um tipo de proteção que o visualizador ainda não lê.";
+      return "Este PDF usa um tipo de proteção que o Violeta ainda não lê.";
     case "malformed_pdf":
       return "A estrutura do PDF está danificada; os anexos não puderam ser lidos.";
     case "attachment_too_large":
       return "O anexo é grande demais para esta operação.";
     case "attachment_undecodable":
-      return "O conteúdo do anexo está corrompido ou usa uma compressão não suportada.";
+      return "O conteúdo do anexo está danificado ou usa uma compressão que o Violeta não lê.";
     case "unsupported_document":
       return "O conteúdo do anexo não é um documento .docx ou .odt, apesar do nome.";
     case "protected_document":
@@ -344,13 +446,13 @@ export function errorMessage(code: IpcErrorCode): string {
     case "malformed_document":
       return "A estrutura do documento está danificada; não foi possível pré-visualizá-lo.";
     case "blocked_executable":
-      return "Este tipo de arquivo pode executar código ou trazer programas, e o visualizador não o abre. Salve-o e verifique-o com o antivírus antes de usar.";
+      return "Este tipo de arquivo pode executar código ou trazer programas, e o Violeta não o abre. Salve-o e verifique-o com o antivírus antes de usar.";
     case "confirmation_required":
       return "Este tipo de arquivo só é aberto depois da sua confirmação.";
     case "download_mark_failed":
       return "O arquivo não pôde ser marcado como vindo da internet, e sem isso o Windows não avisaria dos riscos. Salve-o e verifique-o antes de abrir.";
     case "unsupported_link":
-      return "Este tipo de link não é aberto fora do visualizador, por segurança.";
+      return "Por segurança, o Violeta não abre este tipo de link.";
     case "not_on_disk":
       return "Este documento veio de um anexo e não está em nenhuma pasta. Salve uma cópia primeiro.";
     case "file_changed":
@@ -361,10 +463,22 @@ export function errorMessage(code: IpcErrorCode): string {
       return "O arquivo é somente leitura.";
     case "edit_mismatch":
       return "As alterações não correspondem ao documento que foi aberto; nada foi gravado.";
+    case "unsupported_image":
+      return "Este arquivo não é uma imagem que dá para pôr na página. Use PNG, JPEG, WebP, GIF ou BMP.";
+    case "image_too_large":
+      return "A imagem é grande demais. Use uma de até 25 MB e 64 megapixels.";
+    case "overwrites_source":
+      return "O arquivo novo não pode tomar o lugar de um PDF que está em uso aqui. Escolha outro nome ou outra pasta.";
     case "unknown_recent":
       return "Este item não está mais na lista de recentes.";
+    case "update_check_failed":
+      return "Não foi possível procurar a atualização. Confira a conexão com a internet e tente de novo.";
+    case "update_download_failed":
+      return "A atualização não chegou inteira ou não passou na conferência, e nada mudou no Violeta. Confira a conexão e tente de novo.";
+    case "update_install_failed":
+      return "A atualização não pôde ser instalada, e o Violeta continua como estava. Tente de novo mais tarde.";
     case "internal":
-      return "Ocorreu um erro interno no visualizador. Tente de novo; se continuar, feche e abra o programa.";
+      return "Algo falhou no Violeta. Tente de novo; se continuar, feche-o e abra de novo.";
     default:
       return unhandled(code);
   }
@@ -380,6 +494,19 @@ function unhandled(code: never): string {
 export const pickDocuments = (): Promise<void> => call("pick_documents");
 
 export const startSession = (): Promise<Session> => call("start_session");
+
+export const updateSettings = (changes: SettingsChange): Promise<void> =>
+  call("update_settings", { changes });
+
+/** Abre a tela do Windows em que se escolhe o leitor padrão de PDF. */
+export const openDefaultApps = (): Promise<void> => call("open_default_apps");
+
+export const about = (): Promise<AboutInfo> => call("about");
+
+/** O fim do log, já sem nomes nem caminhos de arquivo. */
+export const recentLog = (): Promise<string> => call("recent_log");
+
+export const showLogFolder = (): Promise<void> => call("show_log_folder");
 
 export const recentDocuments = (): Promise<RecentEntry[]> => call("recent_documents");
 
@@ -397,9 +524,56 @@ export const clearRecent = (): Promise<void> => call("clear_recent");
 export const documentBytes = (documentId: number): Promise<ArrayBuffer> =>
   call("document_bytes", { documentId });
 
-/** Fecha o documento. `seen` é quantas vezes ele já foi recebido: com outra a caminho, ele fica. */
-export const closeDocument = (documentId: number, seen: number): Promise<void> =>
-  call("close_document", { documentId, seen });
+/** O documento apareceu, ou a tela disse por que não: ele não travou o app. */
+export const documentShown = (documentId: number): Promise<void> =>
+  call("document_shown", { documentId });
+
+export const rememberView = (documentId: number, view: ReadingView): Promise<void> =>
+  call("remember_view", { documentId, view });
+
+export const setTabs = (tabs: SavedTabs): Promise<void> => call("set_tabs", { tabs });
+
+/** Reabre as abas de uma sessão que não terminou bem, ou as esquece. */
+export const restoreTabs = (accepted: boolean): Promise<Reopened> =>
+  call("restore_tabs", { accepted });
+
+/** Fecha o documento. `seen` é quantas vezes ele já foi recebido: com outra a caminho, ele fica.
+ * `tab` é a aba que a pessoa fechou, e que pode querer de volta. */
+export const closeDocument = (
+  documentId: number,
+  seen: number,
+  tab: LeftTab | null,
+): Promise<void> => call("close_document", { documentId, seen, tab });
+
+export const reopenClosedTab = (): Promise<ReopenedTab> => call("reopen_closed_tab");
+
+/** Se outro programa mudou o arquivo do documento; `known` é a mudança que já se conhece. */
+export const fileOnDisk = (documentId: number, known: string | null): Promise<FileOnDisk> =>
+  call("file_on_disk", { documentId, known });
+
+/** O arquivo do documento como ele está agora, em outro documento; `null` se não mudou. */
+export const reloadDocument = (documentId: number): Promise<DocumentInfo | null> =>
+  call("reload_document", { documentId });
+
+/** A imagem que a pessoa escolheu no seletor, já conferida; `null` se ela desistiu. */
+export async function pickImage(): Promise<ArrayBuffer | null> {
+  const bytes = await call<ArrayBuffer>("pick_image");
+  return bytes.byteLength > 0 ? bytes : null;
+}
+
+/** Os marcadores que a pessoa pôs no documento. */
+export const listBookmarks = (documentId: number): Promise<DocumentBookmarks> =>
+  call("list_bookmarks", { documentId });
+
+/** Troca os marcadores do documento; `false` se eles só duram o que a aba durar. */
+export const setBookmarks = (
+  documentId: number,
+  bookmarks: readonly Bookmark[],
+): Promise<boolean> => call("set_bookmarks", { documentId, bookmarks });
+
+/** Quantos marcadores se perdem com o recente `recentId` ou, sem ele, com o histórico inteiro. */
+export const countBookmarks = (recentId: number | null): Promise<number> =>
+  call("count_bookmarks", { recentId });
 
 export const saveDocumentCopy = (documentId: number): Promise<SavedFile | null> =>
   call("save_document_copy", { documentId });
@@ -411,6 +585,10 @@ export const saveDocument = (documentId: number, bytes: Uint8Array): Promise<Sav
 /** Grava o documento alterado onde a pessoa escolher; `null` se ela desistir. */
 export const saveEditedCopy = (documentId: number, bytes: Uint8Array): Promise<SavedFile | null> =>
   sendDocument("save_edited_copy", documentId, bytes);
+
+/** Grava o texto do documento onde a pessoa escolher, e devolve onde; `null` se ela desistir. */
+export const exportText = (documentId: number, bytes: Uint8Array): Promise<string | null> =>
+  sendDocument("export_text", documentId, bytes);
 
 export const setUnsaved = (documentId: number, unsaved: boolean): Promise<void> =>
   call("set_unsaved", { documentId, unsaved });
@@ -433,10 +611,39 @@ export type CloseOutcome =
 export const closeWindow = (interrupt: boolean): Promise<CloseOutcome> =>
   call("close_window", { interrupt });
 
+/** Uma versão mais nova do app, com o que mudou nela, uma linha por item. */
+export interface UpdateInfo {
+  version: string;
+  notes: string[];
+}
+
+/** Procura uma versão nova; `automatic` é a procura que ninguém pediu. */
+export const checkUpdate = (automatic: boolean): Promise<UpdateInfo | null> =>
+  call("check_update", { automatic });
+
+/** O que é das abas abertas quando o app fecha para se atualizar. */
+export interface TabsAfterUpdate {
+  /** Quantas voltam. */
+  returning: number;
+  /** Os nomes dos documentos que não voltam. */
+  lost: string[];
+}
+
+export const tabsAfterUpdate = (): Promise<TabsAfterUpdate> => call("tabs_after_update");
+
+/** Baixa e confere a versão encontrada. */
+export const downloadUpdate = (): Promise<void> => call("download_update");
+
+/** Fecha o app para instalar a versão baixada, nas condições de `closeWindow`. */
+export const installUpdate = (interrupt: boolean): Promise<CloseOutcome> =>
+  call("install_update", { interrupt });
+
 export const showInFolder = (documentId: number): Promise<void> =>
   call("show_in_folder", { documentId });
 
-export const openExternalLink = (url: string): Promise<void> => call("open_external_link", { url });
+/** Pergunta à pessoa e abre `url`; `label` é o que o link diz na página. */
+export const openExternalLink = (url: string, label: string): Promise<void> =>
+  call("open_external_link", { url, label });
 
 export const listAttachments = (
   documentId: number,
@@ -464,11 +671,16 @@ export const saveAttachment = (
   attachmentId: number,
 ): Promise<SavedAttachment | null> => call("save_attachment", { documentId, attachmentId });
 
-/** Salva todos numa pasta; sem `includeBlocked`, ficam de fora os que executam código. */
-export const saveAllAttachments = (
+/**
+ * Salva numa pasta os anexos de `attachmentIds`, ou todos, com `null`. Sem `includeBlocked`,
+ * ficam de fora os que executam código.
+ */
+export const saveAttachments = (
   documentId: number,
+  attachmentIds: number[] | null,
   includeBlocked: boolean,
-): Promise<SavedBatch | null> => call("save_all_attachments", { documentId, includeBlocked });
+): Promise<SavedBatch | null> =>
+  call("save_attachments", { documentId, attachmentIds, includeBlocked });
 
 /** Abre no programa padrão; o tipo que pede confirmação é recusado sem `confirmed`. */
 export const openAttachmentExternally = (
@@ -478,6 +690,32 @@ export const openAttachmentExternally = (
 ): Promise<Integrity> =>
   call("open_attachment_externally", { documentId, attachmentId, confirmed });
 
+/** O seletor dos PDFs que a pessoa quer juntar; vazio se ela desistir. Não os abre em aba. */
+export const pickFilesToJoin = (): Promise<ChosenFile[]> => call("pick_files_to_join");
+
+/** Os bytes de um PDF escolhido, os mesmos a cada leitura. */
+export const chosenFileBytes = (fileId: number): Promise<ArrayBuffer> =>
+  call("chosen_file_bytes", { fileId });
+
+/**
+ * Grava um PDF montado aqui onde a pessoa escolher; `null` se ela desistir. As origens dizem ao
+ * Rust o que ele não pode sobrescrever e se o arquivo novo leva a marca de baixado; `pages`, o
+ * trecho extraído, entra no nome sugerido quando se escreve em ASCII, que é o que um cabeçalho
+ * leva.
+ */
+export const saveNewFile = (
+  bytes: Uint8Array,
+  origins: readonly PageOrigin[],
+  pages = "",
+): Promise<NewFile | null> =>
+  sendPdf("save_new_file", bytes, {
+    origins: origins.map(({ kind, id }) => `${kind}:${id}`).join(","),
+    ...(/^[ -~]+$/.test(pages) ? { pages } : {}),
+  });
+
+/** Abre numa aba o arquivo que `saveNewFile` gravou. */
+export const openNewFile = (fileId: number): Promise<void> => call("open_new_file", { fileId });
+
 /** Os documentos que o Rust abriu por fora do webview (seletor, arrastar, segunda instância). */
 export const onDocumentsOpened = (handler: (outcome: OpenOutcome) => void): Promise<UnlistenFn> =>
   listen<OpenOutcome>("documents-opened", (event) => handler(event.payload));
@@ -485,6 +723,10 @@ export const onDocumentsOpened = (handler: (outcome: OpenOutcome) => void): Prom
 /** Os nomes dos arquivos que estão abrindo agora, a cada mudança; vazio quando não há nenhum. */
 export const onDocumentsOpening = (handler: (names: string[]) => void): Promise<UnlistenFn> =>
   listen<string[]>("documents-opening", (event) => handler(event.payload));
+
+/** O Rust mudou uma preferência por conta própria. */
+export const onSettingsChanged = (handler: (settings: Settings) => void): Promise<UnlistenFn> =>
+  listen<Settings>("settings-changed", (event) => handler(event.payload));
 
 /** A janela foi mandada fechar com alterações por salvar (`src-tauri/src/closing.rs`). */
 export const onCloseRequested = (handler: () => void): Promise<UnlistenFn> =>

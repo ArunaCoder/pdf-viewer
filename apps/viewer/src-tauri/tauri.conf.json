@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Violeta PDF",
-  "version": "0.1.0",
+  "mainBinaryName": "violeta-pdf",
   "identifier": "com.violeta.pdfviewer",
   "build": {
     "frontendDist": "../dist",
@@ -22,16 +22,29 @@
         "resizable": true,
         "center": true,
         "maximized": true,
-        "dragDropEnabled": true
+        "dragDropEnabled": true,
+        "generalAutofillEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+      "freezePrototype": true,
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/ArunaCoder/pdf-viewer/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
     }
   },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "publisher": "Violeta",
+    "copyright": "© 2026 Violeta. Todos os direitos reservados.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -39,17 +52,21 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "windows": {
-      "minimumWebview2Version": "147.0.0.0"
+    "resources": {
+      "icons/document.ico": "documento.ico",
+      "../../../LICENSE": "licenca.txt",
+      "../public/licenses.txt": "licencas-de-terceiros.txt"
     },
-    "fileAssociations": [
-      {
-        "ext": ["pdf"],
-        "name": "Documento PDF",
-        "description": "Documento PDF",
-        "role": "Viewer",
-        "mimeType": "application/pdf"
+    "windows": {
+      "minimumWebview2Version": "147.0.0.0",
+      "nsis": {
+        "languages": ["English", "PortugueseBR"],
+        "customLanguageFiles": { "PortugueseBR": "installer/PortugueseBR.nsh" },
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "installer/sidebar.bmp",
+        "installerHooks": "installer/hooks.nsh"
       }
-    ]
+    }
   }
 }

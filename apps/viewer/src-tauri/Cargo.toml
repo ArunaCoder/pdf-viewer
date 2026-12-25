@@ -59,6 +59,12 @@ winsafe = { version = "0.0.29", features = ["kernel"] }
 # O volume e o número do arquivo no NTFS, por uma função sem `unsafe`: é como se sabe que
 # dois caminhos são o mesmo arquivo. Já vem na árvore com o `tauri-utils` (`walkdir`).
 winapi-util = "0.1.11"
+# A versão do Windows na tela Sobre, também sem `unsafe` daqui. O `tauri` já a compila.
+windows-version = "0.1.7"
+# Procurar, baixar e conferir a versão nova. Sem o padrão, que traz o `ring`, em C: o
+# `native-tls` usa o TLS do próprio Windows. Só no Windows, porque noutro sistema o
+# `native-tls` seria o OpenSSL. O `system-proxy` é o proxy das Configurações do Windows.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "system-proxy"] }
 
 [dev-dependencies]
 # Monta os PDFs de teste dos comandos de anexo.

@@ -4,8 +4,12 @@ import { defineConfig } from "@playwright/test";
 const PORT = Number(process.env.E2E_PORT ?? 1432);
 
 // No Windows os testes rodam no Edge instalado, que é o motor do WebView2 em que o app vai
-// ao ar; fora dele, no Chromium do Playwright.
-const browser = process.platform === "win32" ? { channel: "msedge" } : {};
+// ao ar; fora dele, no Chromium do Playwright, com a rolagem do botão do meio, que só o
+// Windows liga e que toma o clique de quem não a recusa.
+const browser =
+  process.platform === "win32"
+    ? { channel: "msedge" }
+    : { launchOptions: { args: ["--enable-blink-features=MiddleClickAutoscroll"] } };
 
 export default defineConfig({
   testDir: "e2e",
@@ -21,6 +25,8 @@ export default defineConfig({
     baseURL: `http://localhost:${PORT}`,
     viewport: { width: 1360, height: 900 },
     locale: "pt-BR",
+    // O tema das preferências é o do sistema; aqui, o sistema está no escuro.
+    colorScheme: "dark",
     timezoneId: "America/Sao_Paulo",
     ...browser,
   },

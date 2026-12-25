@@ -75,7 +75,7 @@ fn read_everything(bytes: &[u8]) {
         };
         for attachment in index.attachments() {
             assert!(!attachment.file_name().as_str().is_empty());
-            if let Ok(extracted) = index.extract(attachment.id, LIMITS) {
+            if let Ok(extracted) = index.extract(bytes, attachment.id, LIMITS) {
                 assert!(u64::try_from(extracted.bytes.len()).is_ok_and(|size| size <= LIMITS.max_bytes));
             }
         }

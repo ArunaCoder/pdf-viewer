@@ -2,6 +2,13 @@ import type { Attachment, AttachmentListing } from "../src/ipc";
 import { attachment, expect, type LaunchOptions, listing, test, type ViewerApp } from "./app";
 import { textPdf } from "./pdf";
 
+declare global {
+  interface Window {
+    /** Só existe nos testes: quantas imagens a prévia pôs na memória. */
+    imagesHeld: number;
+  }
+}
+
 /** Abre um documento com a lista dada e o painel de anexos à vista. */
 async function openPanel(
   app: ViewerApp,
@@ -37,7 +44,7 @@ test("o tipo que pede cuidado só abre depois da confirmação, com o nome e o t
     open: { verdict: "confirm", risk: "archive" },
   });
   const preview = await openPreview(app, item);
-  const openOutside = preview.getByRole("button", { name: "Abrir no app padrão" });
+  const openOutside = preview.getByRole("button", { name: "Abrir com o aplicativo padrão" });
   const question = app.page.getByRole("alertdialog", { name: "Abrir este anexo?" });
 
   await openOutside.click();
@@ -63,7 +70,7 @@ test("o tipo comum abre direto, sem dizer que houve confirmação", async ({ app
   const preview = await openPreview(app, attachment(), {
     responses: { open_attachment_externally: { status: "damaged" } },
   });
-  await preview.getByRole("button", { name: "Abrir no app padrão" }).click();
+  await preview.getByRole("button", { name: "Abrir com o aplicativo padrão" }).click();
   await expect
     .poll(() => openedArgs(app))
     .toEqual([{ documentId: 1, attachmentId: 1, confirmed: false }]);
@@ -73,8 +80,10 @@ test("o tipo comum abre direto, sem dizer que houve confirmação", async ({ app
 test("o que executa código não abre, e a prévia diz por quê", async ({ app }) => {
   const item = attachment({ name: "jogo.exe", kind: "other", open: { verdict: "blocked" } });
   const preview = await openPreview(app, item);
-  await expect(preview.getByRole("button", { name: "Abrir no app padrão" })).toBeDisabled();
-  await expect(preview.locator(".preview-details")).toContainText("o visualizador não o abre");
+  await expect(
+    preview.getByRole("button", { name: "Abrir com o aplicativo padrão" }),
+  ).toBeDisabled();
+  await expect(preview.locator(".preview-details")).toContainText("o Violeta não o abre");
 });
 
 test("conferir com o que o PDF declara não vira selo de seguro", async ({ app }) => {
@@ -84,6 +93,26 @@ test("conferir com o que o PDF declara não vira selo de seguro", async ({ app }
   const verdict = preview.locator(".integrity");
   await expect(verdict).toContainText("nem se ele é seguro");
   await expect(verdict).toHaveClass("integrity neutral");
+});
+
+test("na janela baixa e estreita, o conteúdo da prévia tem mais lugar que os detalhes", async ({
+  app,
+}) => {
+  await app.page.setViewportSize({ width: 720, height: 480 });
+  const preview = await openPreview(
+    app,
+    attachment({ mimeType: "text/xml", declaredSize: 7, relationship: "Data" }),
+  );
+  await expect(preview.locator(".preview-text")).toBeVisible();
+  const [content, facts] = await preview.evaluate((dialog) =>
+    [".preview-stage", ".preview-details"].map(
+      (part) => dialog.querySelector(part)?.getBoundingClientRect().height ?? 0,
+    ),
+  );
+  expect(content).toBeGreaterThan(facts ?? Number.POSITIVE_INFINITY);
+  await expect(preview.getByText("Dados do documento")).toBeHidden();
+  await preview.getByText("Detalhes").click();
+  await expect(preview.getByText("Dados do documento")).toBeVisible();
 });
 
 test("a lista que não se leu nunca aparece como 'nenhum anexo'", async ({ app }) => {
@@ -140,7 +169,7 @@ test("ao salvar todos, o que executa código só vai junto se a pessoa quiser", 
         attachment({ id: 2, name: "jogo.exe", kind: "other", open: { verdict: "blocked" } }),
       ],
     },
-    { responses: { save_all_attachments: batch } },
+    { responses: { save_attachments: batch } },
   );
   const question = app.page.getByRole("alertdialog");
   const saveAll = panel.getByRole("button", { name: "Salvar todos" });
@@ -148,7 +177,7 @@ test("ao salvar todos, o que executa código só vai junto se a pessoa quiser", 
   await expect(question).toContainText("jogo.exe");
   await app.page.keyboard.press("Escape");
   await expect(question).toBeHidden();
-  expect(await app.calls("save_all_attachments")).toEqual([]);
+  expect(await app.calls("save_attachments")).toEqual([]);
 
   await saveAll.click();
   await expect(question.getByRole("button", { name: "Salvar só o outro" })).toBeFocused();
@@ -159,10 +188,10 @@ test("ao salvar todos, o que executa código só vai junto se a pessoa quiser", 
   await saveAll.click();
   await question.getByRole("button", { name: "Salvar todos" }).click();
   await expect
-    .poll(async () => (await app.calls("save_all_attachments")).map(({ args }) => args))
+    .poll(async () => (await app.calls("save_attachments")).map(({ args }) => args))
     .toEqual([
-      { documentId: 1, includeBlocked: false },
-      { documentId: 1, includeBlocked: true },
+      { documentId: 1, attachmentIds: null, includeBlocked: false },
+      { documentId: 1, attachmentIds: null, includeBlocked: true },
     ]);
 });
 
@@ -203,4 +232,22 @@ test("a imagem usa o tipo que o núcleo reconheceu", async ({ app }) => {
   const image = app.page.locator(".preview-image");
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(9);
+});
+
+test("fechar a prévia antes de a imagem chegar não a deixa na memória", async ({ app }) => {
+  await app.page.addInitScript(() => {
+    const create = URL.createObjectURL.bind(URL);
+    window.imagesHeld = 0;
+    URL.createObjectURL = (source) => {
+      if (source instanceof Blob && source.type === "image/png") window.imagesHeld += 1;
+      return create(source);
+    };
+  });
+  const item = attachment({ name: "foto.png", kind: "image", imageType: "image/png" });
+  const preview = await openPreview(app, item, { delays: { attachment_bytes: 400 } });
+  await app.page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+  await app.page.waitForTimeout(600);
+  expect(await app.page.evaluate(() => window.imagesHeld)).toBe(0);
+  expect(await app.calls("verify_attachment"), "nem é conferida à toa").toEqual([]);
 });

@@ -15,7 +15,6 @@ test.beforeEach(({ context }) => context.grantPermissions(["clipboard-read", "cl
 const menu = (app: ViewerApp) => app.page.getByRole("menu");
 const items = (app: ViewerApp) => menu(app).locator(".menu-label");
 const choose = (app: ViewerApp, name: string) => menu(app).getByText(name, { exact: true }).click();
-const clipboard = (app: ViewerApp) => app.page.evaluate(() => navigator.clipboard.readText());
 const rightClick = (target: Locator, position?: { x: number; y: number }) =>
   target.click({ button: "right", force: true, ...(position ? { position } : {}) });
 
@@ -54,10 +53,18 @@ test("sobre a seleção: copiar e buscar o trecho", async ({ app }) => {
   const line = app.workspace.getByText("limite de crédito");
   await line.dblclick({ position: { x: 10, y: 8 } });
   await rightClick(line, { x: 10, y: 8 });
-  await expect(items(app)).toHaveText(["Copiar", "Buscar no documento"]);
+  await expect(items(app)).toHaveText([
+    "Copiar",
+    "Buscar no documento",
+    "Amarelo",
+    "Verde",
+    "Azul",
+    "Rosa",
+    "Laranja",
+  ]);
   await choose(app, "Copiar");
   await expect(menu(app)).toHaveCount(0);
-  expect((await clipboard(app)).trim()).toBe("limite");
+  expect((await app.clipboard()).trim()).toBe("limite");
 
   await rightClick(line, { x: 10, y: 8 });
   await choose(app, "Buscar no documento");
@@ -84,16 +91,18 @@ test("sobre um link: abrir pelo Rust, copiar o endereço ou ir ao destino", asyn
   await expect(items(app)).toHaveText(["Abrir link", "Copiar endereço"]);
   await choose(app, "Copiar endereço");
   await expect(app.page.getByText("Endereço copiado.")).toBeVisible();
-  expect(await clipboard(app)).toBe("https://exemplo.com.br/edital");
+  expect(await app.clipboard()).toBe("https://exemplo.com.br/edital");
   await rightClick(links.nth(0));
   await choose(app, "Abrir link");
   await expect
     .poll(() => app.calls("open_external_link"))
-    .toEqual([{ command: "open_external_link", args: { url: "https://exemplo.com.br/edital" } }]);
+    .toEqual([
+      { command: "open_external_link", args: { url: "https://exemplo.com.br/edital", label: "" } },
+    ]);
 
   await rightClick(links.nth(1));
   await choose(app, "Copiar endereço");
-  await expect.poll(() => clipboard(app)).toBe("ana@exemplo.com.br");
+  await expect.poll(() => app.clipboard()).toBe("ana@exemplo.com.br");
 
   await rightClick(links.nth(2));
   await expect(items(app)).toHaveText(["Ir para o destino"]);
@@ -113,19 +122,22 @@ test("sobre a página: selecionar tudo copia o documento, e só ele", async ({ a
   await expect(items(app)).toHaveText([
     "Copiar",
     "Selecionar tudo",
+    "Copiar região",
     "Ajustar à largura",
     "Página inteira",
     "Girar à direita",
     "Girar à esquerda",
+    "Anotar",
+    "Marcar esta página",
     "Imprimir…",
     "Propriedades",
   ]);
-  await expect(menu(app).getByRole("menuitem", { name: "Copiar" })).toBeDisabled();
+  await expect(menu(app).getByRole("menuitem", { name: "Copiar", exact: true })).toBeDisabled();
   await choose(app, "Selecionar tudo");
   await rightClick(app.workspace.getByText("Longo, página 1", { exact: true }));
   await choose(app, "Copiar");
-  await expect.poll(() => clipboard(app)).toContain("Longo, página 30");
-  const copied = await clipboard(app);
+  await expect.poll(() => app.clipboard()).toContain("Longo, página 30");
+  const copied = await app.clipboard();
   expect(copied, "nem a interface nem a outra aba").not.toMatch(/Violeta|Outro|Anexos/);
 });
 
@@ -142,8 +154,8 @@ test("Ctrl+A seleciona o documento ativo, e não a interface", async ({ app }) =
   expect(selected).toContain("Longo, página 1");
   expect(selected).not.toMatch(/Páginas|Sumário|Anexos|outro\.pdf/);
   await app.page.keyboard.press("Control+c");
-  await expect.poll(() => clipboard(app)).toContain("Longo, página 30");
-  expect(await clipboard(app)).not.toContain("Outro");
+  await expect.poll(() => app.clipboard()).toContain("Longo, página 30");
+  expect(await app.clipboard()).not.toContain("Outro");
 
   const search = app.page.getByRole("searchbox");
   await search.fill("crédito");
@@ -213,7 +225,7 @@ test("sobre a aba: fechar as outras, as da direita, pasta e caminho", async ({ a
   await expect(menu(app).getByRole("menuitem", { name: "Fechar as da direita" })).toBeDisabled();
   await choose(app, "Copiar caminho");
   await expect(app.page.getByText("Caminho copiado.")).toBeVisible();
-  expect(await clipboard(app)).toBe("C:\\Documentos\\d.pdf");
+  expect(await app.clipboard()).toBe("C:\\Documentos\\d.pdf");
 
   // A ativa é a "d", que fecha: a aba clicada assume o lugar dela.
   await rightClick(app.tab("c.pdf"));
@@ -287,7 +299,7 @@ for (const key of ["Shift+F10", "ContextMenu"]) {
     const focused = app.page.locator(".menu-item:focus .menu-label");
     await expect(focused, "o primeiro que se pode escolher").toHaveText("Selecionar tudo");
     await app.page.keyboard.press("ArrowDown");
-    await expect(focused).toHaveText("Ajustar à largura");
+    await expect(focused).toHaveText("Copiar região");
     await app.page.keyboard.press("Escape");
     await expect(menu(app)).toHaveCount(0);
     await expect(container).toBeFocused();

@@ -2,13 +2,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   /* As duas têm duração própria, fora dos tokens, e uma não termina nunca. */
-  .hero-mark,
+  .first-use .hero-mark,
   .attachments-button.has-attachments {
     animation: none;
   }
 
   .btn:active:not(:disabled),
-  .attachment:hover,
   .recent-item:hover {
     transform: none;
   }
@@ -28,7 +27,9 @@
   .menu-item:focus,
   .page-input:focus,
   .input:focus,
-  .search-box:has(.search-input:focus) {
+  .zoom-box:has(.zoom-input:focus),
+  .search-box:has(.search-input:focus),
+  .attachment-filter:has(input:focus) {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }
@@ -39,26 +40,11 @@
     outline-offset: -2px;
   }
 
-  .btn.active,
-  .tab.active,
-  .segment.active,
-  .menu-item.checked,
-  .outline-item[aria-selected="true"],
-  .thumb.current .thumb-label,
-  .attachments-button.active {
-    forced-color-adjust: none;
-    background: Highlight;
-    color: HighlightText;
-  }
-
-  .tab.active .tab-icon,
-  .segment.active > svg {
-    color: inherit;
-  }
-
-  .thumb.current .thumb-frame,
-  .attachment.revealed {
-    outline: 3px solid Highlight;
+  /* Nestes o contorno é o da caixa em volta deles. */
+  .search-input:focus-visible,
+  .zoom-input:focus-visible,
+  .attachment-filter input:focus-visible {
+    outline: none;
   }
 
   /* A borda transparente do sistema de botões vira o contorno deles. */
@@ -69,10 +55,143 @@
     border: 1px solid ButtonBorder;
   }
 
+  /* O papel pode ter a mesma cor do fundo, e a sombra que os separava some. */
+  .pdfViewer .page,
+  .thumb-frame {
+    outline: 1px solid CanvasText;
+  }
+
+  /* O sistema não troca a cor que um ícone tem por conta própria, e a do tema pode não se ler. */
+  .attachment-note svg,
+  .bookmark-go > svg,
+  .attachment-note.neutral svg,
+  .feature-chips .icon,
+  .recent-state .icon,
+  .signature-coverage.attention .icon {
+    color: inherit;
+  }
+
+  .btn.active,
+  .btn.active:hover:not(:disabled),
+  .tab.active,
+  .segment.active,
+  .menu-item.checked,
+  .outline-item[aria-current],
+  .find-result[aria-selected="true"],
+  .sidebar-resizer:focus-visible,
+  .thumb.current .thumb-label,
+  .attachments-button.active {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  /* O contorno do foco, por dentro, some na cor de seleção. */
+  .menu-item.checked:focus,
+  .tab.active:focus-visible {
+    outline-color: HighlightText;
+    outline-offset: -4px;
+  }
+
+  .tab.active::before {
+    content: none;
+  }
+
+  /* Ligado, mas sem poder ser acionado: o cinza não se lê sobre a cor de seleção. */
+  .btn.active:disabled {
+    background: Canvas;
+  }
+
+  .tab.active .tab-icon,
+  .tab.active .tab-close,
+  .segment.active > svg {
+    border-color: currentcolor;
+    color: inherit;
+  }
+
+  .attachments-button.active .badge {
+    border-color: currentcolor;
+    background: transparent;
+    color: inherit;
+  }
+
+  /* Os pontos da aba são só fundo, que o sistema apaga: o anexo fica cheio, e a alteração por
+   * salvar, vazada. */
+  .tab-dot,
+  .tab-unsaved {
+    forced-color-adjust: none;
+    border: 2px solid CanvasText;
+    background: CanvasText;
+    box-shadow: none;
+  }
+
+  .tab-unsaved {
+    background: transparent;
+  }
+
+  .tab.active :is(.tab-dot, .tab-unsaved) {
+    border-color: HighlightText;
+  }
+
+  .tab.active .tab-dot {
+    background: HighlightText;
+  }
+
+  .find-result[aria-selected="true"] .find-page {
+    color: inherit;
+  }
+
+  .find-excerpt > mark {
+    forced-color-adjust: none;
+    background: Mark;
+    color: MarkText;
+  }
+
+  .thumb.current .thumb-frame,
+  .comment-row.current,
+  .attachment.revealed {
+    outline: 3px solid Highlight;
+  }
+
   .btn:disabled,
   .menu-item:disabled {
     opacity: 1;
     color: GrayText;
+  }
+
+  /* A amostra existe para mostrar a cor dela; e, sobre o papel, que não segue o contraste do
+   * sistema, a borda transparente das anotações viraria uma moldura por cima do texto. */
+  .swatch,
+  .swatch-other,
+  .menu-swatch,
+  .comment-kind.colored,
+  .mark-spotlight,
+  .annotationEditorLayer {
+    forced-color-adjust: none;
+  }
+
+  .swatch,
+  .swatch-other {
+    border-color: Canvas;
+    outline-color: CanvasText;
+  }
+
+  .swatch[aria-pressed="true"],
+  .swatch-other.active {
+    outline: 3px solid Highlight;
+    outline-offset: 0;
+  }
+
+  /* Por fora do contorno da cor escolhida, para o foco se ver também nela. */
+  .swatch:focus-visible,
+  .swatch-other:focus-visible {
+    box-shadow: 0 0 0 5px CanvasText;
+  }
+
+  /* O papel não segue o contraste do sistema: a cor do realce é a que se escolheu, e não a
+   * invertida que o pdf.js usaria. */
+  .page .canvasWrapper svg.highlight {
+    --blend-mode: multiply;
   }
 
   /* Letra pintada com degradê fica transparente quando o degradê some. */
@@ -82,8 +201,13 @@
     color: CanvasText;
   }
 
+  .area-mark {
+    border-color: Highlight;
+  }
+
   .input[aria-invalid="true"],
   .page-input[aria-invalid="true"],
+  .zoom-box:has(.zoom-input[aria-invalid="true"]),
   .search-box.not-found {
     border-style: dashed;
   }

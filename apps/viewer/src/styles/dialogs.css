@@ -12,6 +12,11 @@
   overflow: hidden;
 }
 
+/* Ao abrir, o foco está no diálogo inteiro (`ui.ts`), e não em algo que se possa acionar. */
+.modal:focus-visible {
+  outline: none;
+}
+
 .modal[open] {
   display: flex;
   flex-direction: column;
@@ -108,6 +113,8 @@
 
 .modal-footer {
   display: flex;
+  /* Rótulos compridos passam para a linha de baixo, em vez de sair do diálogo. */
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-5);
@@ -185,6 +192,31 @@
   margin: 0;
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
+}
+
+/* Os títulos de Propriedades: a coluna dos nomes tem a mesma largura em todas as partes. */
+.property-section + .property-section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.property-section h3 {
+  margin: 0 0 var(--space-3);
+  color: var(--accent-text);
+  font-size: var(--text-sm);
+  font-weight: 800;
+}
+
+.property-section .properties {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+
+.property-note {
+  margin: var(--space-3) 0 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: 1.45;
 }
 
 .properties.compact {

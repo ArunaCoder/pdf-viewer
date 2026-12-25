@@ -37,9 +37,13 @@
   --space-6: 32px;
   --space-7: 48px;
 
-  --topbar-h: 46px;
-  --toolbar-h: 52px;
-  --sidebar-w: 232px;
+  --topbar-h: 40px;
+  --toolbar-h: 44px;
+  /* O botão, o campo e a busca das duas barras. */
+  --bar-control: 32px;
+  /* A largura escolhida, e a que cabe: o documento fica sempre com a maior parte da janela. */
+  --sidebar-w: 248px;
+  --sidebar-fit: min(var(--sidebar-w), 40vw);
   --drawer-w: 360px;
 
   /* ── Movimento ──────────────────────────────────────────────────────────── */
@@ -70,6 +74,19 @@
   --paper-muted: #5b4d75;
   --paper-rule: rgb(28 18 48 / 0.18);
   --paper-shade: rgb(28 18 48 / 0.04);
+
+  /* ── Apresentação: em volta da página, a sala escura, nos dois temas ───────────────────── */
+  --stage-dark: #000000;
+
+  /* ── Busca: a letra passa de 4,5:1 com o fundo, no papel claro e no da leitura noturna ─── */
+  --match: rgb(168 85 247 / 0.3);
+  --match-current: rgb(217 70 239 / 0.35);
+  --match-ring: #c026d3;
+
+  /* ── Leitura noturna: o que o filtro faz da folha branca e da letra preta ──────────────── */
+  --night-filter: invert(0.92) hue-rotate(180deg) brightness(0.95) contrast(0.92);
+  --night-paper: #1c1c1c;
+  --night-text: #d7d7d7;
 }
 
 /* ── Tema escuro (origem) ─────────────────────────────────────────────────── */

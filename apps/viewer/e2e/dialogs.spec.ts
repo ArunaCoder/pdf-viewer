@@ -87,6 +87,21 @@ test("um PDF com a primeira página perdida diz que não abriu, também nas prop
   );
 });
 
+test("o aviso de que o arquivo não abriu fica no meio da janela", async ({ app }) => {
+  await app.launch({
+    documents: [{ name: "lixo.pdf", bytes: Buffer.from("isto não é um PDF") }],
+    waitForPage: false,
+  });
+  // O painel, que não tem o que mostrar, não guarda lugar.
+  const card = app.workspace.locator(".load-error");
+  await expect(card).toBeVisible();
+  const off = await card.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return Math.abs(box.left + box.width / 2 - window.innerWidth / 2);
+  });
+  expect(off).toBeLessThan(10);
+});
+
 test("um arquivo que não é PDF não deixa a gaveta esperando para sempre", async ({ app }) => {
   await app.launch({
     documents: [{ name: "lixo.pdf", bytes: Buffer.from("isto não é um PDF") }],
@@ -124,6 +139,18 @@ function coveredByToast(app: ViewerApp): Promise<string[]> {
       .map((control) => control.getAttribute("aria-label") ?? control.textContent ?? control.id);
   });
 }
+
+test("o aviso curto cobre só o que precisa da página, encostado no canto", async ({ app }) => {
+  await app.launch({ documents: [{ name: "contrato.pdf", bytes: textPdf("Contrato", 3) }] });
+  const { page } = app;
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.keyboard.press("Control+b");
+  const toast = page.locator(".toast", { hasText: "Página 1 marcada." });
+  await expect(toast).toBeVisible();
+  const box = await toast.boundingBox();
+  expect(box?.width, "bem menos do que a largura máxima, de 420").toBeLessThan(360);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeCloseTo(1000 - 16, 0);
+});
 
 test("na janela pequena, o aviso não cobre os botões do diálogo", async ({ app }) => {
   const listed = listing({ attachments: [attachment()] });

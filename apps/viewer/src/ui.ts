@@ -1,9 +1,18 @@
 // Os componentes de interface compartilhados: botão, aviso, menu e diálogo modal — e o que os
 // une: para onde vai o foco quando um deles sai da tela.
 
-import { ariaShortcut, COMMANDS, type CommandId, commandName, shortcutText } from "./commands";
+import {
+  ariaCombo,
+  ariaShortcut,
+  COMMANDS,
+  type CommandId,
+  comboText,
+  commandName,
+  shortcutText,
+} from "./commands";
 import { el, type Props } from "./dom";
 import { type IconName, icon } from "./icons";
+import { isLetter, Typeahead } from "./typeahead";
 
 // ── Foco ────────────────────────────────────────────────────────────────────
 
@@ -23,6 +32,13 @@ function sendFocusHome(): void {
   const dialog = topDialog();
   if (dialog) dialog.focus();
   else focusHome();
+}
+
+/** Tira `node` da tela; se o foco estava nele, vai ao documento em vez de se perder. */
+export function removeFocused(node: Element): void {
+  const held = node.contains(document.activeElement);
+  node.remove();
+  if (held) sendFocusHome();
 }
 
 /** Se há um diálogo ou um menu por cima da janela: enquanto houver, as teclas são dele. */
@@ -112,12 +128,15 @@ const TOAST_ICONS: Record<ToastKind, IconName> = {
   warning: "shield-alert",
 };
 
-const TOAST_MS = 5500;
-/** Aviso com botão dá tempo de chegar até o botão. */
-const TOAST_ACTION_MS = 10_000;
+/** O tempo de notar o aviso, e o de ler cada letra dele, para quem lê devagar. */
+const TOAST_MS = 4000;
+const TOAST_LETTER_MS = 60;
+const TOAST_MIN_MS = 6000;
+/** Aviso com botão dá tempo também de chegar até o botão. */
+const TOAST_ACTION_MIN_MS = 10_000;
 const TOAST_LEAVE_MS = 220;
 /** Acima disso, os mais antigos saem: a pilha não pode cobrir o documento. */
-const MAX_TOASTS = 4;
+const MAX_TOASTS = 3;
 /** Quanto um trabalho corre antes de a tela falar dele. */
 const PROGRESS_DELAY_MS = 400;
 
@@ -187,36 +206,58 @@ export function mountToasts(): void {
   placeToasts();
 }
 
+/** Quanto o aviso fica: o caminho de um arquivo leva mais tempo para ler do que "Copiado". */
+function toastTime(message: string, hasAction: boolean): number {
+  const reading = TOAST_MS + message.length * TOAST_LETTER_MS;
+  return Math.max(reading, hasAction ? TOAST_ACTION_MIN_MS : TOAST_MIN_MS);
+}
+
 /**
  * Uma notificação no canto da tela. Passa sozinha, menos a de erro, que espera ser fechada;
- * com o mouse ou o foco nela, o tempo para. Devolve como tirá-la antes, quando ela perde o
- * sentido.
+ * com o mouse ou o foco nela, ou com a janela escondida, o tempo para. Devolve como tirá-la
+ * antes, quando ela perde o sentido.
+ *
+ * Com `refused`, a notificação é uma pergunta: espera a resposta, e fechá-la é responder não.
+ * O aviso novo toma o lugar do que tem a mesma `key`; sem ela, do que diz a mesma coisa.
  */
-export function toast(kind: ToastKind, message: string, action?: ToastAction): () => void {
+export function toast(
+  kind: ToastKind,
+  message: string,
+  action?: ToastAction,
+  options: { refused?: () => void; key?: string } = {},
+): () => void {
   const { root, status, alert } = placeToasts();
-  for (const other of root.querySelectorAll<HTMLElement>(".toast")) {
-    // O mesmo aviso de novo não diz nada de novo: toma o lugar do que já estava lá.
-    if (other.dataset.message === `${kind}:${message}`) other.remove();
-  }
+  const key = options.key ?? `${kind}:${message}`;
+  const former = [...root.querySelectorAll<HTMLElement>(".toast")].filter(
+    (other) => other.dataset.key === key,
+  );
+  const held = former.some(holdsFocus);
+  for (const other of former) other.remove();
+  const stays = kind === "error" || options.refused !== undefined;
   const item = el("div", {
     class: `toast toast-${kind}`,
-    dataset: { message: `${kind}:${message}` },
+    dataset: { key, stays: String(stays) },
   });
+  const shown = new AbortController();
   let timer = 0;
   const dismiss = (): void => {
+    shown.abort();
     window.clearTimeout(timer);
-    if (item.contains(document.activeElement)) sendFocusHome();
+    if (holdsFocus(item)) sendFocusHome();
     item.classList.add("leaving");
     window.setTimeout(() => item.remove(), TOAST_LEAVE_MS);
   };
   const start = (): void => {
     window.clearTimeout(timer);
-    if (kind === "error") return;
-    timer = window.setTimeout(dismiss, action ? TOAST_ACTION_MS : TOAST_MS);
+    if (document.hidden || holdsFocus(item)) return;
+    timer = window.setTimeout(dismiss, toastTime(message, action !== undefined));
   };
   const pause = (): void => window.clearTimeout(timer);
-  for (const type of ["pointerenter", "focusin"]) item.addEventListener(type, pause);
-  for (const type of ["pointerleave", "focusout"]) item.addEventListener(type, start);
+  if (!stays) {
+    for (const type of ["pointerenter", "focusin"]) item.addEventListener(type, pause);
+    for (const type of ["pointerleave", "focusout"]) item.addEventListener(type, start);
+    document.addEventListener("visibilitychange", start, { signal: shown.signal });
+  }
   item.append(
     el("span", { class: "toast-icon" }, [icon(TOAST_ICONS[kind], 16)]),
     el("span", { class: "toast-text", text: message }),
@@ -234,21 +275,38 @@ export function toast(kind: ToastKind, message: string, action?: ToastAction): (
       }),
     );
   }
-  item.append(button({ icon: "x", title: "Fechar aviso", size: "sm", onClick: dismiss }));
+  item.append(
+    button({
+      icon: "x",
+      title: "Fechar aviso",
+      size: "sm",
+      onClick: () => {
+        dismiss();
+        options.refused?.();
+      },
+    }),
+  );
   (kind === "error" ? alert : status).append(item);
+  // Quem estava no aviso que saiu continua no que tomou o lugar dele.
+  if (held) item.querySelector("button")?.focus();
   dropOldest(root);
-  start();
+  if (!stays) start();
   return dismiss;
 }
 
-/** Mantém a pilha no limite, tirando primeiro o que não é erro. */
+function holdsFocus(item: HTMLElement): boolean {
+  return item.contains(document.activeElement);
+}
+
+/** Mantém a pilha no limite, tirando primeiro o que passaria sozinho. */
 function dropOldest(root: HTMLElement): void {
   const items = [...root.querySelectorAll<HTMLElement>(".toast:not(.leaving, .toast-progress)")];
-  const passing = items.filter((item) => !item.classList.contains("toast-error"));
+  const passing = items.filter((item) => item.dataset.stays === "false");
   const excess = items.length - MAX_TOASTS;
   if (excess <= 0) return;
   const order = [...passing.slice(0, -1), ...items.filter((item) => !passing.includes(item))];
-  for (const item of order.slice(0, excess)) item.remove();
+  const leaving = order.filter((item) => !holdsFocus(item)).slice(0, excess);
+  for (const item of leaving) item.remove();
 }
 
 /** Um trabalho em andamento, na pilha de avisos. */
@@ -292,8 +350,13 @@ export async function withProgress<T>(message: string, work: Promise<T>): Promis
 export type MenuEntry =
   | {
       label: string;
+      /** O que o mouse parado sobre o item mostra. */
+      title?: string;
       icon?: IconName;
-      shortcut?: string;
+      /** Uma cor no lugar do ícone, quando o item é escolhê-la. */
+      swatch?: string;
+      /** O atalho do item, na forma da tabela de comandos (`ctrl+c`). */
+      combo?: string;
       checked?: boolean;
       /** `choice`: uma entre várias; `toggle`: liga e desliga sozinha. */
       kind?: "choice" | "toggle";
@@ -308,15 +371,21 @@ export type MenuAction = Extract<MenuEntry, { run: () => void }>;
 /** A linha de menu de um comando: o nome e o atalho vêm da tabela. */
 export function commandEntry(
   command: CommandId,
-  options: Omit<MenuAction, "label" | "shortcut"> & { label?: string },
+  options: Omit<MenuAction, "label" | "combo"> & { label?: string },
 ): MenuAction {
-  return { label: COMMANDS[command].label, shortcut: shortcutText(command), ...options };
+  const { label, keys } = COMMANDS[command];
+  return { label, combo: keys[0], ...options };
 }
 
 /** Um ponto da janela, em pixels. */
 export interface MenuPoint {
   x: number;
   y: number;
+}
+
+/** O menu aberto num ponto não tem botão que lhe dê o nome. */
+export interface MenuSpot extends MenuPoint {
+  name: string;
 }
 
 interface OpenMenu {
@@ -327,8 +396,6 @@ interface OpenMenu {
 
 let openMenu: OpenMenu | null = null;
 
-/** Quanto se espera a próxima letra antes de recomeçar a busca pela inicial. */
-const TYPEAHEAD_MS = 600;
 const MENU_GAP = 6;
 const MENU_MARGIN = 8;
 
@@ -344,14 +411,16 @@ export function closeMenu(): void {
  * Com `at`, o menu abre nesse ponto, sempre, e `anchor` é só quem tinha o foco: ele o recebe
  * de volta antes de o item agir, porque copiar e colar valem para quem está com o foco.
  */
-export function showMenu(anchor: HTMLElement, entries: MenuEntry[], at?: MenuPoint): void {
+export function showMenu(anchor: HTMLElement, entries: MenuEntry[], at?: MenuSpot): void {
   const reopened = !at && openMenu?.owner === anchor;
   closeMenu();
   if (reopened) return;
-  const name = at ? "Opções" : (anchor.getAttribute("aria-label") ?? anchor.textContent ?? "");
+  const name = at?.name ?? anchor.getAttribute("aria-label") ?? anchor.textContent ?? "";
+  // Um `popover`: os avisos estão na camada de cima do navegador, e na janela estreita
+  // cobririam os itens do menu que não estivesse nela.
   const menu = el("div", {
     class: "menu",
-    attrs: { role: "menu", tabindex: "-1", "aria-label": name },
+    attrs: { role: "menu", tabindex: "-1", "aria-label": name, popover: "manual" },
   });
   const close = (): void => {
     menu.remove();
@@ -391,6 +460,7 @@ export function showMenu(anchor: HTMLElement, entries: MenuEntry[], at?: MenuPoi
   menu.append(...menuGroups(entries, choose));
   // Dentro de um diálogo modal, o que está fora dele não aparece nem recebe clique.
   (anchor.closest("dialog") ?? document.body).append(menu);
+  menu.showPopover();
   if (at) {
     placeAt(menu, at);
   } else {
@@ -418,25 +488,16 @@ function menuItems(menu: HTMLElement): HTMLButtonElement[] {
 
 /** O teclado que anda no menu. */
 function menuKeys(menu: HTMLElement): (event: KeyboardEvent) => void {
-  let typed = "";
-  let timer = 0;
+  const typeahead = new Typeahead();
   const focusAt = (index: number): void => {
     const items = menuItems(menu);
     items[(index + items.length) % items.length]?.focus();
   };
-  const typeahead = (letter: string): void => {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      typed = "";
-    }, TYPEAHEAD_MS);
-    typed += letter;
-    const items = menuItems(menu);
-    const labels = items.map((item) => plain(item.querySelector(".menu-label")?.textContent ?? ""));
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
-    items[typeaheadIndex(labels, current, plain(typed))]?.focus();
-  };
   return (event) => {
-    const current = menuItems(menu).indexOf(document.activeElement as HTMLButtonElement);
+    const items = menuItems(menu);
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const labels = (): string[] =>
+      items.map((item) => item.querySelector(".menu-label")?.textContent ?? "");
     switch (event.key) {
       case "ArrowDown":
         focusAt(current + 1);
@@ -453,28 +514,9 @@ function menuKeys(menu: HTMLElement): (event: KeyboardEvent) => void {
         focusAt(-1);
         break;
       default:
-        if (event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey) break;
-        typeahead(event.key);
+        if (isLetter(event)) items[typeahead.next(event.key, labels(), current)]?.focus();
     }
   };
-}
-
-/** Sem acento e em minúsculas: "p" acha "Página". */
-function plain(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
-
-/**
- * O item que o texto digitado escolhe, a partir de `current`: o próximo que começa com ele.
- * Repetir a mesma letra anda entre os que começam com ela. `-1` quando nenhum começa.
- */
-export function typeaheadIndex(labels: string[], current: number, typed: string): number {
-  const repeated = typed.length > 1 && [...typed].every((letter) => letter === typed[0]);
-  const query = repeated ? (typed[0] ?? "") : typed;
-  // Com uma letra, o próximo; com a palavra crescendo, o atual ainda serve.
-  const from = query.length === 1 ? current + 1 : Math.max(current, 0);
-  const order = labels.map((_, offset) => (from + offset) % labels.length);
-  return order.find((index) => labels[index]?.startsWith(query)) ?? -1;
 }
 
 type Choose = (entry: MenuAction, event: MouseEvent) => void;
@@ -505,6 +547,13 @@ function menuGroups(entries: MenuEntry[], choose: Choose): HTMLElement[] {
   return rows;
 }
 
+function menuMark({ icon: name, swatch }: MenuAction): Element {
+  if (name) return icon(name, 16);
+  const mark = el("span", { class: swatch === undefined ? "menu-gap" : "menu-swatch" });
+  if (swatch !== undefined) mark.style.setProperty("--swatch", swatch);
+  return mark;
+}
+
 function menuItem(entry: MenuAction, choose: Choose): HTMLButtonElement {
   const attrs: Record<string, string> = { type: "button", role: "menuitem", tabindex: "-1" };
   if (entry.checked !== undefined) {
@@ -512,18 +561,26 @@ function menuItem(entry: MenuAction, choose: Choose): HTMLButtonElement {
     attrs["aria-checked"] = String(entry.checked);
   }
   if (entry.disabled) attrs.disabled = "";
+  if (entry.combo) attrs["aria-keyshortcuts"] = ariaCombo(entry.combo);
   return el(
     "button",
     {
       class: entry.checked ? "menu-item checked" : "menu-item",
+      ...(entry.title === undefined ? {} : { title: entry.title }),
       attrs,
       on: { click: (event) => choose(entry, event) },
     },
     [
       el("span", { class: "menu-check" }, [entry.checked ? icon("check", 15) : null]),
-      entry.icon ? icon(entry.icon, 16) : el("span", { class: "menu-gap" }),
+      menuMark(entry),
       el("span", { class: "menu-label", text: entry.label }),
-      entry.shortcut ? el("kbd", { class: "menu-shortcut", text: entry.shortcut }) : null,
+      entry.combo
+        ? el("kbd", {
+            class: "menu-shortcut",
+            text: comboText(entry.combo),
+            attrs: { "aria-hidden": "true" },
+          })
+        : null,
     ],
   );
 }
@@ -586,7 +643,7 @@ export function modal(options: {
   });
   const close = (): void => dialog.close();
   dialog.append(
-    el("header", { class: "modal-header" }, [
+    el("div", { class: "modal-header" }, [
       options.icon ? el("span", { class: "modal-icon" }, [icon(options.icon, 20)]) : null,
       el("div", { class: "modal-titles" }, [
         el("h2", {

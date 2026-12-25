@@ -1,16 +1,47 @@
 /* ── Leitura noturna ─────────────────────────────────────────────────────── */
-/* Inverte as páginas e as miniaturas, girando o matiz para as imagens manterem as cores. */
+/* O papel se inverte com o que está nele, girando o matiz para a cor continuar a mesma. As
+ * fotografias não: por cima de cada uma fica uma cópia dela (`night-photos.ts`). */
 
-.workspace.night .thumb-frame canvas {
-  filter: invert(0.92) hue-rotate(180deg);
+.workspace.night {
+  --match-ring: var(--fuchsia-400);
 }
 
-/* Sem o desenho, quem escurece é a própria folha. */
-.workspace.night .pdfViewer .page[data-failure]:not(:has(canvas)) {
-  box-shadow: none;
-  filter: invert(0.92) hue-rotate(180deg);
+.workspace.night .pdfViewer .page {
+  --page-bg-color: var(--night-paper);
 }
 
-.workspace.night .pdfViewer .page canvas {
-  filter: invert(0.92) hue-rotate(180deg) brightness(0.95) contrast(0.92);
+.workspace.night .pdfViewer .page[data-failure]::after {
+  color: var(--night-text);
+}
+
+.workspace.night .thumb-frame.ready {
+  background: var(--night-paper);
+}
+
+/* O campo do formulário se inverte inteiro, com a moldura e o fundo que o documento lhe dá. */
+.workspace.night .thumb-frame canvas:not(.night-photo),
+.workspace.night .page .canvasWrapper :is(canvas:not(.night-photo), svg),
+.workspace.night .page .annotationLayer section[class*="WidgetAnnotation"],
+.workspace.night .page .annotationLayer section:not([class*="WidgetAnnotation"]) canvas,
+.workspace.night .page .annotationEditorLayer {
+  filter: var(--night-filter);
+}
+
+/* No papel escuro, o realce clareia o que está embaixo, em vez de tingir: a letra continua por
+ * cima dele. */
+.workspace.night .page .canvasWrapper svg.highlight {
+  --blend-mode: lighten;
+}
+
+.thumb-frame:has(.night-photo) {
+  position: relative;
+}
+
+.thumb-frame canvas.night-photo {
+  position: absolute;
+  display: none;
+}
+
+.workspace.night .thumb-frame canvas.night-photo {
+  display: block;
 }

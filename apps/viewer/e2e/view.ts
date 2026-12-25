@@ -13,17 +13,27 @@ export function pageAt(app: ViewerApp, page: number): Locator {
   return app.workspace.locator(`.page[data-page-number="${page}"]`);
 }
 
-/** Escolhe um item do menu de zoom da barra. */
-export async function chooseZoom(app: ViewerApp, label: string): Promise<void> {
-  await app.page.getByRole("button", { name: /^Zoom: / }).click();
+/** Escolhe um item do menu que o botão `name` abre. */
+async function chooseIn(app: ViewerApp, name: string, label: string): Promise<void> {
+  await app.page.getByRole("button", { name, exact: true }).click();
   await app.page.getByRole("menu").getByText(label, { exact: true }).click();
 }
 
-/** Escolhe um modo de rolagem ou de páginas em "Mais opções". */
-export async function chooseView(app: ViewerApp, label: string): Promise<void> {
-  await app.page.getByRole("button", { name: "Mais opções" }).click();
-  await app.page.getByRole("menu").getByText(label, { exact: true }).click();
-}
+/** Escolhe um item do menu de zoom da barra. */
+export const chooseZoom = (app: ViewerApp, label: string): Promise<void> =>
+  chooseIn(app, "Níveis de zoom", label);
+
+/** Escolhe um modo de rolagem ou de páginas, ou gira, em "Modo de página". */
+export const chooseView = (app: ViewerApp, label: string): Promise<void> =>
+  chooseIn(app, "Modo de página", label);
+
+/** Escolhe o tema ou a leitura noturna em "Aparência". */
+export const chooseAppearance = (app: ViewerApp, label: string): Promise<void> =>
+  chooseIn(app, "Aparência", label);
+
+/** Escolhe um item de "Mais opções". */
+export const chooseMore = (app: ViewerApp, label: string): Promise<void> =>
+  chooseIn(app, "Mais opções", label);
 
 export async function pageWidth(app: ViewerApp, page = 1): Promise<number> {
   return pageAt(app, page).evaluate((element) => element.getBoundingClientRect().width);
@@ -75,6 +85,11 @@ export async function readingPoint(app: ViewerApp): Promise<{ page: number; down
 /** O número da página na barra. */
 export function pageField(app: ViewerApp): Locator {
   return app.page.getByRole("textbox", { name: "Página atual" });
+}
+
+/** O zoom na barra. */
+export function zoomField(app: ViewerApp): Locator {
+  return app.page.getByRole("textbox", { name: "Zoom" });
 }
 
 export async function goToPage(app: ViewerApp, page: number | string): Promise<void> {

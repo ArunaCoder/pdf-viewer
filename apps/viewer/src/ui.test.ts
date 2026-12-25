@@ -1,14 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  button,
-  closeMenu,
-  type MenuEntry,
-  showMenu,
-  toast,
-  typeaheadIndex,
-  withProgress,
-} from "./ui";
+import { button, closeMenu, type MenuEntry, showMenu, toast, withProgress } from "./ui";
 
 // O happy-dom não tem a Popover API; a camada em que o aviso aparece é conferida no navegador.
 HTMLElement.prototype.showPopover = () => undefined;
@@ -16,25 +8,6 @@ HTMLElement.prototype.showPopover = () => undefined;
 beforeEach(() => {
   closeMenu();
   for (const node of document.querySelectorAll(".toast")) node.remove();
-});
-
-describe("busca pela inicial no menu", () => {
-  const labels = ["abrir pdf…", "propriedades", "pares a esquerda", "tela cheia"];
-
-  it("a mesma letra anda entre os que começam com ela", () => {
-    expect(typeaheadIndex(labels, 0, "p")).toBe(1);
-    expect(typeaheadIndex(labels, 1, "p")).toBe(2);
-    expect(typeaheadIndex(labels, 2, "pp")).toBe(1);
-  });
-
-  it("a palavra crescendo continua no item em que já está", () => {
-    expect(typeaheadIndex(labels, 1, "pr")).toBe(1);
-    expect(typeaheadIndex(labels, 1, "pa")).toBe(2);
-  });
-
-  it("sem nenhum que comece assim, não escolhe", () => {
-    expect(typeaheadIndex(labels, 0, "z")).toBe(-1);
-  });
 });
 
 describe("menu", () => {
@@ -61,8 +34,8 @@ describe("menu", () => {
     const anchor = document.createElement("button");
     document.body.replaceChildren(anchor);
     const entries: MenuEntry[] = [{ label: "Copiar", run }];
-    showMenu(anchor, entries, { x: 10, y: 10 });
-    showMenu(anchor, entries, { x: 40, y: 40 });
+    showMenu(anchor, entries, { x: 10, y: 10, name: "Opções da página" });
+    showMenu(anchor, entries, { x: 40, y: 40, name: "Opções da página" });
     expect(document.querySelectorAll(".menu")).toHaveLength(1);
     anchor.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(document.querySelectorAll(".menu"), "o clique em quem tinha o foco fecha").toHaveLength(
@@ -78,7 +51,8 @@ describe("menu", () => {
     const act = (): void => {
       focused = document.activeElement;
     };
-    showMenu(field, [{ label: "Colar", run: act }], { x: 10, y: 10 });
+    const at = { x: 10, y: 10, name: "Opções do campo" };
+    showMenu(field, [{ label: "Colar", run: act }], at);
     document
       .querySelector(".menu-item")
       ?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
@@ -126,8 +100,47 @@ describe("avisos", () => {
     toast("error", "Falhou.");
     expect(shown()).toEqual(["Falhou."]);
     for (let index = 0; index < 9; index += 1) toast("info", `Aviso ${index}`);
-    expect(shown()).toHaveLength(4);
+    expect(shown()).toHaveLength(3);
     expect(shown(), "o erro não é empurrado para fora pelos outros").toContain("Falhou.");
+  });
+
+  it("a pergunta espera a resposta: nem o tempo nem os outros avisos a tiram", () => {
+    vi.useFakeTimers();
+    toast("warning", "Reabrir as abas?", undefined, { refused: () => undefined });
+    for (let index = 0; index < 9; index += 1) toast("info", `Aviso ${index}`);
+    vi.advanceTimersByTime(60_000);
+    expect(shown()).toEqual(["Reabrir as abas?"]);
+    vi.useRealTimers();
+  });
+
+  it("o aviso longo fica mais tempo do que o curto", () => {
+    vi.useFakeTimers();
+    const path = `Cópia salva em C:\\Processos\\${"pasta\\".repeat(15)}contrato.pdf`;
+    toast("success", path);
+    toast("success", "Texto copiado.");
+    vi.advanceTimersByTime(5900);
+    expect(shown()).toEqual([path, "Texto copiado."]);
+    vi.advanceTimersByTime(200);
+    expect(shown()).toEqual([path]);
+    vi.advanceTimersByTime(8000);
+    expect(shown()).toEqual([]);
+    vi.useRealTimers();
+  });
+
+  it("com a janela escondida, o tempo só começa a contar quando ela volta", () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    toast("success", "Texto copiado.");
+    vi.advanceTimersByTime(60_000);
+    expect(shown()).toEqual(["Texto copiado."]);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(5900);
+    expect(shown()).toEqual(["Texto copiado."]);
+    vi.advanceTimersByTime(200);
+    expect(shown()).toEqual([]);
+    hidden.mockRestore();
+    vi.useRealTimers();
   });
 
   it("o trabalho rápido não pisca aviso; o demorado mostra que corre", async () => {

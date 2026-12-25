@@ -67,7 +67,7 @@ async function openPreview(app: ViewerApp) {
     .getByRole("toolbar")
     .getByRole("button", { name: /^Anexos/ })
     .click();
-  await app.workspace.getByRole("button", { name: "Visualizar" }).click();
+  await app.workspace.getByRole("button", { name: DRAFT.name, exact: true }).click();
   const dialog = app.page.getByRole("dialog");
   await expect(dialog.getByRole("article")).toBeVisible();
   return dialog;

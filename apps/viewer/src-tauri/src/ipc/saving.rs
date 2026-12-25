@@ -11,23 +11,22 @@ use tauri::{AppHandle, Runtime};
 use super::documents::pick_copy_path;
 use super::dto::{CloseOutcome, SavedFile};
 use super::{blocking, state_of};
-use crate::closing::Writes;
-use crate::documents::DocumentId;
+use crate::closing::{Closing, Writes};
+use crate::documents::{DocumentId, display_name};
 use crate::error::IpcError;
 use crate::saving;
-use crate::state::display_name;
 
 /// O cabeçalho com o id do documento cujos bytes vêm no corpo.
 const DOCUMENT_HEADER: HeaderName = HeaderName::from_static("document-id");
 
-/// O documento alterado que uma chamada traz.
+/// O que uma chamada traz de um documento — ele alterado, o texto dele —, no corpo.
 #[derive(Debug, PartialEq, Eq)]
-pub struct EditedDocument {
-    id: DocumentId,
-    bytes: Vec<u8>,
+pub struct DocumentBody {
+    pub id: DocumentId,
+    pub bytes: Vec<u8>,
 }
 
-impl EditedDocument {
+impl DocumentBody {
     fn from_parts(headers: &HeaderMap, body: &InvokeBody) -> Result<Self, IpcError> {
         let id = headers
             .get(DOCUMENT_HEADER)
@@ -39,7 +38,7 @@ impl EditedDocument {
     }
 }
 
-impl<'de, R: Runtime> CommandArg<'de, R> for EditedDocument {
+impl<'de, R: Runtime> CommandArg<'de, R> for DocumentBody {
     fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
         Self::from_parts(command.message.headers(), command.message.payload()).map_err(InvokeError::from)
     }
@@ -47,7 +46,7 @@ impl<'de, R: Runtime> CommandArg<'de, R> for EditedDocument {
 
 /// Os bytes do corpo. Quando o protocolo próprio do Tauri não está disponível, ele manda o
 /// corpo binário pela ponte de mensagens, como uma lista JSON de números.
-fn binary_body(body: &InvokeBody) -> Option<Vec<u8>> {
+pub fn binary_body(body: &InvokeBody) -> Option<Vec<u8>> {
     match body {
         InvokeBody::Raw(bytes) => Some(bytes.clone()),
         InvokeBody::Json(serde_json::Value::Array(numbers)) => numbers
@@ -60,7 +59,7 @@ fn binary_body(body: &InvokeBody) -> Option<Vec<u8>> {
 
 /// Salva o documento alterado no arquivo de onde ele veio.
 #[tauri::command]
-pub async fn save_document<R: Runtime>(edited: EditedDocument, app: AppHandle<R>) -> Result<SavedFile, IpcError> {
+pub async fn save_document<R: Runtime>(edited: DocumentBody, app: AppHandle<R>) -> Result<SavedFile, IpcError> {
     blocking(move || {
         let state = state_of(&app);
         let writing = state.closing.writing(state.documents.get(edited.id)?.name.clone());
@@ -78,7 +77,7 @@ pub async fn save_document<R: Runtime>(edited: EditedDocument, app: AppHandle<R>
 /// Salva uma cópia do documento alterado onde a pessoa escolher.
 #[tauri::command]
 pub async fn save_edited_copy<R: Runtime>(
-    edited: EditedDocument,
+    edited: DocumentBody,
     app: AppHandle<R>,
 ) -> Result<Option<SavedFile>, IpcError> {
     blocking(move || {
@@ -136,15 +135,10 @@ pub async fn acknowledge_close<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcE
 #[tauri::command]
 pub async fn close_window<R: Runtime>(interrupt: bool, app: AppHandle<R>) -> Result<CloseOutcome, IpcError> {
     blocking(move || {
-        if !interrupt {
-            match state_of(&app).closing.settle_writes() {
-                Writes::None => {}
-                Writes::Finished => return Ok(CloseOutcome::Retry),
-                Writes::Failed => return Ok(CloseOutcome::Failed),
-                Writes::Running(names) => return Ok(CloseOutcome::Writing { names }),
-            }
+        if let Some(outcome) = held_by_writes(&state_of(&app).closing, interrupt) {
+            return Ok(outcome);
         }
-        if let Some(window) = super::main_window(&app) {
+        if let Some(window) = crate::window::main(&app) {
             window
                 .destroy()
                 .map_err(|error| IpcError::internal(format!("closing the window: {error}")))?;
@@ -154,26 +148,39 @@ pub async fn close_window<R: Runtime>(interrupt: bool, app: AppHandle<R>) -> Res
     .await
 }
 
+/// Por que o app não pode fechar agora, se o que está sendo gravado o segura.
+pub(super) fn held_by_writes(closing: &Closing, interrupt: bool) -> Option<CloseOutcome> {
+    if interrupt {
+        return None;
+    }
+    match closing.settle_writes() {
+        Writes::None => None,
+        Writes::Finished => Some(CloseOutcome::Retry),
+        Writes::Failed => Some(CloseOutcome::Failed),
+        Writes::Running(names) => Some(CloseOutcome::Writing { names }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
     use tauri::http::{HeaderMap, HeaderValue};
     use tauri::ipc::InvokeBody;
 
-    use super::EditedDocument;
+    use super::DocumentBody;
 
-    fn read(id: Option<&'static str>, body: &InvokeBody) -> Option<EditedDocument> {
+    fn read(id: Option<&'static str>, body: &InvokeBody) -> Option<DocumentBody> {
         let headers: HeaderMap = id
             .map(|id| (super::DOCUMENT_HEADER, HeaderValue::from_static(id)))
             .into_iter()
             .collect();
-        EditedDocument::from_parts(&headers, body).ok()
+        DocumentBody::from_parts(&headers, body).ok()
     }
 
     #[test]
     fn the_document_is_read_in_both_forms_the_bridge_sends() {
         let expected = || {
-            Some(EditedDocument {
+            Some(DocumentBody {
                 id: 7,
                 bytes: vec![37, 80],
             })

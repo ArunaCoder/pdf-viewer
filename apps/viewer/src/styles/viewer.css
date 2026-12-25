@@ -22,7 +22,7 @@
 }
 
 .workspace.sidebar-open {
-  grid-template-columns: var(--sidebar-w) 1fr 0;
+  grid-template-columns: var(--sidebar-fit) 1fr 0;
 }
 
 .workspace.drawer-open {
@@ -30,25 +30,39 @@
 }
 
 .workspace.sidebar-open.drawer-open {
-  grid-template-columns: var(--sidebar-w) 1fr var(--drawer-w);
+  grid-template-columns: var(--sidebar-fit) 1fr var(--drawer-w);
 }
 
+/* Do documento que não abriu não há miniatura nem sumário, e a mensagem fica com o meio. */
+.workspace:has(.load-error) {
+  --sidebar-fit: 0px;
+
+  transition: none;
+}
+
+/* `clip`, e não `hidden`: o foco posto num painel que ainda desliza rolaria a coluna para mostrar
+ * o que ela corta, e o conteúdo andaria para o lado até o fim do movimento. Como quem corta assim
+ * não rola, a altura também precisa do mínimo zero, ou a coluna cresceria com a lista. */
 .sidebar-slot {
   min-width: 0;
-  overflow: hidden;
+  min-height: 0;
+  overflow: clip;
 }
 
-/* O aviso do documento em cima, quando há, e a página no resto. */
+/* O aviso do documento e a barra de anotação em cima, quando há, e a página no resto. */
 .viewer-wrap {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 }
 
+/* O pdf.js empilha o que flutua na página com números altíssimos: isolados, o balão de um
+ * comentário não cobre os menus e avisos do app. */
 .viewer-area {
-  grid-row: 2;
+  grid-row: 3;
   position: relative;
+  isolation: isolate;
   min-width: 0;
 }
 
@@ -129,9 +143,73 @@
   cursor: wait;
 }
 
+/* ── Ferramentas do mouse ────────────────────────────────────────────────── */
+
+/* A mão vale também por cima do texto, que tem cursor próprio. */
+.viewer-container.hand,
+.viewer-container.hand .textLayer :is(span, br) {
+  cursor: grab;
+  user-select: none;
+}
+
+.viewer-container.hand.grabbing,
+.viewer-container.hand.grabbing .textLayer :is(span, br) {
+  cursor: grabbing;
+}
+
+/* Enquanto se marca uma área, a página é só o fundo dela. */
+.viewer-container.picking {
+  cursor: crosshair;
+}
+
+.viewer-container.picking .pdfViewer {
+  isolation: isolate;
+  pointer-events: none;
+  user-select: none;
+}
+
+.area-mark {
+  position: absolute;
+  border: 2px solid var(--accent-ring);
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+
+.area-hint {
+  position: absolute;
+  top: var(--space-4);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--space-5));
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-1);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-sm);
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.area-hint:empty {
+  visibility: hidden;
+}
+
 .viewer-container .textLayer .highlight {
-  --highlight-bg-color: rgb(168 85 247 / 0.32);
-  --highlight-selected-bg-color: rgb(217 70 239 / 0.62);
+  --highlight-bg-color: var(--match);
+  --highlight-selected-bg-color: var(--match-current);
+}
+
+/* É o contorno que distingue a ocorrência atual: o fundo que bastasse apagaria a palavra. */
+.viewer-container .textLayer .highlight.selected {
+  outline: 2px solid var(--match-ring);
+}
+
+/* A caixa de lista não traz a cor da letra, e a do app pode ser clara. */
+.viewer-container .annotationLayer select {
+  color: var(--paper-text);
 }
 
 /* O balão do comentário: a cor de fundo vem da anotação, sempre clara; por isso o texto usa a
@@ -202,4 +280,9 @@
 .load-error p {
   margin: 0;
   color: var(--text-2);
+}
+
+.load-error-actions {
+  display: flex;
+  gap: var(--space-2);
 }

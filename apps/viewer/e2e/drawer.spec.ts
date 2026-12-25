@@ -156,7 +156,7 @@ test.describe("clipe na página", () => {
   test("num portfólio lido pela metade, o clipe ainda leva ao anexo dele", async ({ app }) => {
     await app.launch(withClips({ portfolio: true, initialId: 1, incomplete: true }));
     await app.page.getByRole("button", { name: "Ver o anexo outro.xml" }).click();
-    await expect(app.page.locator(".attachment-note")).toBeVisible();
+    await expect(app.page.locator(".drawer")).toContainText("A lista pode estar incompleta");
     await expect(app.page.locator(".attachment.revealed")).toHaveCount(1);
     await expect(app.page.getByRole("button", { name: "outro.xml", exact: true })).toBeFocused();
   });
@@ -168,16 +168,34 @@ test.describe("clipe na página", () => {
   });
 });
 
-test("o convite para ver os anexos sai quando a gaveta abre ou a aba fecha", async ({ app }) => {
+test("o convite para ver os anexos sai quando a gaveta abre", async ({ app }) => {
   await app.launch(ONE_DOCUMENT);
   const notice = app.page.locator(".toast", { hasText: "contrato.pdf tem 2 anexos." });
   await notice.getByRole("button", { name: "Ver anexos" }).click();
   await expect(app.page.locator(".drawer")).toBeVisible();
   await expect(notice).toHaveCount(0);
+});
+
+test("o convite para ver os anexos sai quando a aba fecha", async ({ app }) => {
   await app.launch(ONE_DOCUMENT);
+  const notice = app.page.locator(".toast", { hasText: "contrato.pdf tem 2 anexos." });
   await expect(notice).toBeVisible();
   await app.page.keyboard.press("Control+W");
   await expect(notice).toHaveCount(0, { timeout: 2000 });
+});
+
+test("o convite não fica sobre a página de quem começou a ler", async ({ app }) => {
+  const notice = app.page.locator(".toast", { hasText: "contrato.pdf tem 2 anexos." });
+  const page = app.workspace.locator(".viewer-container");
+  await app.launch(ONE_DOCUMENT);
+  await page.hover();
+  await app.page.keyboard.press("F6");
+  await expect(notice, "pelo teclado ele continua ao alcance").toBeVisible();
+  await expect(notice.getByRole("button", { name: "Ver anexos" })).toBeFocused();
+  await app.page.mouse.wheel(0, 200);
+  await expect(notice).toHaveCount(0, { timeout: 2000 });
+  await expect(page, "o foco volta à leitura").toBeFocused();
+  await expect(app.page.getByRole("button", { name: /^Anexos/ })).toContainText("2");
 });
 
 test("o convite de um documento que está atrás o traz para a frente, com a gaveta", async ({
@@ -209,10 +227,12 @@ test("Enter em cada botão do anexo faz o que o botão diz", async ({ app }) => 
   expect(await app.calls("save_attachment")).toHaveLength(1);
   await expect(app.page.getByRole("dialog")).toHaveCount(0);
 
-  await item.getByRole("button", { name: "Visualizar" }).press("Enter");
+  const more = item.getByRole("button", { name: "Mais opções: nota.xml" });
+  await more.press("Enter");
+  await app.page.getByRole("menuitem", { name: "Visualizar" }).press("Enter");
   await expect(app.page.getByRole("dialog", { name: "nota.xml" })).toBeVisible();
   await app.page.keyboard.press("Escape");
-  await expect(item.getByRole("button", { name: "Visualizar" })).toBeFocused();
+  await expect(more, "o foco volta a quem abriu o menu").toBeFocused();
 
   await item.locator(".attachment-name").press("Enter");
   await expect(app.page.getByRole("dialog", { name: "nota.xml" })).toBeVisible();

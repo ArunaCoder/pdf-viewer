@@ -1,8 +1,8 @@
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 // A porta é fixa (strictPort) porque o tauri.conf.json aponta para ela no devUrl.
 const host = process.env.TAURI_DEV_HOST;
@@ -11,10 +11,11 @@ const host = process.env.TAURI_DEV_HOST;
 /// CMaps das fontes CJK, as 14 fontes padrão, os decodificadores WebAssembly (JPEG 2000,
 /// JBIG2, perfis de cor), o perfil ICC e os ícones das anotações sem aparência própria.
 /// Copiados para `public/pdfjs/` a cada build — a pasta é derivada e ignorada pelo git —, saem
-/// no `dist/` servidos pela própria origem do app, que é o que a CSP `default-src 'self'`
-/// permite.
+/// no `dist/` servidos pela própria origem do app, que é o que a CSP permite.
 const PDFJS_ASSETS: Array<{ from: string; to: string; only?: RegExp }> = [
-  ...["cmaps", "standard_fonts", "wasm", "iccs"].map((dir) => ({ from: dir, to: dir })),
+  ...["cmaps", "standard_fonts", "iccs"].map((dir) => ({ from: dir, to: dir })),
+  // Menos o QuickJS, que roda o JavaScript de um PDF: o app não o roda.
+  { from: "wasm", to: "wasm", only: /^(?!quickjs)/ },
   // O resto da pasta são os botões do visualizador do pdf.js, que o app não usa.
   { from: "web/images", to: "images", only: /^annotation-.*\.svg$/ },
 ];
@@ -30,11 +31,71 @@ function copyPdfjsAssets(): void {
   }
 }
 
+interface Change {
+  from: string;
+  to: string;
+}
+
+/// Uma versão nova do pdf.js muda o texto: melhor parar aqui do que entregar sem a correção.
+function changed(code: string, changes: Change[]): string {
+  return changes.reduce((text, { from, to }) => {
+    if (text.split(from).length !== 2) throw new Error(`pdf.js changed: ${from}`);
+    return text.replace(from, () => to);
+  }, code);
+}
+
+/// O pdf.js anota onde desenhou cada imagem, e a leitura noturna precisa disso para poupar as
+/// fotografias. Dentro de um grupo de transparência, que ele desenha à parte e depois põe na
+/// página, a anotação saía com o canto do grupo no lugar do canto da página. E os números de 16
+/// bits em que ele a guarda erram por um pixel numa página ampliada.
+const IMAGE_PLACE_FIX: Change[] = [
+  // Os três rastreadores, um dentro do outro: só o de dentro sabe onde o grupo começa.
+  ...[
+    ["#clipBox", "Util.multiplyByDOMMatrix(this.#baseTransformStack.at(-1), ctx.getTransform())"],
+    ["#bboxTracker.clipBox", "this.#bboxTracker.placeOf(ctx)"],
+    ["#dependencyTracker.clipBox", "this.#dependencyTracker.placeOf(ctx)"],
+  ].map(([box, place]) => {
+    const getter = `  get clipBox() {\n    return this.${box};\n  }\n`;
+    return { from: getter, to: `${getter}  placeOf(ctx) {\n    return ${place};\n  }\n` };
+  }),
+  {
+    from: "this.imagesTracker?.record(ctx, width, height, this.dependencyTracker.clipBox);",
+    to: "this.imagesTracker?.record(this.dependencyTracker.placeOf(ctx), width, height, this.dependencyTracker.clipBox);",
+  },
+  {
+    from: "  record(ctx, width, height, clipBox) {",
+    to: "  record(transform, width, height, clipBox) {",
+  },
+  {
+    from: "    const transform = getCurrentTransform(ctx);\n    let coords;",
+    to: "    let coords;",
+  },
+  { from: "FeatureTest.isFloat16ArraySupported ? Float16Array : Float32Array", to: "Float32Array" },
+];
+
+/// A Apache-2.0 pede que o arquivo modificado diga que o foi. O `!` é o que faz o aviso ficar no
+/// arquivo minificado.
+const IMAGE_PLACE_NOTICE = `/*! pdf.js was modified by Violeta PDF: it also records where the images inside a transparency
+ * group are, and with more precision. The change is in apps/viewer/vite.config.ts, at
+ * https://github.com/ArunaCoder/pdf-viewer. */
+`;
+
+function placeImages(): Plugin {
+  return {
+    name: "pdfjs-image-places",
+    enforce: "pre",
+    transform: (code, id) =>
+      /pdfjs-dist\/build\/pdf\.mjs$/.test(id)
+        ? { code: IMAGE_PLACE_NOTICE + changed(code, IMAGE_PLACE_FIX), map: null }
+        : null,
+  };
+}
+
 /// Ao contar as páginas de um arquivo danificado, o pdf.js para na primeira que não consegue
 /// ler, e as seguintes somem do documento. Aqui a contagem segue adiante: a página ruim fica
 /// com o erro dela, e as outras, no lugar certo. Um filho da árvore é visitado uma vez só, com
 /// erro ou sem, e a contagem continua a acabar.
-const COUNTING_FIX: Array<{ from: string; to: string }> = [
+const COUNTING_FIX: Change[] = [
   { from: "const o=r[s];let l;", to: "const o=r[s];e.posInKids++;let l;" },
   {
     from: 'contains circular reference."));break}n.put(o);try{l=await i.fetchAsync(o)}catch(e){addPageError(e);break}}else l=o;',
@@ -47,18 +108,21 @@ const COUNTING_FIX: Array<{ from: string; to: string }> = [
   { from: "posInKids:0});e.posInKids++}return r}", to: "posInKids:0})}return r}" },
 ];
 
+/// A Apache-2.0 pede que o arquivo modificado diga que o foi.
+const WORKER_NOTICE = `/* This file was modified by Violeta PDF: when counting the pages of a damaged document,
+ * pdf.js goes on after a page it cannot read, instead of stopping there. The change is in
+ * apps/viewer/vite.config.ts, at https://github.com/ArunaCoder/pdf-viewer. */
+`;
+
 function writePdfjsWorker(): void {
   const name = "pdf.worker.min.mjs";
   const source = new URL(`node_modules/pdfjs-dist/build/${name}`, import.meta.url);
-  let code = readFileSync(source, "utf8");
-  for (const { from, to } of COUNTING_FIX) {
-    // Uma versão nova do pdf.js muda o texto: melhor parar aqui do que entregar sem a correção.
-    if (code.split(from).length !== 2) throw new Error(`pdf.js worker changed: ${from}`);
-    code = code.replace(from, () => to);
-  }
-  writeFileSync(new URL(`public/pdfjs/${name}`, import.meta.url), code);
+  const code = changed(readFileSync(source, "utf8"), COUNTING_FIX);
+  writeFileSync(new URL(`public/pdfjs/${name}`, import.meta.url), WORKER_NOTICE + code);
 }
 
+// Do zero: o que uma versão anterior copiou e esta não copia não fica para trás.
+rmSync(fileURLToPath(new URL("public/pdfjs", import.meta.url)), { recursive: true, force: true });
 copyPdfjsAssets();
 writePdfjsWorker();
 
@@ -75,6 +139,9 @@ function productionCsp(): string {
 export default defineConfig({
   // Tauri cuida do clear screen; preserva os logs do Rust no terminal.
   clearScreen: false,
+  plugins: [placeImages()],
+  // Pré-empacotado para o `npm run app`, o pdf.js não passaria pelo plugin.
+  optimizeDeps: { exclude: ["pdfjs-dist"] },
   server: {
     port: 1430,
     strictPort: true,
@@ -91,5 +158,7 @@ export default defineConfig({
     // O worker do pdf.js tem ~1,3 MB minificado, e o app o carrega do disco, não da rede:
     // o aviso de chunk grande do Vite é sobre tempo de download, que aqui não existe.
     chunkSizeWarningLimit: 1400,
+    // Os avisos de licença, e o de que o pdf.js foi modificado, ficam no arquivo.
+    rolldownOptions: { output: { comments: { legal: true } } },
   },
 });

@@ -5,7 +5,7 @@ use roxmltree::Node;
 use super::reader::{Place, Reader};
 use super::styles::TextProps;
 use crate::archive::resolve_path;
-use crate::sink::{ends_in_space, first_chars, has_content};
+use crate::sink::{Extent, ends_in_space, first_chars, has_content};
 use crate::xml::{attr, child, elements, is};
 use crate::{Block, Footnote, FootnoteKind, Inline, Marks, Omission};
 
@@ -88,7 +88,15 @@ impl<'d, 'i> Reader<'_, '_, 'd, 'i> {
             // variável de `text:display="none"` foi feita para não aparecer.
             "number" | "script" | "event-listeners" => {}
             _ if attr(node, "display") == Some("none") => {}
-            // Hiperlink, campo (data, autor, referência): vale o texto que mostram.
+            // O link do texto e o de um desenho; o `#` leva a um ponto do próprio documento.
+            "a" => {
+                let start = Extent::of(out);
+                self.inlines(node, props, at.deeper(), out);
+                if let Some(target) = attr(node, "href").filter(|href| !href.starts_with('#')) {
+                    self.sink.push_link_target(out, start, target);
+                }
+            }
+            // Campo (data, autor, referência): vale o texto que mostra.
             _ => self.inlines(node, props, at.deeper(), out),
         }
     }

@@ -35,7 +35,9 @@ O portão da entrega é **um comando**: `npm run gate` (Biome, `tsc`, clippy ped
 
 O PDF é **entrada hostil**. O crate `pdf-attachments` é o dono das réguas, e o resto as aplica:
 
-- Leitura com teto de descompressão (`MAX_OBJECT_STREAM_BYTES`, `ExtractLimits`), travessia de árvore com profundidade máxima e detecção de ciclo.
+- Abrir o PDF tem custo limitado pelo tamanho dele (`budget.rs`), e extrair um anexo, por um teto de descompressão (`ExtractLimits`); travessia de árvore com profundidade máxima e detecção de ciclo.
+- O `lopdf` nunca recebe o arquivo inteiro: quem lê a estrutura é o `pdf.rs`, e só chega ao documento a chave que está em `load::Scope`. Chave nova que se consulte entra ali.
+- O que não se conseguiu ler se diz: a lista de anexos ou de assinaturas que ficou pela metade nunca passa por "não há".
 - Nome de anexo só vira caminho por `file_name::safe_file_name`; executável nunca é entregue ao sistema, e tipo de risco só com a confirmação do usuário (`kind::open_verdict`); todo arquivo extraído leva a marca de download (`Zone.Identifier`).
 - **Nenhum caminho de arquivo vem do webview**: abrir e salvar usam o seletor nativo chamado pelo Rust; documento e anexo trafegam por id. Diálogos, escrita e `opener` não têm permissão na capability.
 - Links externos só `http`, `https` e `mailto`, abertos pelo Rust; a navegação da janela é recusada (`navigation.rs`). CSP sem script externo nem `eval`.

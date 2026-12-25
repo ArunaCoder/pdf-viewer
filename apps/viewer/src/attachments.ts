@@ -1,58 +1,48 @@
-// O painel de anexos do documento e a pré-visualização de cada anexo.
+// O painel de anexos do documento: o cabeçalho, o filtro, a seleção e os gestos.
 //
 // Tudo o que se decide sobre um anexo — tipo, se pode abrir, se confere com o que o PDF
 // declara — vem pronto do Rust. Aqui só se escolhe como mostrar.
 
 import { askAboutBlocked, confirmOpen } from "./attachment-dialogs";
+import { AttachmentGrid } from "./attachment-grid";
+import {
+  listRows,
+  listStatus,
+  SORT_NAMES,
+  type Sort,
+  selectAll,
+  selectRange,
+} from "./attachment-list";
 import {
   batchNotice,
-  blockedOnes,
   integrityNote,
+  isBlocked,
   missingNote,
   savedNotice,
 } from "./attachment-notes";
-import { renderDocument } from "./document-preview";
+import { AttachmentPreview, warningNote } from "./attachment-preview";
 import { append, clear, el } from "./dom";
-import {
-  attachmentMeta,
-  countLabel,
-  formatBytes,
-  formatIsoDate,
-  originLabel,
-  splitFileName,
-  typeLabel,
-} from "./format";
+import { countLabel, originLabel } from "./format";
 import { type IconName, icon } from "./icons";
 import {
   type Attachment,
-  type AttachmentKind,
   type AttachmentListing,
-  attachmentBytes,
-  attachmentDocumentPreview,
   type DocumentInfo,
-  errorMessage,
   type Integrity,
   type IpcFailure,
   openAttachmentAsDocument,
   openAttachmentExternally,
-  saveAllAttachments,
   saveAttachment,
+  saveAttachments,
   toFailure,
   type Unreadable,
   verifyAttachment,
 } from "./ipc";
-import { button, modal, toast, withProgress } from "./ui";
+import { button, type MenuEntry, showMenu, toast, withProgress } from "./ui";
 
-/** O teto do texto exibido na prévia; o resto do arquivo fica para salvar. */
-const MAX_PREVIEW_CHARS = 400_000;
-
-const KIND_ICONS: Record<AttachmentKind, IconName> = {
-  pdf: "file-pdf",
-  image: "image",
-  text: "file-text",
-  document: "file-text",
-  other: "archive",
-};
+/** De quantos anexos em diante a seleção poupa trabalho, e de quantos em diante o filtro. */
+const MIN_TO_SELECT = 3;
+const MIN_TO_FILTER = 8;
 
 export interface AttachmentHost {
   documentId: number;
@@ -87,10 +77,76 @@ type PanelState =
 
 export class AttachmentsPanel {
   readonly root: HTMLElement;
+  /** O que o leitor de tela diz do painel que se abriu sozinho; fica fora dele, sempre no lugar. */
+  readonly announcement = el("p", { class: "visually-hidden", attrs: { role: "status" } });
   private readonly body = el("div", { class: "drawer-body" });
   private readonly count = el("span", { class: "drawer-count" });
-  private readonly saveAll: HTMLButtonElement;
+  private readonly saveMany = button({
+    label: "Salvar todos",
+    icon: "download",
+    variant: "soft",
+    size: "sm",
+    onClick: () => this.saveChosen(),
+  });
+  private readonly filter = el("input", {
+    attrs: {
+      type: "search",
+      placeholder: "Filtrar anexos",
+      "aria-label": "Filtrar anexos",
+      autocomplete: "off",
+      spellcheck: "false",
+    },
+    on: { input: () => this.arrange(), keydown: (event) => this.onFilterKey(event) },
+  });
+  private readonly clearFilter = button({
+    icon: "x",
+    title: "Limpar filtro",
+    size: "sm",
+    onClick: () => this.resetFilter(),
+  });
+  private readonly sortButton = button({
+    icon: "sort",
+    title: "Ordenar",
+    size: "sm",
+    attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+    onClick: () => this.sortMenu(),
+  });
+  private readonly finding = el("div", { class: "attachment-finding" }, [
+    el("div", { class: "attachment-filter" }, [icon("search", 15), this.filter, this.clearFilter]),
+    this.sortButton,
+  ]);
+  private readonly allBox = el("input", {
+    attrs: { type: "checkbox" },
+    on: { change: () => this.selectShown(this.allBox.checked) },
+  });
+  private readonly status = el("span", { class: "attachment-status", attrs: { role: "status" } });
+  private readonly tools = el("div", { class: "attachment-tools" }, [
+    this.finding,
+    el("div", { class: "attachment-selection" }, [
+      el("label", {}, [this.allBox, "Selecionar todos"]),
+      this.status,
+    ]),
+  ]);
+  private readonly noneFound = el("div", { class: "empty-note" }, [
+    icon("search", 22),
+    el("p", { text: "Nenhum anexo com esse filtro." }),
+  ]);
+  private readonly grid = new AttachmentGrid(this.body, {
+    activate: (attachment) => void this.activate(attachment),
+    save: (attachment) => this.save(attachment),
+    entries: (attachment) => this.entries(attachment),
+    select: (id, on, extend) => {
+      const from = extend ? this.lastSelected : null;
+      this.lastSelected = id;
+      this.setSelected(selectRange(this.selected, this.grid.shownIds, { from, to: id, on }));
+    },
+    selectShown: () => this.selectShown(true),
+  });
   private state: PanelState = { kind: "loading" };
+  private sort: Sort = "document";
+  private selected: ReadonlySet<number> = new Set();
+  /** De onde a seleção com Shift se estende. */
+  private lastSelected: number | null = null;
   /** O clipe da página que a pessoa acionou, até a próxima lista ou o próximo clipe. */
   private clip: Clip | null = null;
   private readonly opening = new Set<number>();
@@ -99,13 +155,6 @@ export class AttachmentsPanel {
     private readonly host: AttachmentHost,
     onClose: () => void,
   ) {
-    this.saveAll = button({
-      label: "Salvar todos",
-      icon: "download",
-      variant: "soft",
-      size: "sm",
-      onClick: () => this.saveEverything(),
-    });
     this.root = el("aside", { class: "drawer", attrs: { "aria-label": "Anexos" } }, [
       el("header", { class: "drawer-header" }, [
         el("div", { class: "drawer-title" }, [
@@ -114,18 +163,28 @@ export class AttachmentsPanel {
           this.count,
         ]),
         el("div", { class: "drawer-actions" }, [
-          this.saveAll,
+          this.saveMany,
           button({ icon: "x", title: "Fechar painel", size: "sm", onClick: onClose }),
         ]),
       ]),
+      this.tools,
       this.body,
     ]);
     this.render();
   }
 
+  destroy(): void {
+    this.grid.destroy();
+  }
+
+  /** Se a pessoa deixou anexos marcados ou a lista filtrada. */
+  get inUse(): boolean {
+    return this.selected.size > 0 || this.filter.value !== "";
+  }
+
   /** Quantos anexos legíveis o documento tem; `null` enquanto não se sabe. */
   get attachmentCount(): number | null {
-    return this.state.kind === "ready" ? this.state.listing.attachments.length : null;
+    return this.state.kind === "ready" ? this.attachments.length : null;
   }
 
   get failed(): boolean {
@@ -134,9 +193,18 @@ export class AttachmentsPanel {
 
   setListing(listing: AttachmentListing): void {
     this.state = { kind: "ready", listing };
+    const ids = new Set(listing.attachments.map(({ id }) => id));
+    this.selected = new Set([...this.selected].filter((id) => ids.has(id)));
     this.render();
     // O clipe pode ter sido clicado antes de a lista chegar.
     if (this.clip) this.reveal(this.clip);
+    else if (listing.initialId !== null) this.grid.reveal(listing.initialId);
+  }
+
+  /** Conta a quem não vê a tela que o painel se abriu a pedido do documento. */
+  announceOpening(): void {
+    const files = countLabel(this.attachments.length, "arquivo", "arquivos");
+    this.announcement.textContent = `O documento abriu o painel de anexos, com ${files}.`;
   }
 
   setFailure(failure: IpcFailure): void {
@@ -149,24 +217,33 @@ export class AttachmentsPanel {
     this.clip = clip;
     if (this.state.kind !== "ready") return;
     this.clip = null;
-    const id = attachmentOfClip(this.state.listing.attachments, clip)?.id;
-    for (const node of this.body.querySelectorAll<HTMLElement>(".attachment")) {
-      const chosen = node.dataset.attachment === String(id);
-      node.classList.toggle("revealed", chosen);
-      if (!chosen) continue;
-      node.scrollIntoView({ block: "nearest" });
-      node.querySelector<HTMLElement>(".attachment-name")?.focus({ preventScroll: true });
-    }
+    const id = attachmentOfClip(this.attachments, clip)?.id ?? null;
+    if (id !== null && !this.grid.shownIds.includes(id)) this.setFilter("");
+    this.grid.reveal(id);
+    if (id !== null) this.grid.focus();
   }
+
+  /** O que se pode fazer com o anexo `id`: os itens do menu dele. */
+  entriesOf(id: number): MenuEntry[] {
+    const attachment = this.attachments.find((one) => one.id === id);
+    return attachment ? this.entries(attachment) : [];
+  }
+
+  private get attachments(): Attachment[] {
+    return this.state.kind === "ready" ? this.state.listing.attachments : [];
+  }
+
+  // ── Montagem ──────────────────────────────────────────────────────────────
 
   private render(): void {
     clear(this.body);
-    this.saveAll.hidden = !(
-      this.state.kind === "ready" && this.state.listing.attachments.length > 1
-    );
+    const count = this.attachments.length;
+    this.count.textContent = count > 0 ? count.toLocaleString("pt-BR") : "";
+    this.saveMany.hidden = count < 2;
+    this.tools.hidden = count < MIN_TO_SELECT;
+    this.finding.hidden = count < MIN_TO_FILTER;
     switch (this.state.kind) {
       case "loading":
-        this.count.textContent = "";
         this.body.append(
           el("div", { class: "drawer-loading" }, [
             el("span", { class: "spinner" }),
@@ -175,13 +252,13 @@ export class AttachmentsPanel {
         );
         return;
       case "failed":
-        this.count.textContent = "";
         this.body.append(
           emptyState("alert", "Não foi possível ler os anexos", this.state.failure.message),
         );
         return;
       case "ready":
         this.renderListing(this.state.listing);
+        this.arrange();
         return;
     }
   }
@@ -189,25 +266,17 @@ export class AttachmentsPanel {
   private renderListing(listing: AttachmentListing): void {
     const { attachments, unreadable } = listing;
     const missing = missingNote(listing);
-    this.count.textContent = attachments.length > 0 ? String(attachments.length) : "";
     if (attachments.length === 0 && missing !== null) {
       this.body.append(emptyState("alert", "Não foi possível ler os anexos", missing));
     } else if (attachments.length === 0 && unreadable.length === 0) {
       this.body.append(
-        emptyState("paperclip", "Nenhum anexo", "Este PDF não carrega arquivos anexados."),
+        emptyState("paperclip", "Nenhum anexo", "Este PDF não traz outros arquivos dentro dele."),
       );
     } else if (missing !== null) {
       this.body.append(warningNote(missing));
     }
-    if (attachments.length > 0) {
-      this.body.append(
-        el(
-          "ul",
-          { class: "attachment-list" },
-          attachments.map((attachment) => this.item(attachment)),
-        ),
-      );
-    }
+    if (listing.portfolio && attachments.length > 0) this.body.append(portfolioNote());
+    if (attachments.length > 0) this.body.append(this.grid.root, this.noneFound);
     append(this.body, [
       unreadableSection(
         unreadable.filter((item) => item.reason === "missing_stream"),
@@ -217,78 +286,126 @@ export class AttachmentsPanel {
       unreadableSection(
         unreadable.filter((item) => item.reason === "not_embedded"),
         ["arquivo citado fora do PDF", "arquivos citados fora do PDF"],
-        "O documento referencia estes arquivos, mas eles não estão embutidos nele.",
+        "O documento cita estes arquivos, mas eles não vieram dentro dele.",
       ),
     ]);
   }
 
-  private item(attachment: Attachment): HTMLElement {
-    // O nome do arquivo vai junto do gesto: fora da linha dele — no leitor de tela, na lista
-    // de botões — "Salvar como…" não diria de qual anexo.
-    const action = (title: string, iconName: IconName, run: () => unknown): HTMLButtonElement =>
-      button({
-        icon: iconName,
-        title,
-        size: "sm",
-        attrs: { "aria-label": `${title}: ${attachment.name}` },
-        onClick: run,
-      });
-    const primary =
-      attachment.kind === "pdf"
-        ? action("Abrir em nova aba", "arrow-up-right", () => this.openAsTab(attachment))
-        : action("Visualizar", "eye", () => this.preview(attachment));
-    const name = el(
-      "button",
-      {
-        class: "attachment-name",
-        // As duas metades do nome seriam lidas como duas palavras.
-        attrs: { type: "button", "aria-label": attachment.name },
-        on: { click: () => void this.activate(attachment) },
-      },
-      nameParts(attachment.name),
-    );
-    return el(
-      "li",
-      {
-        class: `attachment kind-${attachment.kind}`,
-        dataset: { attachment: String(attachment.id) },
-        title: attachment.name,
-        on: {
-          dblclick: (event) => {
-            // O duplo clique num botão da linha já fez o que o botão diz.
-            if ((event.target as Element).closest("button")) return;
-            void this.activate(attachment);
-          },
-        },
-      },
-      [
-        el("span", { class: "attachment-icon" }, [
-          icon(KIND_ICONS[attachment.kind], 20),
-          el("span", { class: "attachment-ext", text: typeLabel(attachment) }),
-        ]),
-        el("div", { class: "attachment-text" }, [
-          name,
-          el("span", { class: "attachment-meta", text: attachmentMeta(attachment) }),
-          attachment.description
-            ? el("span", { class: "attachment-desc", text: attachment.description })
-            : null,
-        ]),
-        el("div", { class: "attachment-actions" }, [
-          primary,
-          action("Salvar como…", "download", () => this.save(attachment)),
-          action("Detalhes", "info", () => this.preview(attachment)),
-        ]),
-      ],
-    );
+  /** Refaz a lista com o filtro e a ordem que valem. */
+  private arrange(): void {
+    const { attachments } = this;
+    const query = this.filter.value;
+    const rows = listRows(attachments, { query, sort: this.sort });
+    this.clearFilter.hidden = query === "";
+    this.sortButton.classList.toggle("active", this.sort !== "document");
+    this.noneFound.hidden = rows.length > 0;
+    this.body.scrollTop = 0;
+    this.grid.show(rows, attachments.length >= MIN_TO_SELECT);
+    this.setSelected(this.selected);
   }
 
-  /** O gesto principal (o nome do anexo, o duplo clique): PDF abre em aba, o resto, a prévia. */
+  private setSelected(selected: ReadonlySet<number>): void {
+    this.selected = selected;
+    const shown = this.grid.shownIds;
+    const visible = shown.filter((id) => selected.has(id)).length;
+    this.allBox.checked = shown.length > 0 && visible === shown.length;
+    this.allBox.indeterminate = visible > 0 && visible < shown.length;
+    this.allBox.disabled = shown.length === 0;
+    const label = this.saveMany.querySelector("span");
+    if (label) label.textContent = selected.size > 0 ? "Salvar seleção" : "Salvar todos";
+    const status = listStatus({
+      total: this.attachments.length,
+      shown: shown.length,
+      selected: selected.size,
+      hidden: selected.size - visible,
+    });
+    // Reescrito igual, o leitor de tela o leria de novo.
+    if (this.status.textContent !== status) this.status.textContent = status;
+    this.grid.mark(selected);
+  }
+
+  /** Marca ou desmarca tudo o que o filtro mostra; o que ele esconde fica como está. */
+  private selectShown(on: boolean): void {
+    this.setSelected(selectAll(this.selected, this.grid.shownIds, on));
+  }
+
+  // ── Filtro e ordem ────────────────────────────────────────────────────────
+
+  private setFilter(query: string): void {
+    this.filter.value = query;
+    this.arrange();
+  }
+
+  private resetFilter(): void {
+    this.setFilter("");
+    this.filter.focus();
+  }
+
+  private onFilterKey(event: KeyboardEvent): void {
+    if (event.key === "Escape" && this.filter.value !== "") this.resetFilter();
+    else if (event.key !== "ArrowDown" || !this.grid.focus()) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  private sortMenu(): void {
+    showMenu(this.sortButton, [
+      { heading: "Ordenar por" },
+      ...Object.entries(SORT_NAMES).map(
+        ([sort, label]): MenuEntry => ({
+          label,
+          kind: "choice",
+          checked: sort === this.sort,
+          run: () => {
+            this.sort = sort as Sort;
+            this.arrange();
+          },
+        }),
+      ),
+    ]);
+  }
+
+  // ── Gestos ────────────────────────────────────────────────────────────────
+
+  private entries(attachment: Attachment): MenuEntry[] {
+    const show = (label: string, iconName: IconName): MenuEntry => ({
+      label,
+      icon: iconName,
+      run: () => this.preview(attachment),
+    });
+    const asTab: MenuEntry = {
+      label: "Abrir em nova aba",
+      icon: "arrow-up-right",
+      run: () => void this.openAsTab(attachment),
+    };
+    // A prévia é uma só, e o item diz o que há nela: o conteúdo ou só o que o PDF declara.
+    const reading: Record<Attachment["kind"], MenuEntry[]> = {
+      pdf: [asTab, show("Detalhes", "info")],
+      image: [show("Visualizar", "eye")],
+      text: [show("Visualizar", "eye")],
+      document: [show("Visualizar", "eye")],
+      other: [show("Detalhes", "info")],
+    };
+    return [
+      ...reading[attachment.kind],
+      { separator: true },
+      { label: "Salvar como…", icon: "download", run: () => void this.save(attachment) },
+      {
+        label: "Abrir com o aplicativo padrão",
+        icon: "external",
+        disabled: isBlocked(attachment),
+        run: () => void this.openExternally(attachment),
+      },
+    ];
+  }
+
+  /** O gesto principal: o PDF abre em aba; o resto, na prévia. */
   private async activate(attachment: Attachment): Promise<void> {
     if (attachment.kind === "pdf") await this.openAsTab(attachment);
     else this.preview(attachment);
   }
 
-  async openAsTab(attachment: Attachment): Promise<void> {
+  private async openAsTab(attachment: Attachment): Promise<void> {
     // O segundo clique de um duplo clique não abre a segunda aba.
     if (this.opening.has(attachment.id)) return;
     this.opening.add(attachment.id);
@@ -306,7 +423,7 @@ export class AttachmentsPanel {
     }
   }
 
-  async save(attachment: Attachment): Promise<void> {
+  private async save(attachment: Attachment): Promise<void> {
     try {
       const saved = await saveAttachment(this.host.documentId, attachment.id);
       if (!saved) return;
@@ -317,7 +434,7 @@ export class AttachmentsPanel {
     }
   }
 
-  async openExternally(attachment: Attachment): Promise<void> {
+  private async openExternally(attachment: Attachment): Promise<void> {
     const { open } = attachment;
     const asks = open.verdict === "confirm";
     if (asks && !(await confirmOpen(attachment, open.risk))) return;
@@ -329,17 +446,19 @@ export class AttachmentsPanel {
     }
   }
 
-  private async saveEverything(): Promise<void> {
-    if (this.state.kind !== "ready") return;
-    const { attachments } = this.state.listing;
-    const blocked = blockedOnes(attachments);
+  /** Salva os selecionados, inclusive os que o filtro esconde, ou, sem seleção, todos. */
+  private async saveChosen(): Promise<void> {
+    const { attachments, selected } = this;
+    const ids = selected.size > 0 ? [...selected] : null;
+    const chosen = ids === null ? attachments : attachments.filter(({ id }) => selected.has(id));
+    const blocked = chosen.filter(isBlocked);
     const choice =
       blocked.length > 0
-        ? await askAboutBlocked(blocked, attachments.length - blocked.length)
+        ? await askAboutBlocked(blocked, chosen.length - blocked.length)
         : "include";
     if (choice === null) return;
     try {
-      const batch = await saveAllAttachments(this.host.documentId, choice === "include");
+      const batch = await saveAttachments(this.host.documentId, ids, choice === "include");
       if (!batch) return;
       const { kind, text } = batchNotice(batch);
       toast(kind, text);
@@ -348,8 +467,16 @@ export class AttachmentsPanel {
     }
   }
 
-  preview(attachment: Attachment): void {
-    new AttachmentPreview(this, this.host.documentId, attachment).open();
+  private preview(attachment: Attachment): void {
+    new AttachmentPreview(
+      {
+        documentId: this.host.documentId,
+        openAsTab: (one) => this.openAsTab(one),
+        openExternally: (one) => this.openExternally(one),
+        save: (one) => this.save(one),
+      },
+      attachment,
+    ).open();
   }
 }
 
@@ -377,22 +504,19 @@ function unreadableSection(
   ]);
 }
 
-/** O nome com a extensão sempre à vista, por mais comprido que ele seja. */
-function nameParts(name: string): HTMLElement[] {
-  const [head, tail] = splitFileName(name);
-  return [
-    el("span", { class: "name-head", text: head }),
-    el("span", { class: "name-tail", text: tail }),
-  ];
+/** O que há de diferente no portfólio, cuja capa costuma mandar abrir outro programa. */
+function portfolioNote(): HTMLElement {
+  return el("p", { class: "attachment-note neutral" }, [
+    icon("folder-open", 16),
+    el("span", {
+      text: "Este PDF é um portfólio: ele guarda os arquivos abaixo, e a página costuma ser só a capa.",
+    }),
+  ]);
 }
 
 function warnIfSuspect(attachment: Attachment, verdict: Integrity): void {
   const { suspect, text } = integrityNote(verdict);
   if (suspect) toast("warning", `${attachment.name}: ${text}`);
-}
-
-function warningNote(text: string): HTMLElement {
-  return el("p", { class: "attachment-note" }, [icon("alert", 16), el("span", { text })]);
 }
 
 function emptyState(iconName: IconName, title: string, text: string): HTMLElement {
@@ -401,220 +525,4 @@ function emptyState(iconName: IconName, title: string, text: string): HTMLElemen
     el("strong", { text: title }),
     el("p", { text }),
   ]);
-}
-
-// ── Pré-visualização ───────────────────────────────────────────────────────
-
-class AttachmentPreview {
-  private objectUrl: string | null = null;
-
-  constructor(
-    private readonly panel: AttachmentsPanel,
-    private readonly documentId: number,
-    private readonly attachment: Attachment,
-  ) {}
-
-  open(): void {
-    const attachment = this.attachment;
-    const { body, footer, close, closed } = modal({
-      title: attachment.name,
-      subtitle: attachmentMeta(attachment),
-      icon: KIND_ICONS[attachment.kind],
-      size: "lg",
-    });
-    const stage = el("div", { class: "preview-stage" });
-    const integrity = el("div", { class: "integrity pending" }, [
-      el("span", { class: "spinner" }),
-      el("span", { text: "Conferindo integridade…" }),
-    ]);
-    body.classList.add("preview");
-    const isBlocked = attachment.open.verdict === "blocked";
-    const refusal = isBlocked ? warningNote(errorMessage("blocked_executable")) : null;
-    body.append(
-      stage,
-      el("aside", { class: "preview-details" }, [refusal, this.details(), integrity]),
-    );
-
-    const external = button({
-      label: "Abrir no app padrão",
-      icon: "external",
-      onClick: () => this.panel.openExternally(attachment),
-    });
-    if (isBlocked) {
-      external.disabled = true;
-      external.title = errorMessage("blocked_executable");
-    }
-    footer.append(
-      external,
-      button({
-        label: "Salvar como…",
-        icon: "download",
-        onClick: () => this.panel.save(attachment),
-      }),
-      attachment.kind === "pdf"
-        ? button({
-            label: "Abrir em nova aba",
-            icon: "arrow-up-right",
-            variant: "primary",
-            onClick: () => {
-              close();
-              void this.panel.openAsTab(attachment);
-            },
-          })
-        : button({ label: "Fechar", variant: "primary", onClick: close }),
-    );
-    void closed.then(() => this.release());
-    void this.fillStage(stage);
-    void this.checkIntegrity(integrity);
-  }
-
-  private details(): HTMLElement {
-    const a = this.attachment;
-    const rows: Array<[string, string | null]> = [
-      ["Tipo", typeLabel(a)],
-      ["Tipo que o PDF declara", a.mimeType],
-      ["Nome ao salvar", a.fileName === a.name ? null : a.fileName],
-      ["Pasta", a.folder.length > 0 ? a.folder.join(" › ") : null],
-      ["Tamanho declarado", a.declaredSize === null ? null : formatBytes(a.declaredSize)],
-      ["Anexado a", originLabel(a.origin)],
-      ["Criado em", formatIsoDate(a.created)],
-      ["Modificado em", formatIsoDate(a.modified)],
-      ["Relação com o PDF", a.relationship],
-      ["Descrição", a.description],
-    ];
-    return el(
-      "dl",
-      { class: "properties compact" },
-      rows
-        .filter((row): row is [string, string] => row[1] !== null)
-        .flatMap(([label, value]) => [el("dt", { text: label }), el("dd", { text: value })]),
-    );
-  }
-
-  private async fillStage(stage: HTMLElement): Promise<void> {
-    const a = this.attachment;
-    if (a.kind === "pdf") {
-      stage.append(
-        placeholder(
-          "file-pdf",
-          "Documento PDF",
-          "Abra em uma nova aba para ler com todos os recursos do visualizador.",
-        ),
-      );
-      return;
-    }
-    if (a.kind === "other") {
-      stage.append(
-        a.open.verdict === "blocked"
-          ? placeholder(
-              "shield-alert",
-              "Pode executar código",
-              "Programas, scripts, atalhos e imagens de disco anexados a um PDF são um meio comum de ataque.",
-            )
-          : placeholder(
-              "archive",
-              "Sem pré-visualização",
-              "Este tipo de arquivo não tem pré-visualização. Salve-o ou abra no app padrão.",
-            ),
-      );
-      return;
-    }
-    stage.append(
-      el("div", { class: "drawer-loading" }, [el("span", { class: "spinner" }), "Carregando…"]),
-    );
-    try {
-      if (a.kind === "document") {
-        const preview = await attachmentDocumentPreview(this.documentId, a.id);
-        clear(stage);
-        stage.classList.add("document");
-        stage.append(renderDocument(preview));
-        return;
-      }
-      const bytes = await attachmentBytes(this.documentId, a.id);
-      clear(stage);
-      if (a.kind === "image") this.showImage(stage, bytes);
-      else showText(stage, bytes);
-    } catch (error) {
-      clear(stage);
-      stage.append(placeholder("alert", "Não foi possível carregar", toFailure(error).message));
-    }
-  }
-
-  private showImage(stage: HTMLElement, bytes: ArrayBuffer): void {
-    this.objectUrl = URL.createObjectURL(
-      new Blob([bytes], { type: this.attachment.imageType ?? "" }),
-    );
-    const image = el("img", {
-      class: "preview-image",
-      attrs: { alt: this.attachment.name, src: this.objectUrl },
-    });
-    image.addEventListener("error", () => {
-      image.replaceWith(
-        placeholder(
-          "image",
-          "Imagem ilegível",
-          "O conteúdo não é uma imagem que o visualizador consiga desenhar.",
-        ),
-      );
-    });
-    stage.classList.add("checkerboard");
-    stage.append(image);
-  }
-
-  private async checkIntegrity(target: HTMLElement): Promise<void> {
-    try {
-      const verdict = await verifyAttachment(this.documentId, this.attachment.id);
-      renderIntegrity(target, verdict);
-    } catch (error) {
-      target.className = "integrity bad";
-      clear(target);
-      target.append(icon("alert", 16), el("span", { text: toFailure(error).message }));
-    }
-  }
-
-  private release(): void {
-    if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
-    this.objectUrl = null;
-  }
-}
-
-function placeholder(iconName: IconName, title: string, text: string): HTMLElement {
-  return el("div", { class: "preview-placeholder" }, [
-    el("span", { class: "preview-placeholder-icon" }, [icon(iconName, 34)]),
-    el("strong", { text: title }),
-    el("p", { text }),
-  ]);
-}
-
-/** O texto do anexo: UTF-8 quando é, Windows-1252 (o legado dos sistemas brasileiros) quando não. */
-export function decodeText(bytes: ArrayBuffer): string {
-  const view = new Uint8Array(bytes);
-  if (view[0] === 0xff && view[1] === 0xfe) return new TextDecoder("utf-16le").decode(view);
-  if (view[0] === 0xfe && view[1] === 0xff) return new TextDecoder("utf-16be").decode(view);
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(view);
-  } catch {
-    return new TextDecoder("windows-1252").decode(view);
-  }
-}
-
-function showText(stage: HTMLElement, bytes: ArrayBuffer): void {
-  const text = decodeText(bytes);
-  const truncated = text.length > MAX_PREVIEW_CHARS;
-  append(stage, [
-    el("pre", { class: "preview-text", text: truncated ? text.slice(0, MAX_PREVIEW_CHARS) : text }),
-    truncated
-      ? el("p", {
-          class: "preview-note",
-          text: "Pré-visualização truncada. Salve o arquivo para ver o conteúdo completo.",
-        })
-      : null,
-  ]);
-}
-
-function renderIntegrity(target: HTMLElement, verdict: Integrity): void {
-  const { suspect, text } = integrityNote(verdict);
-  target.className = suspect ? "integrity bad" : "integrity neutral";
-  clear(target);
-  target.append(icon(suspect ? "alert" : "info", 16), el("span", { text }));
 }

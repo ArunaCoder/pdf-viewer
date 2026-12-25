@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use crate::documents::{DocumentId, Documents, MAX_DOCUMENT_BYTES, OpenDocument, Source};
 use crate::error::{IpcError, IpcErrorCode};
-use crate::file_version::FileVersion;
+use crate::file_version::{FileVersion, same_path};
 use crate::fs_ops::{carry_internet_mark, has_content, replace_with, write_downloaded};
 
 const WHAT: &str = "saving the document";
@@ -42,7 +42,12 @@ pub fn check_edit(document: &OpenDocument, bytes: &[u8]) -> Result<(), IpcError>
     }
 }
 
-fn check_size(bytes: &[u8], limit: u64) -> Result<(), IpcError> {
+/// Confere que `bytes` não passa de `limit`.
+///
+/// # Errors
+///
+/// [`IpcErrorCode::DocumentTooLarge`].
+pub fn check_size(bytes: &[u8], limit: u64) -> Result<(), IpcError> {
     if u64::try_from(bytes.len()).is_ok_and(|size| size <= limit) {
         return Ok(());
     }
@@ -81,10 +86,7 @@ fn replace_original(path: &Path, known: &[u8], bytes: &[u8]) -> Result<(), IpcEr
     let target = through_link(path).map_err(reach_error)?;
     let metadata = fs::metadata(&target).map_err(reach_error)?;
     if metadata.permissions().readonly() {
-        return Err(IpcError::new(
-            IpcErrorCode::ReadOnlyFile,
-            format!("{} is read-only", target.display()),
-        ));
+        return Err(IpcError::new(IpcErrorCode::ReadOnlyFile, "the file is read-only"));
     }
     replace_with(&target, bytes, |temporary| {
         // O arquivo trocado é outro para o sistema, e a marca de baixado não o acompanha.
@@ -101,7 +103,7 @@ fn replace_original(path: &Path, known: &[u8], bytes: &[u8]) -> Result<(), IpcEr
         SwapError::Io(error) => io_error(error),
         SwapError::Changed => IpcError::new(
             IpcErrorCode::FileChanged,
-            format!("{} changed on disk after it was opened", target.display()),
+            "the file changed on disk after it was opened",
         ),
     })
 }
@@ -157,7 +159,7 @@ fn write_chosen(
     documents: &Documents,
     document: &OpenDocument,
     path: &Path,
-    bytes: Arc<[u8]>,
+    bytes: Arc<Vec<u8>>,
 ) -> Result<bool, IpcError> {
     if !matches!(&document.source, Source::File(original) if is_same_file(original, path)) {
         write_copy(document, path, &bytes)?;
@@ -175,7 +177,7 @@ fn write_chosen(
 }
 
 /// Faz de `bytes`, já gravado em `path`, o conteúdo do documento aberto.
-fn adopt(documents: &Documents, id: DocumentId, bytes: impl Into<Arc<[u8]>>, path: &Path) {
+fn adopt(documents: &Documents, id: DocumentId, bytes: impl Into<Arc<Vec<u8>>>, path: &Path) {
     if let Err(error) = documents.replace_content(id, bytes, version_of(path)) {
         // Gravado e fechado no meio-tempo: não há mais documento para atualizar.
         log::info!("the document was closed while it was saved: {error}");
@@ -207,11 +209,12 @@ fn version_of(path: &Path) -> Option<FileVersion> {
     File::open(path).and_then(|file| FileVersion::of(&file)).ok()
 }
 
-fn is_same_file(one: &Path, other: &Path) -> bool {
+/// Se os dois caminhos são do mesmo arquivo.
+pub fn is_same_file(one: &Path, other: &Path) -> bool {
     match (fs::canonicalize(one), fs::canonicalize(other)) {
         (Ok(one), Ok(other)) => one == other,
         // O arquivo ainda não existe, ou o volume não resolve caminhos.
-        _ => one == other,
+        _ => same_path(one, other),
     }
 }
 
@@ -277,7 +280,7 @@ mod tests {
         } = opened()?;
         assert_eq!(save_original(&documents, id, EDITED.to_vec())?, path);
         assert_eq!(fs::read(&path)?, EDITED);
-        assert_eq!(documents.get(id)?.bytes.as_ref(), EDITED);
+        assert_eq!(*documents.get(id)?.bytes, EDITED);
         assert_eq!(files_in(dir.path())?, ["requerimento.pdf"], "nenhum temporário ficou");
 
         // O pdf.js continua com o documento como foi aberto: a segunda gravação também parte
@@ -375,11 +378,7 @@ mod tests {
             Some(IpcErrorCode::FileChanged)
         );
         assert_eq!(fs::read(&path)?, changed.as_bytes());
-        assert_eq!(
-            documents.get(id)?.bytes.as_ref(),
-            ORIGINAL,
-            "o documento aberto não mudou"
-        );
+        assert_eq!(*documents.get(id)?.bytes, ORIGINAL, "o documento aberto não mudou");
         assert_eq!(files_in(dir.path())?, ["requerimento.pdf"]);
 
         // A saída que a interface oferece continua aberta.
@@ -460,7 +459,7 @@ mod tests {
         );
         assert_eq!(fs::read(&path)?, EDITED);
         assert_eq!(
-            documents.get(id)?.bytes.as_ref(),
+            *documents.get(id)?.bytes,
             EDITED,
             "senão a próxima gravação acusaria o arquivo de ter mudado"
         );

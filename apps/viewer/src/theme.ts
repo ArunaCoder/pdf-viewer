@@ -1,27 +1,39 @@
-// O tema claro/escuro. A escolha é conveniência de quem usa, guardada no navegador do app;
-// sem armazenamento disponível, o app segue no escuro, que é o tema de origem.
+// O tema claro ou escuro da página: o das preferências ou, com "igual ao do sistema", o da
+// janela, que o Windows decide.
 
-export type Theme = "dark" | "light";
+import { changeSettings, type Settings, settings, watchSettings } from "./settings";
 
-const KEY = "violeta.theme";
+type Theme = "dark" | "light";
 
-export function storedTheme(): Theme {
-  try {
-    return localStorage.getItem(KEY) === "light" ? "light" : "dark";
-  } catch {
-    return "dark";
-  }
+/** O nome de cada escolha de tema, no menu e nas Configurações. */
+export const THEME_NAMES: Record<Settings["appearance"]["theme"], string> = {
+  system: "Igual ao do Windows",
+  light: "Claro",
+  dark: "Escuro",
+};
+
+/** Onde as versões antigas guardavam o tema. */
+const OLD_KEY = "violeta.theme";
+
+const systemLight = window.matchMedia("(prefers-color-scheme: light)");
+
+/** Põe o tema na página e o mantém em dia com as preferências e com o sistema. */
+export function followTheme(): void {
+  render();
+  watchSettings(render);
+  systemLight.addEventListener("change", render);
 }
 
-export function applyTheme(theme: Theme): void {
-  document.documentElement.dataset.theme = theme;
-  try {
-    localStorage.setItem(KEY, theme);
-  } catch {
-    // Sem armazenamento, o tema vale só para esta sessão.
-  }
+/** Leva às preferências o tema que uma versão antiga guardou no navegador do app. */
+export async function adoptOldTheme(): Promise<void> {
+  const theme = localStorage.getItem(OLD_KEY);
+  if (theme === null) return;
+  localStorage.removeItem(OLD_KEY);
+  await changeSettings({ appearance: { theme: theme === "light" ? "light" : "dark" } });
 }
 
-export function currentTheme(): Theme {
-  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+function render(): void {
+  const { theme } = settings().appearance;
+  const shown: Theme = theme === "system" ? (systemLight.matches ? "light" : "dark") : theme;
+  document.documentElement.dataset.theme = shown;
 }

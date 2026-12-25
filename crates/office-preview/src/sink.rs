@@ -15,6 +15,13 @@ use crate::{
 /// tela como um texto curto, e um documento só de objetos omitidos também precisa de fim.
 const OMISSION_CHARS: usize = 16;
 
+/// Quanto se lê do endereço de um link — os navegadores param perto disto —, para o mesmo
+/// endereço enorme não custar de novo a cada citação.
+const MAX_TARGET_CHARS: usize = 2_048;
+
+/// Quanto se mostra dele: o começo é que diz de quem é o site.
+const MAX_SHOWN_TARGET_CHARS: usize = 200;
+
 /// A prévia em construção.
 pub struct Sink {
     /// Os avisos, que os leitores também alimentam.
@@ -231,6 +238,25 @@ impl Sink {
         }
     }
 
+    /// Acrescenta o endereço `target` do link cujo conteúdo é o que entrou em `out` depois de
+    /// `start`. O link sem conteúdo não aparece, e o que já se escreve com o próprio endereço
+    /// não o repete — só a igualdade vale: um texto parecido com o destino é justamente o que
+    /// quem lê precisa notar.
+    pub fn push_link_target(&mut self, out: &mut Vec<Inline>, start: Extent, target: &str) {
+        let text = start.text_after(out);
+        let target = one_line(first_chars(target, MAX_TARGET_CHARS));
+        if target.is_empty() || Extent::of(out) == start || bare_address(&text) == bare_address(&target) {
+            return;
+        }
+        let shown = first_chars(&target, MAX_SHOWN_TARGET_CHARS);
+        let mut address = shown.to_owned();
+        if shown.len() < target.len() {
+            address.push('…');
+        }
+        let chars = address.chars().count();
+        self.push_inline(out, Inline::LinkTarget(address), chars);
+    }
+
     /// Conta algo que ficou de fora, sem lugar no texto.
     pub fn count(&mut self, omission: Omission) {
         let count = self.notes.omitted.entry(omission).or_default();
@@ -319,6 +345,57 @@ impl Sink {
     }
 }
 
+/// Até onde vai o conteúdo de um parágrafo em montagem. O texto novo se junta ao último
+/// trecho quando as marcas são as mesmas, e por isso só contar trechos não basta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Extent {
+    inlines: usize,
+    last_text: usize,
+}
+
+impl Extent {
+    pub const fn of(out: &[Inline]) -> Self {
+        Self {
+            inlines: out.len(),
+            last_text: match out.last() {
+                Some(Inline::Text { text, .. }) => text.len(),
+                _ => 0,
+            },
+        }
+    }
+
+    /// O texto que entrou em `out` depois daqui.
+    fn text_after(self, out: &[Inline]) -> String {
+        let mut added = String::new();
+        for (index, inline) in out.iter().enumerate().skip(self.inlines.saturating_sub(1)) {
+            if let Inline::Text { text, .. } = inline {
+                let from = if index < self.inlines { self.last_text } else { 0 };
+                added.push_str(text.get(from..).unwrap_or_default());
+            }
+        }
+        added
+    }
+}
+
+/// `address` sem o que os editores acrescentam ao que a pessoa digitou.
+fn bare_address(address: &str) -> String {
+    let address = address.trim().to_lowercase();
+    let scheme = ["https://", "http://", "mailto:"]
+        .into_iter()
+        .find_map(|scheme| address.strip_prefix(scheme));
+    scheme.unwrap_or(&address).trim_end_matches('/').to_owned()
+}
+
+/// `address` sem os caracteres que quebram a linha, somem ou invertem a direção do texto: com
+/// eles, o que se lê não é aonde o link leva.
+fn one_line(address: &str) -> String {
+    let misleads = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+    };
+    address.trim().chars().filter(|&c| !misleads(c)).collect()
+}
+
 /// O texto que um leitor montou, separado pelo lugar que ocupa no documento.
 #[derive(Default)]
 pub struct Parts {
@@ -388,7 +465,7 @@ fn inlines_cost(inlines: &[Inline]) -> Budget {
     };
     for inline in inlines {
         match inline {
-            Inline::Text { text, .. } => cost.text += text.chars().count(),
+            Inline::Text { text, .. } | Inline::LinkTarget(text) => cost.text += text.chars().count(),
             Inline::Image(_) => cost.image_uses += 1,
             Inline::Omitted(_) => cost.text += OMISSION_CHARS,
             Inline::Break | Inline::Note(_) | Inline::PageNumber | Inline::PageCount => cost.text += 1,

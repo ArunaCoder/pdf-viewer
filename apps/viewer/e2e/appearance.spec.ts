@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 
 import { attachment, expect, listing, test } from "./app";
 import { textPdf } from "./pdf";
@@ -20,9 +20,6 @@ const attached = listing({
 });
 
 const documents = [{ name: "contrato.pdf", bytes: textPdf("Contrato", 5), listing: attached }];
-
-const useLightTheme = (page: Page) =>
-  page.addInitScript(() => localStorage.setItem("violeta.theme", "light"));
 
 /**
  * A razão de contraste entre o texto do elemento e o que está pintado atrás dele, somando os
@@ -68,11 +65,14 @@ function contrast(target: Locator): Promise<number> {
   });
 }
 
-for (const theme of ["claro", "escuro"]) {
-  test(`no tema ${theme}, avisos, erros e texto secundário se leem`, async ({ app }) => {
+for (const [name, theme] of [
+  ["claro", "light"],
+  ["escuro", "dark"],
+] as const) {
+  test(`no tema ${name}, avisos, erros e texto secundário se leem`, async ({ app }) => {
     const { page } = app;
-    if (theme === "claro") await useLightTheme(page);
     await app.launch({
+      settings: { appearance: { theme } },
       documents: [
         ...documents,
         { name: "sigiloso.pdf", bytes: textPdf("Sigiloso", 1, { password: "segredo" }) },
@@ -98,7 +98,7 @@ for (const theme of ["claro", "escuro"]) {
     await readable(page.locator(".attachments-button .badge"), "selo de anexos");
     await page.keyboard.press("Control+S");
     await readable(page.locator(".toast-error .toast-text"), "aviso de erro");
-    await page.getByRole("button", { name: "Mais opções" }).click();
+    await page.getByRole("button", { name: "Modo de página" }).click();
     await readable(page.locator(".menu-heading").first(), "título no menu");
     await readable(page.locator(".menu-shortcut").first(), "atalho no menu");
     await page.keyboard.press("Escape");
@@ -115,7 +115,7 @@ for (const theme of ["claro", "escuro"]) {
     await readable(page.locator(".preview .attachment-note span"), "por que não abre");
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "fotos.zip", exact: true }).click();
-    await page.getByRole("button", { name: "Abrir no app padrão" }).click();
+    await page.getByRole("button", { name: "Abrir com o aplicativo padrão" }).click();
     const question = page.getByRole("alertdialog");
     await readable(question.locator("dd").first(), "nome na pergunta");
     await readable(question.locator(".modal-text").first(), "motivo da pergunta");
@@ -132,7 +132,7 @@ test("o foco do teclado se vê em cada parada da janela", async ({ app }) => {
     const seen = await page.evaluate(() => {
       const node = document.activeElement;
       if (!node || node === document.body) return { what: "nada", visible: true };
-      const marks = [node, node.closest(".search-box")].filter((one) => one !== null);
+      const marks = [node, node.closest(".search-box, .zoom-box")].filter((one) => one !== null);
       const visible = marks.some((one) => {
         const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(one);
         return (outlineStyle !== "none" && outlineWidth !== "0px") || boxShadow !== "none";
@@ -161,6 +161,10 @@ test("no alto contraste do Windows, o item em foco e o que está ligado se disti
   expect(
     await style(page.getByRole("button", { name: "Painel lateral" }), "backgroundColor"),
   ).not.toBe(plain);
+  const on = page.getByRole("button", { name: "Painel lateral" });
+  const idle = await on.evaluate((node) => getComputedStyle(node).backgroundColor);
+  await on.hover();
+  await expect(on, "o mouse em cima não apaga o destaque").toHaveCSS("background-color", idle);
   await page.getByRole("button", { name: "Mais opções" }).press("Enter");
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowDown");
@@ -183,4 +187,49 @@ test("com movimento reduzido, nada se move sozinho", async ({ app }) => {
   await page.keyboard.press("Control+W");
   await expect(page.locator(".hero-mark")).toBeVisible();
   expect(await moving()).toEqual([]);
+});
+
+test("com movimento reduzido, o que abre e fecha chega ao lugar de uma vez", async ({ app }) => {
+  await app.page.emulateMedia({ reducedMotion: "reduce" });
+  await app.launch({ documents });
+  const { page } = app;
+  // Todo movimento que começa, para não depender do instante em que se olha.
+  await page.evaluate(() => {
+    const moves: string[] = [];
+    Object.assign(window, { moves });
+    const note = (event: AnimationEvent | TransitionEvent): void => {
+      const target = event.target as Element;
+      for (const animation of target.getAnimations()) {
+        if (Number(animation.effect?.getComputedTiming().duration) > 0) {
+          moves.push(`${target.className}: ${event.type}`);
+        }
+      }
+    };
+    document.addEventListener("animationstart", note, true);
+    document.addEventListener("transitionstart", note, true);
+  });
+
+  for (const name of ["Modo de página", "Aparência", "Mais opções"]) {
+    await page.getByRole("button", { name }).click();
+    await expect(page.getByRole("menu", { name })).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  await page.keyboard.press("Control+Shift+A");
+  await expect(app.workspace.locator(".drawer")).toBeVisible();
+  await page.keyboard.press("Control+Shift+A");
+  await page.keyboard.press("F4");
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Control+d");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.mouse.move(700, 500);
+  await page.keyboard.press("F11");
+  await expect(page.locator(".topbar")).not.toBeInViewport();
+  await page.mouse.move(700, 1);
+  await expect(page.locator(".topbar")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("F11");
+  await page.keyboard.press("Control+l");
+  await expect(page.locator(".shell")).toHaveClass(/presenting/);
+  expect(await page.evaluate(() => (window as unknown as { moves: string[] }).moves)).toEqual([]);
 });
