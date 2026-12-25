@@ -190,7 +190,7 @@ test("busca sem resultado é dita por extenso, e a de cada aba volta com ela", a
   const { page } = app;
   const field = page.locator(".search-input");
   await field.fill("inexistente");
-  await expect(page.locator(".search-box").getByRole("status")).toHaveText("Nenhum resultado.");
+  await expect(page.locator(".search-box").getByRole("status")).toHaveText("Nenhuma ocorrência.");
   await app.tab("a.pdf").click();
   await expect(field).toHaveValue("");
   await expect(page.locator(".search-box").getByRole("status")).toHaveText("");
@@ -333,7 +333,7 @@ test("em toda largura, a busca e os recados da barra não cobrem botão nem avis
     await page.keyboard.press("Control+F");
     await page.locator(".search-input").fill("inexistente");
     const note = page.locator(".search-box .toolbar-note");
-    await expect(note).toHaveText("Nenhum resultado.");
+    await expect(note).toHaveText("Nenhuma ocorrência.");
     await settle(app);
     for (const selector of [".search-box", ".search-box .toolbar-note"]) {
       expect(await coveredBy(app, selector), `${selector} em ${width} px`).toEqual([]);
@@ -384,7 +384,7 @@ test("a opção que restringe a busca fica à vista no campo, e explica a falta 
   await page.getByRole("menuitemcheckbox", { name: "Palavras inteiras" }).click();
   await expect(options).toHaveAccessibleName("Opções de busca: Palavras inteiras");
   await expect(options).toHaveClass(/active/);
-  await expect(note).toHaveText("Nenhum resultado com “Palavras inteiras”.");
+  await expect(note).toHaveText("Nenhuma ocorrência com “Palavras inteiras”.");
 
   await options.click();
   await page.getByRole("menuitemcheckbox", { name: "Palavras inteiras" }).click();
@@ -422,4 +422,33 @@ test("o recado que some com o foco não tira do lugar o que se está clicando", 
   await page.locator(".page-input").fill("99");
   await page.keyboard.press("Enter");
   await press();
+});
+
+test("o menu comprido passa por cima do aviso, e não por baixo", async ({ app }) => {
+  await app.page.setViewportSize({ width: 720, height: 600 });
+  await app.launch({
+    documents: [
+      {
+        name: "contrato.pdf",
+        bytes: textPdf("Contrato", 3),
+        listing: listing({ attachments: [attachment()] }),
+      },
+    ],
+  });
+  const notice = app.page.locator(".toast", { hasText: "1 anexo" });
+  await expect(notice).toBeVisible();
+  await app.page.getByRole("button", { name: "Mais opções" }).click();
+  await expect(app.page.getByRole("menu")).toBeVisible();
+  const seen = await app.page.evaluate(() => {
+    const box = (name: string) =>
+      (document.querySelector(name) as HTMLElement).getBoundingClientRect();
+    const [menu, toast] = [box(".menu"), box(".toast")];
+    const x = (Math.max(menu.left, toast.left) + Math.min(menu.right, toast.right)) / 2;
+    const y = (Math.max(menu.top, toast.top) + Math.min(menu.bottom, toast.bottom)) / 2;
+    return {
+      overlap: menu.right > toast.left && menu.bottom > toast.top,
+      onTop: document.elementFromPoint(x, y)?.closest(".menu, .toast")?.classList[0],
+    };
+  });
+  expect(seen).toEqual({ overlap: true, onTop: "menu" });
 });

@@ -190,7 +190,7 @@ export class FullScreen {
         run: () => this.turn("previous"),
       }),
       { separator: true },
-      { label: "Encerrar apresentação", icon: "x", shortcut: "Esc", run: () => this.leave() },
+      { label: "Encerrar apresentação", icon: "x", combo: "escape", run: () => this.leave() },
     ];
   }
 

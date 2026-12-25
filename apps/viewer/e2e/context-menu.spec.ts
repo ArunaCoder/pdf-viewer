@@ -132,7 +132,7 @@ test("sobre a página: selecionar tudo copia o documento, e só ele", async ({ a
     "Imprimir…",
     "Propriedades",
   ]);
-  await expect(menu(app).getByRole("menuitem", { name: "Copiar Ctrl+C" })).toBeDisabled();
+  await expect(menu(app).getByRole("menuitem", { name: "Copiar", exact: true })).toBeDisabled();
   await choose(app, "Selecionar tudo");
   await rightClick(app.workspace.getByText("Longo, página 1", { exact: true }));
   await choose(app, "Copiar");

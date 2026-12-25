@@ -2,8 +2,8 @@ import { expect, test } from "./app";
 import { textPdf } from "./pdf";
 import { chooseView, chooseZoom, goToPage, pageField, readingPoint, settle } from "./view";
 
-const ZOOMS = ["Automático", "Ajustar à largura", "Página inteira", "Tamanho real"];
-const MODES = ["Vertical", "Horizontal", "Em grade", "Uma página por vez"];
+const ZOOMS = ["Automático (até 125%)", "Ajustar à largura", "Página inteira", "Tamanho real"];
+const MODES = ["Vertical", "Horizontal", "Várias por linha", "Uma página por vez"];
 
 for (const mode of MODES) {
   test(`girar fica na mesma página, com a rolagem "${mode}"`, async ({ app }) => {

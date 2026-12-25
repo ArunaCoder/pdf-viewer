@@ -138,13 +138,13 @@ test("o menu traz Salvar só quando há o que gravar no original", async ({ app 
   await app.launch({ documents: [form("requerimento.pdf")] });
   const more = app.page.getByRole("button", { name: "Mais opções" });
   await more.click();
-  await expect(app.page.getByRole("menuitem", { name: /^Salvar\s*Ctrl\+S/ })).toBeDisabled();
+  await expect(app.page.getByRole("menuitem", { name: "Salvar", exact: true })).toBeDisabled();
   await expect(app.page.getByRole("menuitem", { name: /^Salvar cópia…/ })).toBeEnabled();
   await app.page.keyboard.press("Escape");
 
   await field(app, "nome").fill("Ana");
   await more.click();
-  await app.page.getByRole("menuitem", { name: /^Salvar\s*Ctrl\+S/ }).click();
+  await app.page.getByRole("menuitem", { name: "Salvar", exact: true }).click();
   await expect.poll(async () => (await app.calls("save_document")).length).toBe(1);
 });
 
@@ -186,7 +186,7 @@ test("o botão Salvar cabe na barra em toda largura, ou fica só no menu", async
   }
   await app.page.setViewportSize({ width: 720, height: 600 });
   await app.page.getByRole("button", { name: "Mais opções" }).click();
-  await expect(app.page.getByRole("menuitem", { name: /^Salvar\s*Ctrl\+S/ })).toBeEnabled();
+  await expect(app.page.getByRole("menuitem", { name: "Salvar", exact: true })).toBeEnabled();
 });
 
 test("documento com senha é salvo com a mesma senha", async ({ app }) => {
@@ -286,10 +286,9 @@ test("fechar a aba sem alteração não pergunta; com alteração, pergunta e ob
   await app.launch({
     documents: [form("intacto.pdf"), form("alterado.pdf")],
   });
-  await app
-    .tab("intacto.pdf")
-    .getByRole("button", { name: /Fechar/ })
-    .click();
+  // O botão de fechar da aba de trás aparece com o mouse em cima dela.
+  await app.tab("intacto.pdf").hover();
+  await app.tab("intacto.pdf").getByRole("button", { name: "Fechar intacto.pdf" }).click();
   await expect(app.tab("intacto.pdf")).toHaveCount(0);
 
   await field(app, "nome").fill("Ana");
