@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "reload_document",
     "save_document_copy",
     "show_in_folder",
+    "show_saved",
     "open_external_link",
     "list_attachments",
     "attachment_bytes",

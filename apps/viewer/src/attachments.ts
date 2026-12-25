@@ -39,6 +39,7 @@ import {
   type Unreadable,
   verifyAttachment,
 } from "./ipc";
+import { savedToast } from "./saved-notice";
 import type { Term } from "./text-search";
 import { button, type MenuEntry, showMenu, toast, withProgress } from "./ui";
 
@@ -480,7 +481,7 @@ export class AttachmentsPanel {
       const saved = await saveAttachment(this.host.documentId, attachment.id);
       if (!saved) return;
       const { kind, text } = savedNotice(attachment, saved);
-      toast(kind, text);
+      savedToast(kind, text, saved.place);
     } catch (error) {
       toast("error", toFailure(error).message);
     }
@@ -513,7 +514,7 @@ export class AttachmentsPanel {
       const batch = await saveAttachments(this.host.documentId, ids, choice === "include");
       if (!batch) return;
       const { kind, text } = batchNotice(batch);
-      toast(kind, text);
+      savedToast(kind, text, batch.place);
     } catch (error) {
       toast("error", toFailure(error).message);
     }

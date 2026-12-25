@@ -37,6 +37,7 @@ export type IpcErrorCode =
   | "unsupported_image"
   | "image_too_large"
   | "overwrites_source"
+  | "unknown_place"
   | "unknown_recent"
   | "update_check_failed"
   | "update_download_failed"

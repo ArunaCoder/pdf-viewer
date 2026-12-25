@@ -83,7 +83,7 @@ test.describe("extrair páginas", () => {
     expect(await firstLines(pdf)).toEqual(["página 2", "página 3", "página 5"]);
     await expect(app.page.locator("dialog")).toHaveCount(0);
     const toast = app.page.locator(".toast", { hasText: "3 páginas salvas em" });
-    await expect(toast).toBeVisible();
+    await expect(toast.getByRole("button", { name: "Mostrar na pasta" })).toBeVisible();
     await toast.getByRole("button", { name: "Abrir" }).click();
     await expect.poll(() => app.calls("open_new_file")).toMatchObject([{ args: { fileId: 90 } }]);
   });

@@ -160,7 +160,15 @@ for (const width of [1360, 720]) {
 }
 
 test("ao salvar todos, o que executa código só vai junto se a pessoa quiser", async ({ app }) => {
-  const batch = { folder: "D:\\notas", saved: 1, skipped: 1, suspect: [], unmarked: 0, failed: [] };
+  const batch = {
+    folder: "D:\\notas",
+    place: 8,
+    saved: 1,
+    skipped: 1,
+    suspect: [],
+    unmarked: 0,
+    failed: [],
+  };
   const panel = await openPanel(
     app,
     {
@@ -196,7 +204,7 @@ test("ao salvar todos, o que executa código só vai junto se a pessoa quiser", 
 });
 
 test("o anexo salvo danificado é avisado", async ({ app }) => {
-  const saved = { path: "D:\\nota.xml", marked: true, integrity: { status: "damaged" } };
+  const saved = { path: "D:\\nota.xml", place: 9, marked: true, integrity: { status: "damaged" } };
   const panel = await openPanel(
     app,
     { attachments: [attachment()] },
@@ -206,6 +214,8 @@ test("o anexo salvo danificado é avisado", async ({ app }) => {
   const warning = app.page.locator(".toast-warning");
   await expect(warning).toContainText("Anexo salvo em D:\\nota.xml");
   await expect(warning).toContainText("danificado");
+  await warning.getByRole("button", { name: "Mostrar na pasta" }).click();
+  await expect.poll(() => app.calls("show_saved")).toMatchObject([{ args: { place: 9 } }]);
 });
 
 test("a imagem usa o tipo que o núcleo reconheceu", async ({ app }) => {

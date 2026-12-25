@@ -98,6 +98,8 @@ pub enum IpcErrorCode {
     ImageTooLarge,
     /// O arquivo novo tomaria o lugar de um de onde ele saiu, ou de um que está aberto.
     OverwritesSource,
+    /// O app já não lembra onde gravou este arquivo.
+    UnknownPlace,
     /// O item da lista de recentes não existe mais.
     UnknownRecent,
     /// Não deu para saber se há versão nova.

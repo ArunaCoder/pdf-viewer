@@ -22,6 +22,7 @@ use crate::ipc::dto::{DocumentInfo, OpenFailure, OpenOutcome, Session};
 use crate::opened_copies::OpenedCopies;
 use crate::placement::Placement;
 use crate::recent::RecentFiles;
+use crate::saved_places::SavedPlaces;
 use crate::session::SessionTabs;
 use crate::settings::SettingsFile;
 use crate::updates::Updates;
@@ -70,6 +71,8 @@ pub struct AppState {
     pub opened_copies: Arc<OpenedCopies>,
     /// Os arquivos escolhidos para juntar e os que nasceram daqui.
     pub chosen_files: Arc<ChosenFiles>,
+    /// Onde se gravou por último, para mostrar na pasta.
+    pub saved_places: Arc<SavedPlaces>,
     /// O que está por salvar, que segura o fechamento da janela.
     pub closing: Closing,
     recent: Arc<Mutex<RecentFiles>>,
@@ -95,6 +98,7 @@ impl AppState {
             documents: Arc::default(),
             opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
             chosen_files: Arc::default(),
+            saved_places: Arc::default(),
             recent: Arc::new(Mutex::new(RecentFiles::new(config_dir.join("recent.json")))),
             bookmarks: Arc::new(Mutex::new(BookmarkFile::new(config_dir.join("bookmarks.json")))),
             settings: Arc::new(Mutex::new(SettingsFile::new(config_dir.join("settings.json")))),

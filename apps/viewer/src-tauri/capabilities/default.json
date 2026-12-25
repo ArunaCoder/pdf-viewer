@@ -29,6 +29,7 @@
     "allow-reload-document",
     "allow-save-document-copy",
     "allow-show-in-folder",
+    "allow-show-saved",
     "allow-open-external-link",
     "allow-list-attachments",
     "allow-attachment-bytes",

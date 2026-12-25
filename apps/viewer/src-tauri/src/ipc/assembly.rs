@@ -117,6 +117,7 @@ pub async fn save_new_file<R: Runtime>(
         writing.done();
         log::info!("wrote a new file from {} sources", origins.len());
         Ok(Some(NewFileDto {
+            place: state.saved_places.add(&path),
             path: path.display().to_string(),
             id: state.chosen_files.add(path)?,
         }))

@@ -416,17 +416,18 @@ function installFakeRust(setup: MockSetup): void {
         .reduce((sum, { bookmarks }) => sum + bookmarks, 0) +
       (recentId === null ? Object.values(setup.bookmarks).flat().length : 0),
     pick_image: async () => (await fetch("/__image")).arrayBuffer(),
-    save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
-    save_document: () => ({ path: "C:\\Documentos\\original.pdf", original: true }),
-    save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
+    save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf", place: 1, original: false }),
+    save_document: () => ({ path: "C:\\Documentos\\original.pdf", place: 2, original: true }),
+    save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf", place: 3, original: false }),
+    show_saved: () => null,
     pick_files_to_join: () => setup.toJoin,
     chosen_file_bytes: async ({ fileId }) => {
       const response = await fetch(`/__chosen/${String(fileId)}`);
       if (!response.ok) throw { code: "file_not_found", message: "simulated failure" };
       return response.arrayBuffer();
     },
-    save_new_file: () => ({ path: "C:\\Documentos\\novo.pdf", id: 90 }),
-    export_text: () => "C:\\Documentos\\texto.txt",
+    save_new_file: () => ({ path: "C:\\Documentos\\novo.pdf", place: 4, id: 90 }),
+    export_text: () => ({ path: "C:\\Documentos\\texto.txt", place: 5 }),
     close_window: () => ({ state: "closed" }),
     list_signatures: ({ documentId }) => {
       const { signatures = [], incomplete = false } = setup.signatures[fileOf(documentId)] ?? {};
@@ -435,6 +436,7 @@ function installFakeRust(setup: MockSetup): void {
     verify_signatures: ({ documentId }) => setup.signatures[fileOf(documentId)],
     save_attachment: () => ({
       path: "C:\\Documentos\\anexo.xml",
+      place: 6,
       marked: true,
       integrity: { status: "not_declared" },
     }),

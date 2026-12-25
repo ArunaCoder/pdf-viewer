@@ -22,6 +22,7 @@ const MIXED: Attachment[] = [
 
 const BATCH = {
   folder: "D:\\notas",
+  place: 8,
   saved: 2,
   skipped: 0,
   suspect: [],
@@ -118,7 +119,11 @@ test("salva só os selecionados, inclusive os que o filtro escondeu", async ({ a
   );
 
   await panel.getByRole("button", { name: "Salvar seleção" }).click();
-  await expect(app.page.locator(".toast-success")).toBeVisible();
+  await app.page
+    .locator(".toast-success")
+    .getByRole("button", { name: "Mostrar na pasta" })
+    .click();
+  await expect.poll(() => app.calls("show_saved")).toMatchObject([{ args: { place: 8 } }]);
   expect(await saved(app)).toEqual([
     { documentId: 1, attachmentIds: [2, 7], includeBlocked: true },
   ]);

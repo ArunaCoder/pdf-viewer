@@ -41,6 +41,7 @@ mod opened_copies;
 mod placement;
 mod reading;
 mod recent;
+mod saved_places;
 mod saving;
 mod search_budget;
 mod session;

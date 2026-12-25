@@ -20,6 +20,7 @@ import {
   setUnsaved,
   toFailure,
 } from "./ipc";
+import { savedToast } from "./saved-notice";
 import { type Progress, showProgress, toast, withProgress } from "./ui";
 
 /** O que se usa do `PDFDocumentProxy`, para os testes o imitarem. */
@@ -388,7 +389,7 @@ export class DocumentSaver {
       return "saved";
     }
     if (edited) this.settle(edited.mark);
-    toast("success", `Cópia salva em ${saved.path}`);
+    savedToast("success", `Cópia salva em ${saved.path}`, saved.place);
     return "saved";
   }
 

@@ -65,6 +65,7 @@ describe("integrityNote", () => {
 describe("avisos depois de salvar", () => {
   const saved = {
     path: "D:\\nota.xml",
+    place: 1,
     marked: true,
     integrity: { status: "not_declared" },
   } as const;
@@ -98,6 +99,7 @@ describe("avisos depois de salvar", () => {
   it("resume o lote, com o que ficou de fora, o que falhou e o que está danificado", () => {
     const batch: SavedBatch = {
       folder: "D:\\notas",
+      place: 1,
       saved: 3,
       skipped: 0,
       suspect: [],

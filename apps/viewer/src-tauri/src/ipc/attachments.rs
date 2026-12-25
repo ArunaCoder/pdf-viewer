@@ -1,7 +1,7 @@
 //! Os comandos dos anexos: listar, ver, conferir, abrir e salvar.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pdf_attachments::file_name::SafeFileName;
@@ -186,6 +186,7 @@ pub async fn save_attachment<R: Runtime>(
             write_downloaded(&path, &extracted.bytes).map_err(|error| IpcError::io("saving the attachment", &error))?;
         writing.done();
         Ok(Some(SavedAttachment {
+            place: state.saved_places.add(&saved.path),
             path: saved.path.display().to_string(),
             marked: saved.is_marked,
             integrity: extracted.integrity.into(),
@@ -217,7 +218,8 @@ pub async fn save_attachments<R: Runtime>(
         let writing = state
             .closing
             .writing(format!("anexos na pasta {}", display_name(&folder)));
-        let batch = save_into(&index, document.opened_bytes(), &chosen, &folder, include_blocked);
+        let (mut batch, first) = save_into(&index, document.opened_bytes(), &chosen, &folder, include_blocked);
+        batch.place = first.map(|path| state.saved_places.add(&path));
         if batch.failed.is_empty() {
             writing.done();
         }
@@ -243,17 +245,19 @@ fn choose<'a>(index: &'a AttachmentIndex, ids: Option<&[u32]>) -> Result<Vec<&'a
 }
 
 /// Grava em `folder` cada anexo de `chosen`, dos que `index` achou em `source`; a falha de um
-/// não interrompe os outros.
+/// não interrompe os outros. Devolve também onde ficou o primeiro.
 fn save_into(
     index: &AttachmentIndex,
     source: &[u8],
     chosen: &[&Attachment],
     folder: &Path,
     include_blocked: bool,
-) -> SavedBatch {
+) -> (SavedBatch, Option<PathBuf>) {
+    let mut first = None;
     let mut used = HashSet::new();
     let mut batch = SavedBatch {
         folder: folder.display().to_string(),
+        place: None,
         saved: 0,
         skipped: 0,
         suspect: Vec::new(),
@@ -283,6 +287,7 @@ fn save_into(
                 if integrity.is_suspect() {
                     batch.suspect.push(name);
                 }
+                first.get_or_insert(file.path);
             }
             Err(error) => batch.failed.push(OpenFailure {
                 name: attachment.name.clone(),
@@ -290,7 +295,7 @@ fn save_into(
             }),
         }
     }
-    batch
+    (batch, first)
 }
 
 /// Grava um anexo em `folder` com um nome que não esteja em `used` nem na pasta.
@@ -521,8 +526,13 @@ mod tests {
         let pdf = pdf_with(&[("nota.xml", b"1"), ("atalho.lnk", b"2"), ("fotos.zip", b"3")])?;
         let index = AttachmentIndex::open(&pdf, None)?;
         let folder = tempfile::tempdir()?;
-        let batch = save_into(&index, &pdf, &choose(&index, None)?, folder.path(), false);
+        let (batch, first) = save_into(&index, &pdf, &choose(&index, None)?, folder.path(), false);
         assert_eq!((batch.saved, batch.skipped), (2, 1));
+        assert_eq!(
+            first,
+            Some(folder.path().join("nota.xml")),
+            "é por ele que se chega à pasta"
+        );
         assert_eq!(saved_in(folder.path())?, ["fotos.zip", "nota.xml"]);
         Ok(())
     }
@@ -543,7 +553,7 @@ mod tests {
         let names: Vec<&str> = chosen.iter().map(|attachment| attachment.name.as_str()).collect();
         assert_eq!(names, ["a.txt", "c.txt"], "uma vez cada um, na ordem do documento");
         let folder = tempfile::tempdir()?;
-        assert_eq!(save_into(&index, &pdf, &chosen, folder.path(), true).saved, 2);
+        assert_eq!(save_into(&index, &pdf, &chosen, folder.path(), true).0.saved, 2);
         assert_eq!(saved_in(folder.path())?, ["a.txt", "c.txt"]);
 
         let unknown = choose(&index, Some(&[first, 99])).err().map(|error| error.code);
@@ -563,7 +573,7 @@ mod tests {
         ])?;
         let index = AttachmentIndex::open(&pdf, None)?;
         let folder = tempfile::tempdir()?;
-        let batch = save_into(&index, &pdf, &choose(&index, None)?, folder.path(), true);
+        let (batch, _) = save_into(&index, &pdf, &choose(&index, None)?, folder.path(), true);
         assert_eq!(batch.saved, 2, "o que se recuperou é gravado");
         assert_eq!(batch.suspect, ["cortado.txt"]);
         Ok(())
@@ -583,7 +593,7 @@ mod tests {
         fs::create_dir(&folder)?;
         fs::write(folder.join("nota.xml"), b"do usuario")?;
 
-        let batch = save_into(&index, &pdf, &choose(&index, None)?, &folder, true);
+        let (batch, _) = save_into(&index, &pdf, &choose(&index, None)?, &folder, true);
         assert_eq!((batch.saved, batch.skipped, batch.unmarked), (4, 0, 0));
         assert!(batch.failed.is_empty() && batch.suspect.is_empty());
 

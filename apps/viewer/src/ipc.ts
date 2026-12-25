@@ -301,6 +301,8 @@ export type RecentState = "available" | "missing" | "unreachable";
 
 export interface SavedFile {
   path: string;
+  /** Com que `showSaved` o mostra na pasta, aqui e nos outros que se gravam. */
+  place: number;
   /** Se é o arquivo de onde o documento veio, por mais que o caminho se escreva diferente. */
   original: boolean;
 }
@@ -318,12 +320,20 @@ export type PageOrigin = { kind: "document" | "file"; id: number };
 /** O arquivo novo, já gravado. */
 export interface NewFile {
   path: string;
+  place: number;
   /** Com que `openNewFile` o abre. */
   id: number;
 }
 
+/** O texto de um documento, já gravado. */
+export interface SavedText {
+  path: string;
+  place: number;
+}
+
 export interface SavedAttachment {
   path: string;
+  place: number;
   /** Se o arquivo leva a marca de "veio da internet", que faz o Windows avisar ao abri-lo. */
   marked: boolean;
   integrity: Integrity;
@@ -331,6 +341,8 @@ export interface SavedAttachment {
 
 export interface SavedBatch {
   folder: string;
+  /** O do primeiro que se gravou nela; `null` se nenhum foi. */
+  place: number | null;
   saved: number;
   /** Os que ficaram de fora por poderem executar código. */
   skipped: number;
@@ -554,6 +566,8 @@ export function errorMessage(code: IpcErrorCode): string {
       return "A imagem é grande demais. Use uma de até 25 MB e 64 megapixels.";
     case "overwrites_source":
       return "O arquivo novo não pode tomar o lugar de um PDF que está em uso aqui. Escolha outro nome ou outra pasta.";
+    case "unknown_place":
+      return "O Violeta não lembra mais onde este arquivo foi salvo. Procure-o pelo Explorador de Arquivos.";
     case "unknown_recent":
       return "Este item não está mais na lista de recentes.";
     case "update_check_failed":
@@ -680,7 +694,7 @@ export const saveEditedCopy = (documentId: number, bytes: Uint8Array): Promise<S
   sendDocument("save_edited_copy", documentId, bytes);
 
 /** Grava o texto do documento onde a pessoa escolher, e devolve onde; `null` se ela desistir. */
-export const exportText = (documentId: number, bytes: Uint8Array): Promise<string | null> =>
+export const exportText = (documentId: number, bytes: Uint8Array): Promise<SavedText | null> =>
   sendDocument("export_text", documentId, bytes);
 
 export const setUnsaved = (documentId: number, unsaved: boolean): Promise<void> =>
@@ -740,6 +754,9 @@ export const installUpdate = (interrupt: boolean): Promise<CloseOutcome> =>
 
 export const showInFolder = (documentId: number): Promise<void> =>
   call("show_in_folder", { documentId });
+
+/** Mostra no Explorador o que se gravou no lugar `place`. */
+export const showSaved = (place: number): Promise<void> => call("show_saved", { place });
 
 /** Pergunta à pessoa e abre `url`; `label` é o que o link diz na página. */
 export const openExternalLink = (url: string, label: string): Promise<void> =>
