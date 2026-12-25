@@ -1083,6 +1083,15 @@ export class DocumentView {
     this.hand.set(pointer === "hand");
   }
 
+  /** A mão vale enquanto a tecla está apertada, sem mudar a ferramenta em uso. */
+  holdHand(): void {
+    this.hand.hold();
+  }
+
+  releaseHand(): boolean {
+    return this.hand.release();
+  }
+
   /** Deixa o que o mouse estava fazendo na página; `false` se era só ler. */
   dropTool(): boolean {
     if (this.state.pointer === "select") return false;

@@ -255,6 +255,39 @@ test.describe("atalhos", () => {
     });
   });
 
+  test("o ponto de interrogação abre a lista de atalhos, e num campo é só o sinal", async ({
+    app,
+  }) => {
+    const rect = { x: 60, y: 500, width: 200, height: 24 };
+    const fields = [{ kind: "text" as const, name: "obs", rect }];
+    const bytes = buildPdf({ pages: [{ lines: ["Obs."], fields }] });
+    await app.launch({ documents: [{ name: "a.pdf", bytes }] });
+    const { page } = app;
+    const list = page.getByRole("dialog", { name: "Atalhos de teclado" });
+    const field = app.workspace.locator(".annotationLayer input");
+    await field.focus();
+    await page.keyboard.press("Shift+?");
+    await expect(field).toHaveValue("?");
+    await page.keyboard.press("Control+f");
+    await page.keyboard.press("Shift+?");
+    await expect(page.getByRole("searchbox")).toHaveValue("?");
+    await expect(list).toHaveCount(0);
+
+    await area(app).focus();
+    await page.keyboard.press("Shift+?");
+    await expect(list).toBeVisible();
+    await expect(list.locator(".shortcut", { hasText: "Atalhos de teclado" })).toContainText(
+      "F1 ou ?",
+    );
+    await expect(list).toContainText("Espaço + arrastar");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+w");
+    await page.getByRole("button", { name: "Não salvar" }).click();
+    await expect(page.locator(".welcome")).toBeVisible();
+    await page.keyboard.press("Shift+?");
+    await expect(list, "também sem documento").toBeVisible();
+  });
+
   test("F6 passa pelas áreas da janela", async ({ app }) => {
     await app.launch({ documents });
     const area = () =>

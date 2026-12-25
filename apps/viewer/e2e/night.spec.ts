@@ -63,6 +63,20 @@ function around({ x, y, width, height }: Rect): Rect[] {
 
 const brightest = (pixels: readonly Pixel[] = []) => luminance(extremes(pixels).brightest);
 
+test("o atalho liga e desliga a leitura noturna, e o menu o mostra", async ({ app }) => {
+  await open(app, { lines: ["Vistoria"] });
+  const { page } = app;
+  await page.keyboard.press("Control+Shift+n");
+  await expect(app.workspace).toHaveClass(/night/);
+  await page.getByRole("button", { name: "Aparência" }).click();
+  const item = page.getByRole("menuitemcheckbox", { name: "Leitura noturna" });
+  await expect(item).toBeChecked();
+  await expect(item).toContainText("Ctrl+Shift+N");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+Shift+n");
+  await expect(app.workspace).not.toHaveClass(/night/);
+});
+
 test("na leitura noturna a fotografia fica como é, e a página digitalizada escurece", async ({
   app,
 }) => {

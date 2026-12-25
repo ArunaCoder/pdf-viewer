@@ -51,12 +51,12 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 | Abas | `Ctrl+Tab` ou `Ctrl+PageDown` próxima · `Ctrl+Shift+Tab` ou `Ctrl+PageUp` anterior · `Alt+1` a `Alt+8` a daquele lugar · `Alt+9` última · `Ctrl+Shift+PageUp` e `Ctrl+Shift+PageDown` mudar de lugar · `Ctrl+W` ou `Ctrl+F4` fechar · `Ctrl+Shift+T` reabrir a fechada |
 | Páginas | `Ctrl+G` ir para a página · `N` ou `J` próxima · `P` ou `K` anterior · `Home` primeira · `End` última · `Alt+←` voltar · `Alt+→` avançar (também nos botões laterais do mouse) · `Ctrl+B` marcar a página |
 | Leitura | `PageDown` ou `Espaço` desce uma tela · `PageUp` ou `Shift+Espaço` sobe · `↓` `↑` `→` `←` rolam |
-| Mouse na página | `V` selecionar texto · `H` mão, que arrasta a página · `Z` zoom por área · `Ctrl+Shift+C` copiar região · `Ctrl+A` selecionar tudo |
+| Mouse na página | `V` selecionar texto · `H` mão, que arrasta a página · `Espaço` apertado, a mão enquanto dura · `Z` zoom por área · `Ctrl+Shift+C` copiar região · `Ctrl+A` selecionar tudo |
 | Anotação | `Ctrl+E` abrir ou fechar a barra · `Ctrl+H` realçar o texto selecionado · `Ctrl+Z` desfazer · `Ctrl+Y` ou `Ctrl+Shift+Z` refazer · setas e `Delete` movem e apagam o que está selecionado · `Esc` volta à leitura |
 | Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior (também na prévia do anexo achado pela busca) |
 | Zoom | `Ctrl +` aumentar · `Ctrl −` diminuir · `Ctrl+0` página inteira · `Ctrl+1` tamanho real · `Ctrl+2` ajustar à largura |
-| Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
-| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `Ctrl+Shift+D` dividir a tela, ou desfazer a divisão · `Ctrl+Shift+L` rolar juntos os dois documentos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+L` apresentação · `Ctrl+,` configurações · `F1` lista de atalhos |
+| Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda · `Ctrl+Shift+N` leitura noturna |
+| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `Ctrl+Shift+D` dividir a tela, ou desfazer a divisão · `Ctrl+Shift+L` rolar juntos os dois documentos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+L` apresentação · `Ctrl+,` configurações · `F1` ou `?` lista de atalhos |
 
 O `Esc` desfaz uma coisa por vez: fecha o menu ou o diálogo, larga a ferramenta em uso, encerra a busca e, por último, sai da apresentação ou da tela cheia. Na apresentação, clique, setas, `Espaço`, `PageDown` e `Enter` passam a página, e `PageUp` e `Backspace` voltam.
 

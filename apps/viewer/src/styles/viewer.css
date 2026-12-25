@@ -152,8 +152,8 @@
   user-select: none;
 }
 
-.viewer-container.hand.grabbing,
-.viewer-container.hand.grabbing .textLayer :is(span, br) {
+.viewer-container.grabbing,
+.viewer-container.grabbing .textLayer :is(span, br) {
   cursor: grabbing;
 }
 
@@ -166,6 +166,17 @@
   isolation: isolate;
   pointer-events: none;
   user-select: none;
+}
+
+/* A mão do espaço apertado vem por cima da ferramenta em uso, com o cursor que ela puser. */
+.viewer-container.held,
+.viewer-container.held :is(.annotationEditorLayer, .textLayer, .textLayer *) {
+  cursor: grab;
+}
+
+.viewer-container.held.grabbing,
+.viewer-container.held.grabbing :is(.annotationEditorLayer, .textLayer, .textLayer *) {
+  cursor: grabbing;
 }
 
 .area-mark {

@@ -51,7 +51,7 @@ export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: C
   ["Anotação", ["annotate", "highlight", "undo", "redo"]],
   ["Busca", ["find", "findNext", "findPrevious"]],
   ["Zoom", ["zoomIn", "zoomOut", "fitPage", "actualSize", "fitWidth"]],
-  ["Página", ["rotateRight", "rotateLeft"]],
+  ["Página", ["rotateRight", "rotateLeft", "nightMode"]],
   [
     "Janela",
     [
@@ -71,6 +71,7 @@ export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: C
 
 /** O que o mouse faz sem botão na tela que o diga. */
 const MOUSE: ReadonlyArray<readonly [action: string, gestures: string[]]> = [
+  ["Arrastar a página, com qualquer ferramenta", ["Espaço + arrastar"]],
   ["Aumentar e diminuir o zoom", ["Ctrl + roda"]],
   ["Voltar e avançar", ["Botões laterais"]],
   ["Fechar uma aba", ["Botão do meio na aba"]],
