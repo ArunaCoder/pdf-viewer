@@ -66,6 +66,14 @@ describe("o texto de um anexo para a busca", () => {
     expect(await refusal(read("a.htm", "<p><img src='folha.png'></p>"))).toBe("no_text");
   });
 
+  it("a página cheia de espaços custa o tamanho dela, e não o quadrado dele", async () => {
+    const gap = " ".repeat(120_000);
+    const page = `<input value="a${gap}b"><p>c</p>`;
+    const start = performance.now();
+    expect(await textOf("a.html", page)).toBe(`a${gap}b\nc`);
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+
   it("não procura no que não sabe ler", async () => {
     expect(await refusal(read("a.txt", String.raw`{\rtf1 Jo\'e3o}`))).toBe("unsupported");
     expect(await refusal(read("a.eml", "Subject: x"))).toBe("unsupported");

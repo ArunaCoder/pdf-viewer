@@ -7,9 +7,31 @@ const SHORT_TAIL = 4;
 /** E quantas do número comprido que termina o nome sem nada que o separe do resto. */
 const NUMBER_TAIL = 6;
 
-/** A última palavra, com o que a separa da anterior. */
-const LAST_WORD = /[\s\-–—_.]*[^\s\-–—_.]+[\s\-–—_.]*$/u;
-const OUTER_SEPARATORS = /^[\s\-–—_.]+|[\s\-–—_.]+$/gu;
+/** O que separa as palavras de um nome. */
+const SEPARATOR = /[\s\-–—_.]/;
+
+/**
+ * Onde começa, em `text`, o trecho que acaba em `end` e é todo de separadores, ou todo de letras.
+ * Letra por letra, e do fim: o nome de um anexo tem o tamanho que o autor do PDF quis, e uma
+ * expressão que o procurasse a partir de cada letra custaria o quadrado dele.
+ */
+function runStart(text: string, end: number, separators: boolean): number {
+  let start = end;
+  while (start > 0 && SEPARATOR.test(text.charAt(start - 1)) === separators) start -= 1;
+  return start;
+}
+
+/** A última palavra, com o que a separa da anterior; vazia quando não há nenhuma. */
+function lastWord(text: string): string {
+  const end = runStart(text, text.length, true);
+  const start = runStart(text, end, false);
+  return start === end ? "" : text.slice(runStart(text, start, true));
+}
+
+function withoutOuterSeparators(text: string): string {
+  const inner = text.slice(0, runStart(text, text.length, true));
+  return inner.replace(/^[\s\-–—_.]+/, "");
+}
 
 /** As letras de um texto; a que tem acentos soltos depois dela é uma só com eles. */
 function lettersOf(text: string): string[] {
@@ -28,9 +50,9 @@ export function fittedName(name: string, fits: (text: string) => boolean): strin
   if (fits(stem)) return stem;
   const tail = tailOf(stem);
   const letters = lettersOf(stem.slice(0, stem.length - tail.length));
-  const end = tail.replace(OUTER_SEPARATORS, "");
+  const end = withoutOuterSeparators(tail);
   const cutAt = (count: number): string =>
-    `${letters.slice(0, count).join("").replace(OUTER_SEPARATORS, "")}…${end}`;
+    `${withoutOuterSeparators(letters.slice(0, count).join(""))}…${end}`;
   let [least, most] = [0, letters.length];
   while (least < most) {
     const middle = Math.ceil((least + most) / 2);
@@ -45,7 +67,7 @@ function tailOf(stem: string): string {
   let tail = "";
   // Um "v2" ou um "(1)" sozinho diz pouco: leva junto a palavra anterior.
   while (lettersOf(tail).length < SHORT_TAIL) {
-    const word = LAST_WORD.exec(stem.slice(0, stem.length - tail.length))?.[0] ?? "";
+    const word = lastWord(stem.slice(0, stem.length - tail.length));
     const longer = word + tail;
     if (word === "" || longer.length === stem.length || lettersOf(longer).length > TAIL) break;
     tail = longer;
