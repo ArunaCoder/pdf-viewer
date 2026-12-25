@@ -97,7 +97,7 @@ export class App {
   });
   private readonly loaded = new LoadedTabs<DocumentView>(() => this.views);
   private readonly reloads = new FileReload({
-    active: () => this.active,
+    shown: () => (this.active ? [this.active] : []),
     includes: (view) => this.views.includes(view),
     prepare: (info) => {
       this.countDelivery(info);

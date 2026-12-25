@@ -40,6 +40,13 @@ describe("os documentos carregados", () => {
     expect(surplus()).toEqual(["e", "f"]);
   });
 
+  it("os vistos por último vêm primeiro, e no fim os que ninguém viu, na ordem da faixa", () => {
+    const { tabs, loaded, visit } = bench("abcde");
+    visit("bcab");
+    expect(loaded.recent.map(({ name }) => name).join("")).toBe("bacde");
+    expect(tabs.map(({ name }) => name).join(""), "a faixa fica como estava").toBe("abcde");
+  });
+
   it("o que já descansa, ou foi fechado, não conta", () => {
     const { tabs, loaded, visit, surplus } = bench("abcdefg");
     visit("abcdefg");
