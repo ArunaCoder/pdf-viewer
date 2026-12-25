@@ -3,8 +3,9 @@
 
 import type { Locator } from "@playwright/test";
 
+import type { Signature } from "../src/ipc";
 import { selectLine } from "./annotating";
-import { attachment, expect, listing, test } from "./app";
+import { attachment, expect, goodCheck, listing, test } from "./app";
 import { requestForm } from "./forms";
 import { textPdf } from "./pdf";
 
@@ -17,6 +18,15 @@ const documents = [
     listing: listing({ attachments: [attachment()] }),
   },
 ];
+
+const signature: Signature = {
+  kind: "signature",
+  signer: "Ana Lima",
+  signedAt: null,
+  reason: null,
+  location: null,
+  coverage: "whole_document",
+};
 
 const css = (target: Locator, property: string) =>
   target.evaluate((node, name) => getComputedStyle(node).getPropertyValue(name), property);
@@ -100,6 +110,23 @@ for (const colorScheme of ["light", "dark"] as const) {
       const state = app.page.locator(".recent-state .icon");
       await expect(state).toBeVisible();
       expect(await css(state, "color")).toBe(await css(app.page.locator("body"), "color"));
+
+      const [first] = documents;
+      if (!first) throw new Error("o documento");
+      await app.launch({
+        settings,
+        documents: [{ ...first, signatures: [signature], checks: [goodCheck()] }],
+      });
+      const notice = app.workspace.getByRole("region", { name: "Assinaturas do documento" });
+      const shield = notice.locator(".notice-icon");
+      await expect(shield).toBeVisible();
+      expect(await css(shield, "color"), "a faixa").toBe(await css(notice, "color"));
+      await notice.getByRole("button", { name: "Conferir assinaturas" }).click();
+      const verdict = app.page.getByRole("dialog").locator(".signature-verdict");
+      await expect(verdict).toContainText("Assinatura conferida");
+      expect(await css(verdict.locator(".icon"), "color"), "o veredito").toBe(
+        await css(verdict, "color"),
+      );
 
       await app.launch({ settings, documents });
       for (const paper of [".page", ".thumb-frame"]) {
