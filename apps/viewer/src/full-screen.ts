@@ -5,12 +5,14 @@
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { BLOCKED_KEYS, commandOf } from "./commands";
+import { BLOCKED_KEYS, commandOf, isCommandOf } from "./commands";
 import type { DocumentView, ViewState } from "./document-view";
 import { el } from "./dom";
 import { formatZoom } from "./format";
 import { icon } from "./icons";
 import { presentationAction } from "./presentation-keys";
+import { focusOwnsKey } from "./reading-keys";
+import { isTypingTarget } from "./typing-target";
 import { button, commandEntry, hasLayer, type MenuEntry, toast } from "./ui";
 
 export interface ScreenHost {
@@ -31,6 +33,16 @@ const FOLLOW_MS = 200;
 
 /** O clique nestes é deles, e não de passar a página. */
 const CONTROLS = "a[href], button, input, select, textarea, [role=button]";
+
+/**
+ * Se a tecla é de quem está com o foco, e não da apresentação. Na página, só o Enter, que segue o
+ * link, e o que se digita num campo; num aviso ou na gaveta, também o espaço e as setas.
+ */
+function ownsKey(target: Element, combo: string): boolean {
+  if (combo === "enter" && target.closest(CONTROLS)) return true;
+  if (target.closest(".viewer-container")) return isTypingTarget(target);
+  return focusOwnsKey(target, combo);
+}
 
 /** A página e, fora da apresentação, o zoom, em poucas palavras. */
 export function glanceText(
@@ -146,11 +158,14 @@ export class FullScreen {
     const command = commandOf(combo);
     // Sem as barras, o que há além da página são os avisos.
     if (command === "nextArea" || command === "previousArea") return false;
-    const focused = document.activeElement?.closest(CONTROLS);
-    // Enter num link da página o segue; num aviso, Enter e espaço são do botão.
-    if (focused && (combo === "enter" || (combo === "space" && !this.shell.contains(focused)))) {
+    // Um link da página abriu a gaveta por cima dela: o Esc a fecha primeiro.
+    if (combo === "escape" && this.presented?.state.drawerOpen) {
+      event.preventDefault();
+      this.presented.setDrawer(false);
       return true;
     }
+    const ofWindow = command !== undefined && !isCommandOf(command, "reading");
+    if (!ofWindow && combo !== "escape" && ownsKey(event.target as Element, combo)) return true;
     const action = presentationAction(combo);
     if (action || command || BLOCKED_KEYS.has(combo)) event.preventDefault();
     if (action === "leave") this.leave();

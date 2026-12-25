@@ -3,7 +3,7 @@
 
 import { bar } from "./annotating";
 import { attachment, expect, listing, test, type ViewerApp } from "./app";
-import { textPdf } from "./pdf";
+import { buildPdf, textPdf } from "./pdf";
 import { area, chooseZoom, goToPage, pageAt, pageField, settle } from "./view";
 
 const documents = [{ name: "relatorio.pdf", bytes: textPdf("Relatório", 6) }];
@@ -347,6 +347,58 @@ test.describe("apresentação", () => {
     expect((await onScreen(app)).pages, "o espaço fechou o aviso, e só").toEqual(["1"]);
     await page.keyboard.press("Space");
     await expect.poll(() => onScreen(app)).toMatchObject({ pages: ["2"] });
+  });
+
+  test("a gaveta aberta por um link se usa pelo teclado, e o Esc a fecha antes de encerrar", async ({
+    app,
+  }) => {
+    const box = { x: 72, y: 600, width: 200, height: 14 };
+    const pages = [1, 2, 3].map((number) => ({
+      lines: [`Slide ${number}`],
+      links: [{ rect: box, action: "/S /GoToE /T << /R /C /N (nota.xml) >>" }],
+    }));
+    const others = [..."bcdefgh"].map((letter, index) =>
+      attachment({ id: index + 2, name: `${letter}.xml` }),
+    );
+    await app.launch({
+      documents: [
+        {
+          name: "aula.pdf",
+          bytes: buildPdf({ pages, attachments: ["nota.xml"] }),
+          listing: listing({ attachments: [attachment(), ...others] }),
+        },
+      ],
+    });
+    const { page } = app;
+    const drawer = page.locator(".drawer");
+    await present(app);
+    await app.workspace.locator(".annotationLayer a").first().click();
+    await expect(drawer).toBeVisible();
+
+    await drawer.getByRole("button", { name: "nota.xml", exact: true }).focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(drawer.getByRole("button", { name: "b.xml", exact: true })).toBeFocused();
+    expect((await onScreen(app)).pages, "a seta é da lista, e não da página").toEqual(["1"]);
+    await page.keyboard.press("Space");
+    const preview = page.getByRole("dialog", { name: "b.xml" });
+    await expect(preview).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
+    const filter = drawer.getByRole("searchbox");
+    await filter.focus();
+    await page.keyboard.type("nk");
+    await expect(filter).toHaveValue("nk");
+    await page.keyboard.press("Escape");
+    await expect(filter).toHaveValue("");
+
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(shell(app)).toHaveClass(/presenting/);
+    await expect(area(app)).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => onScreen(app)).toMatchObject({ pages: ["2"] });
+    await page.keyboard.press("Escape");
+    await expect(shell(app)).not.toHaveClass(/presenting|immersive/);
   });
 
   test("o documento que chega no meio encerra a apresentação", async ({ app }) => {
