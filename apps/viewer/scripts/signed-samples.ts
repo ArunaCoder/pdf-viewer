@@ -46,6 +46,8 @@ interface Certificate {
   to?: string;
   digest?: string;
   extensions: string[];
+  /** O endereço de e-mail escrito no próprio nome, e não na extensão que é o lugar dele. */
+  email?: string;
 }
 
 const SIGNER = [
@@ -67,7 +69,8 @@ function certificate(options: Certificate): Person {
       ? ["-algorithm", "RSA", "-pkeyopt", `rsa_keygen_bits:${key.rsa}`]
       : ["-algorithm", "EC", "-pkeyopt", `ec_paramgen_curve:${key.curve}`];
   openssl("genpkey", ...keyOptions, "-out", `${id}.key`);
-  const subject = `/C=BR/O=Teste do Violeta PDF/CN=${name}`;
+  const email = options.email === undefined ? "" : `/emailAddress=${options.email}`;
+  const subject = `/C=BR/O=Teste do Violeta PDF/CN=${name}${email}`;
   openssl("req", "-new", "-utf8", "-key", `${id}.key`, "-subj", subject, "-out", `${id}.csr`);
 
   mkdirSync(path(id));
@@ -87,6 +90,7 @@ function certificate(options: Certificate): Person {
       "countryName=optional",
       "organizationName=optional",
       "commonName=supplied",
+      "emailAddress=optional",
     ].join("\n"),
   );
   writeFileSync(path(`${id}/extensions`), extensions.join("\n"));
@@ -271,6 +275,25 @@ const absent = certificate({
   to: "20440101000000Z",
   extensions: ISSUER,
 });
+// O que os testes no Windows põem, enquanto rodam, entre os que ele recusa. Por isso nenhum outro
+// arquivo depende dele.
+const refused = certificate({
+  id: "refused",
+  name: "Emissor Recusado",
+  issuer: root,
+  from: "20200101000000Z",
+  to: "20440101000000Z",
+  extensions: ISSUER,
+});
+// Só pode emitir para os endereços de e-mail de um órgão.
+const limited = certificate({
+  id: "limited",
+  name: "Emissor de um Órgão",
+  issuer: root,
+  from: "20200101000000Z",
+  to: "20440101000000Z",
+  extensions: [...ISSUER, "nameConstraints=critical,permitted;email:orgao.exemplo"],
+});
 // Assinado pela raiz, mas com a chave só para assinar documento: o que ele emite não vale.
 const clerk = certificate({
   id: "clerk",
@@ -287,6 +310,7 @@ const clerk = certificate({
 for (const [{ id }, name] of [
   [root, "root"],
   [absent, "absent-issuer"],
+  [refused, "refused-issuer"],
 ] as const) {
   openssl("x509", "-in", `${id}.pem`, "-outform", "DER", "-out", join(samples, `${name}.cer`));
 }
@@ -300,9 +324,10 @@ const cades = "ETSI.CAdES.detached";
 
 signed({ signers: [ana] }).save("pkcs7-rsa");
 signed({ signers: [ana], format: cades, digest: "sha512" }).save("cades-rsa");
-const pss = ["-keyopt", "rsa_padding_mode:pss", "-keyopt", "rsa_pss_saltlen:digest"];
-signed({ signers: [ana], options: pss }).save("pkcs7-pss");
-signed({ signers: [ana], options: [...pss, "-noattr"] }).save("no-attributes-pss");
+signed({
+  signers: [ana],
+  options: ["-keyopt", "rsa_padding_mode:pss", "-keyopt", "rsa_pss_saltlen:digest"],
+}).save("pkcs7-pss");
 for (const [curve, digest] of [
   ["P-256", "sha256"],
   ["P-384", "sha384"],
@@ -332,6 +357,14 @@ signed({
     }),
   ],
 }).save("site");
+// O uso que vale por todos não faz do certificado de um site o de uma pessoa.
+signed({
+  signers: [
+    person("any-site", "www.exemplo", {
+      extensions: [...SIGNER, "extendedKeyUsage=serverAuth,anyExtendedKeyUsage"],
+    }),
+  ],
+}).save("site-any-usage");
 signed({
   signers: [
     person("client", "Elisa Prado", { extensions: [...SIGNER, "extendedKeyUsage=clientAuth"] }),
@@ -349,6 +382,16 @@ signed({
   signers: [person("unduly", "Ivo Sales", { issuer: clerk })],
   chain: [clerk],
 }).save("issued-without-power");
+signed({
+  signers: [person("outside", "Lia Matos", { issuer: limited, email: "lia@outro.exemplo" })],
+  chain: [limited],
+}).save("email-out-of-limits");
+signed({ signers: [person("inside", "Rui Lobo", { issuer: limited })], chain: [limited] }).save(
+  "issuer-with-limits",
+);
+const banned = person("banned", "Nara Pires", { issuer: refused });
+signed({ signers: [banned], chain: [refused] }).save("refused-issuer");
+signed({ signers: [banned], chain: [] }).save("refused-issuer-absent");
 signed({ signers: [person("old", "Fábio Costa", { digest: "sha1" })] }).save("old-issuer");
 signed({ signers: [person("short", "Gil Souza", { key: { rsa: 1024 } })] }).save("short-key");
 signed({ signers: [ana], digest: "sha1" }).save("sha1");

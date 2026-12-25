@@ -19,7 +19,7 @@
 use std::collections::HashSet;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
-use memchr::memmem;
+use memchr::{memchr_iter, memmem};
 
 use crate::budget::Budget;
 use crate::collect::{resolve_array, resolve_dict};
@@ -28,7 +28,7 @@ use crate::error::OpenError;
 use crate::load::{Loaded, Scope, load, load_scanning};
 use crate::pages::pages;
 use crate::seal::{Covered, MAX_CONTENTS_BYTES, is_timestamp, seal};
-use crate::syntax::is_whitespace;
+use crate::syntax::{decode_name, is_regular, is_whitespace};
 use crate::text::display_text;
 
 pub use crate::seal::{Detached, Profile, Seal};
@@ -104,7 +104,7 @@ pub enum Coverage {
 ///
 /// O documento sem assinatura, que é quase todos, não chega a ser interpretado: o
 /// `/ByteRange` descreve posições do arquivo e por isso é gravado sempre às claras, e a
-/// ausência dele nos bytes basta.
+/// ausência dele nos bytes, em qualquer das formas de o escrever, basta.
 ///
 /// Se a tabela de referências não leva a todos os campos, o arquivo é relido por varredura, e
 /// vale a leitura que achar mais.
@@ -114,7 +114,7 @@ pub enum Coverage {
 /// Os de [`crate::AttachmentIndex::open`] — senha que falta ou não serve, e PDF que não se
 /// interpreta —, e [`OpenError::UnreadableSignatures`].
 pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Signatures, OpenError> {
-    if memmem::find(bytes, b"/ByteRange").is_none() {
+    if !names_a_range(bytes) {
         return Ok(Signatures::default());
     }
     let budget = Budget::for_file(bytes.len());
@@ -145,6 +145,27 @@ pub fn read(bytes: &[u8], password: Option<&str>) -> Result<Signatures, OpenErro
         found: best.signatures,
         is_incomplete: best.has_gap || budget.was_exceeded(),
     })
+}
+
+/// Se o nome `/ByteRange` aparece em `bytes`, às claras ou com letras trocadas pelo código delas.
+fn names_a_range(bytes: &[u8]) -> bool {
+    const NAME: &[u8] = b"ByteRange";
+    memmem::find(bytes, b"/ByteRange").is_some()
+        || memchr_iter(b'#', bytes).any(|code| {
+            // Do primeiro código do nome até a barra há, no máximo, as outras letras dele.
+            let before = bytes.get(code.saturating_sub(NAME.len())..code).unwrap_or_default();
+            let Some(letters) = before.iter().rev().position(|&byte| byte == b'/') else {
+                return false;
+            };
+            // Todas trocadas, e mais uma, para o nome mais comprido não passar por ele.
+            let rest = bytes.get(code - letters..).unwrap_or_default();
+            let length = rest
+                .iter()
+                .take(NAME.len() * 3 + 1)
+                .take_while(|&&byte| is_regular(byte))
+                .count();
+            decode_name(rest.get(..length).unwrap_or_default()) == NAME
+        })
 }
 
 /// O que uma leitura do documento achou.

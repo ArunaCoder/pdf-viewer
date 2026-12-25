@@ -8,7 +8,9 @@ use pdf_attachments::clean_text;
 
 use crate::Reason;
 use crate::algorithm::{Algorithm, Key};
-use crate::der::{BIT_STRING, BOOLEAN, Element, INTEGER, Malformed, OCTET_STRING, OID, Reader, SEQUENCE, SET, context};
+use crate::der::{
+    BIT_STRING, BOOLEAN, Element, INTEGER, Malformed, OCTET_STRING, OID, Reader, SEQUENCE, SET, context, context_value,
+};
 use crate::moment::Moment;
 
 /// O teto de um nome exibido, em caracteres.
@@ -20,10 +22,16 @@ const MAX_ITEMS: usize = 200;
 const COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
 const ORGANIZATION: &[u8] = &[0x55, 0x04, 0x0A];
 const ORGANIZATIONAL_UNIT: &[u8] = &[0x55, 0x04, 0x0B];
+const EMAIL_ADDRESS: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x01];
 
 const SUBJECT_KEY_ID: &[u8] = &[0x55, 0x1D, 0x0E];
 const KEY_USAGE: &[u8] = &[0x55, 0x1D, 0x0F];
+const ALTERNATIVE_NAMES: &[u8] = &[0x55, 0x1D, 0x11];
+const NAME_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x1E];
 const EXTENDED_KEY_USAGE: &[u8] = &[0x55, 0x1D, 0x25];
+
+/// O endereço de e-mail, entre as formas de um nome (`GeneralName`, RFC 5280 §4.2.1.6).
+const EMAIL_NAME: u8 = context_value(1);
 
 /// Os usos que se aceitam num certificado de assinar documento, na ordem em que se pergunta por
 /// eles.
@@ -96,6 +104,8 @@ pub struct Certificate<'a> {
     pub key_id: Option<&'a [u8]>,
     key_usage: Option<Element<'a>>,
     extended_usage: Option<Element<'a>>,
+    alternative_names: Option<Element<'a>>,
+    name_constraints: Option<Element<'a>>,
 }
 
 impl<'a> Certificate<'a> {
@@ -127,8 +137,8 @@ impl<'a> Certificate<'a> {
         let subject = fields.read(SEQUENCE)?;
         let key = fields.read(SEQUENCE)?;
         // Os identificadores únicos do emissor e do titular, que ninguém usa.
-        fields.optional(crate::der::context_value(1))?;
-        fields.optional(crate::der::context_value(2))?;
+        fields.optional(context_value(1))?;
+        fields.optional(context_value(2))?;
         let mut certificate = Self {
             raw: whole.raw,
             serial,
@@ -141,6 +151,8 @@ impl<'a> Certificate<'a> {
             key_id: None,
             key_usage: None,
             extended_usage: None,
+            alternative_names: None,
+            name_constraints: None,
         };
         if let Some(extensions) = fields.optional(context(3))? {
             certificate.read_extensions(extensions)?;
@@ -168,6 +180,8 @@ impl<'a> Certificate<'a> {
                 SUBJECT_KEY_ID => (&mut key_id, OCTET_STRING),
                 KEY_USAGE => (&mut self.key_usage, BIT_STRING),
                 EXTENDED_KEY_USAGE => (&mut self.extended_usage, SEQUENCE),
+                ALTERNATIVE_NAMES => (&mut self.alternative_names, SEQUENCE),
+                NAME_CONSTRAINTS => (&mut self.name_constraints, SEQUENCE),
                 _ => continue,
             };
             // A mesma extensão duas vezes é proibida, e diria duas coisas.
@@ -206,6 +220,22 @@ impl<'a> Certificate<'a> {
         self.key_may(0b0000_0100)
     }
 
+    /// Se o nome do titular traz um endereço de e-mail que a extensão própria não repete. Só
+    /// quando não há extensão os limites dela valem para o nome.
+    pub fn has_loose_email(&self) -> bool {
+        self.alternative_names.is_none() && {
+            let mut has_email = false;
+            each_attribute(self.subject, |id, _| has_email |= id == EMAIL_ADDRESS);
+            has_email
+        }
+    }
+
+    /// Se ele limita os endereços de e-mail de quem emite. O limite que não se lê conta como um.
+    pub fn limits_emails(&self) -> bool {
+        self.name_constraints
+            .is_some_and(|constraints| has_email_limit(constraints).unwrap_or(true))
+    }
+
     /// Os usos do certificado que servem para assinar um documento. Vazio quando ele foi emitido
     /// só para outra coisa.
     pub fn signing_usages(&self) -> Vec<Usage> {
@@ -213,16 +243,18 @@ impl<'a> Certificate<'a> {
         if !self.key_may(0b1100_0000) {
             return Vec::new();
         }
-        let declared = self.extended_usage.map(|usage| usages(usage.inside()));
+        let Some(declared) = self.extended_usage.map(|usage| usages(usage.inside())) else {
+            return SIGNING_USAGES.to_vec();
+        };
+        // Do site, só o uso que é mesmo de assinar serve: o de cliente e o que vale por todos não
+        // dizem que se conferiu uma pessoa.
+        let is_from_site = declared.contains(&SERVER_USAGE);
         SIGNING_USAGES
-            .iter()
-            .filter(|&&usage| {
-                declared.as_ref().is_none_or(|declared| {
-                    let is_from_site = usage == CLIENT_USAGE && declared.contains(&SERVER_USAGE);
-                    (declared.contains(&usage.id) && !is_from_site) || declared.contains(&ANY_USAGE)
-                })
+            .into_iter()
+            .filter(|usage| {
+                let is_declared = declared.contains(&usage.id) && !(is_from_site && *usage == CLIENT_USAGE);
+                is_declared || (!is_from_site && declared.contains(&ANY_USAGE))
             })
-            .copied()
             .collect()
     }
 
@@ -244,28 +276,53 @@ fn usages(mut list: Reader<'_>) -> Vec<&[u8]> {
         .collect()
 }
 
-/// O nome por que se conhece alguém: o comum; sem ele, o da organização ou o do setor.
-fn display_name(name: Element<'_>) -> Option<String> {
-    let mut best: [Option<Element<'_>>; 3] = [None; 3];
-    let mut groups = name.inside();
-    for _ in 0..MAX_ITEMS {
-        let Ok(group) = groups.read(SET) else { break };
-        let mut attributes = group.inside();
-        while let Ok(attribute) = attributes.read(SEQUENCE) {
-            let mut attribute = attribute.inside();
-            let slot = match attribute.read(OID).ok()?.content {
-                COMMON_NAME => 0,
-                ORGANIZATION => 1,
-                ORGANIZATIONAL_UNIT => 2,
-                _ => continue,
-            };
-            // O último é o mais específico (RFC 5280 §4.1.2.4).
-            if let Some(slot) = best.get_mut(slot) {
-                *slot = attribute.any().ok();
+/// Se há limite de endereço de e-mail em `constraints` (`NameConstraints`, RFC 5280 §4.2.1.10), no
+/// que se permite ou no que se proíbe.
+fn has_email_limit(constraints: Element<'_>) -> Result<bool, Malformed> {
+    let mut lists = constraints.inside();
+    for list in [context(0), context(1)] {
+        let Some(list) = lists.optional(list)? else { continue };
+        let mut limits = list.inside();
+        while !limits.is_empty() {
+            if limits.read(SEQUENCE)?.inside().any()?.tag == EMAIL_NAME {
+                return Ok(true);
             }
         }
     }
-    best.into_iter().flatten().find_map(text)
+    lists.end()?;
+    Ok(false)
+}
+
+/// Passa por `visit` o identificador e o valor de cada atributo de `name`. O que não se lê fica
+/// de fora.
+fn each_attribute<'a>(name: Element<'a>, mut visit: impl FnMut(&'a [u8], Element<'a>)) {
+    let mut groups = name.inside();
+    for _ in 0..MAX_ITEMS {
+        let Ok(group) = groups.read(SET) else { return };
+        let mut attributes = group.inside();
+        while let Ok(attribute) = attributes.read(SEQUENCE) {
+            let mut attribute = attribute.inside();
+            if let (Ok(id), Ok(value)) = (attribute.read(OID), attribute.any()) {
+                visit(id.content, value);
+            }
+        }
+    }
+}
+
+/// O nome por que se conhece alguém: o comum; sem ele, o da organização ou o do setor.
+fn display_name(name: Element<'_>) -> Option<String> {
+    let [mut common, mut organization, mut unit] = [None; 3];
+    each_attribute(name, |id, value| {
+        let slot = match id {
+            COMMON_NAME => &mut common,
+            ORGANIZATION => &mut organization,
+            ORGANIZATIONAL_UNIT => &mut unit,
+            _ => return,
+        };
+        // O último é o mais específico (RFC 5280 §4.1.2.4).
+        *slot = Some(value);
+    });
+    [common, organization, unit].into_iter().flatten().find_map(text)
 }
 
 /// O texto de um atributo, limpo do que confundiria quem o lê.

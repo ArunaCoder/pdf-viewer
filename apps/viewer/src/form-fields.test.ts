@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   changeEvents,
+  chosen,
   engineText,
   type FieldObject,
   type FormField,
@@ -96,18 +97,81 @@ describe("o que o campo mostra e guarda", () => {
     const form = plan({ a: text("a", "", MONEY) });
     const show = (value: number, formatted: string) =>
       presented(form, field(form, "a"), value, formatted);
-    expect(show(1234.5, "R$ 1.234,50")).toEqual({ stored: "1234.5", shown: "R$ 1.234,50" });
-    expect(show(1.234, "R$ 1,23")).toEqual({ stored: "1.2340", shown: "R$ 1,23" });
-    expect(show(0.125, "R$ 0,13")).toEqual({ stored: "0.125", shown: "R$ 0,13" });
+    expect(show(1234.5, "R$ 1.234,50")).toMatchObject({
+      stored: "1234.5",
+      formatted: "R$ 1.234,50",
+    });
+    expect(show(1.234, "R$ 1,23")).toMatchObject({ stored: "1.2340", formatted: "R$ 1,23" });
+    expect(show(0.125, "R$ 0,13")).toMatchObject({ stored: "0.125", formatted: "R$ 0,13" });
   });
 
   it("o número sem formato sai com vírgula, como se escreve", () => {
     const form = plan({ a: text("a") });
-    expect(presented(form, field(form, "a"), 0.1 + 0.2, null)).toEqual({
+    expect(presented(form, field(form, "a"), 0.1 + 0.2, null)).toMatchObject({
       stored: "0,3",
-      shown: "0,3",
+      formatted: null,
     });
-    expect(presented(form, field(form, "a"), null, null)).toEqual({ stored: "", shown: "" });
+    expect(presented(form, field(form, "a"), null, null)).toMatchObject({
+      stored: "",
+      formatted: null,
+    });
+  });
+
+  it.each([
+    [{ charLimit: 5 }, "ABCDEFG", null, { stored: "ABCDE", formatted: null, whole: false }],
+    [{ charLimit: 7 }, "ABCDEFG", null, { stored: "ABCDEFG", formatted: null, whole: true }],
+    [{ charLimit: 0 }, "ABCDEFG", null, { stored: "ABCDEFG", formatted: null, whole: true }],
+    [{}, "a\r\nb\nc", null, { stored: "abc", formatted: null, whole: true }],
+    [{ charLimit: 3 }, "a\nb\nc", null, { stored: "abc", formatted: null, whole: true }],
+    [{ multiline: true }, "a\nb", null, { stored: "a\nb", formatted: null, whole: true }],
+    // O texto do formato fala do valor inteiro: cortado o valor, ele não serve.
+    [{ charLimit: 5 }, "ABCDEFG", "abc-defg", { stored: "ABCDE", formatted: null, whole: false }],
+    [
+      { charLimit: 5 },
+      "12345",
+      "12.345-0",
+      { stored: "12345", formatted: "12.345-0", whole: true },
+    ],
+    [
+      { charLimit: 4 },
+      12345.5,
+      "12.345,50",
+      { stored: "12345.5", formatted: "12.345,50", whole: true },
+    ],
+    [
+      { charLimit: 6, comb: true },
+      12345.5,
+      "12.345,50",
+      { stored: "12345.5", formatted: "12.345", whole: false },
+    ],
+    [{}, 0, "", { stored: "0", formatted: "", whole: true }],
+  ] as const)("%j com %j e o formato %j", (room, value, formatted, expected) => {
+    const form = plan({ a: { ...text("a"), ...room } });
+    expect(presented(form, field(form, "a"), value, formatted)).toEqual(expected);
+  });
+});
+
+describe("o que uma lista pode ter escolhido", () => {
+  const list = (extra: Partial<FieldObject> = {}): FormField => {
+    const items = ["PE", "MG", "SP"].map((exportValue) => ({ exportValue }));
+    const object = { id: "l1", type: "combobox", value: "PE", items, ...extra };
+    return field(plan({ l: object }), "l");
+  };
+
+  it.each([
+    [{}, "MG", ["MG"]],
+    [{}, ["MG"], ["MG"]],
+    [{}, "", []],
+    [{}, "RJ", null],
+    [{}, ["PE", "MG"], null],
+    [{ multipleSelection: true }, ["SP", "PE"], ["PE", "SP"]],
+    [{ multipleSelection: true }, [], []],
+    [{ multipleSelection: true }, ["PE", "RJ"], null],
+    [{ acceptsText: true }, "RJ", ["RJ"]],
+    [{ acceptsText: true }, ["RJ", "ES"], null],
+    [{ items: [{ exportValue: "" }, { exportValue: "PE" }] }, "", [""]],
+  ])("%j com %j", (extra, value, expected) => {
+    expect(chosen(list(extra), value)).toEqual(expected);
   });
 });
 
@@ -164,6 +228,15 @@ describe("o plano dos cálculos", () => {
   });
 });
 
+it("o código grande demais para se examinar pode tratar texto", () => {
+  const Calculate = "event.value = 1;";
+  const read = (code: string) =>
+    plan({ a: text("a", "", { Calculate }) }, ["a1"], { f: code }).readsText;
+  expect(read("function f() {}")).toBe(false);
+  expect(read('function f(t) { return t.replace(",", "."); }')).toBe(true);
+  expect(read(" ".repeat(2_000_001))).toBe(true);
+});
+
 describe("os avisos ao motor", () => {
   it("o campo que confere vírgula recebe vírgula", () => {
     const form = plan({ a: text("a", "", MONEY), b: text("b") });
@@ -196,9 +269,27 @@ describe("o motivo da recusa", () => {
     [range("true, 0, true, 1000.5"), "-1", "Este campo aceita valores de 0 a 1.000,5."],
     [range("true, 1, false, 0"), "0", "Este campo aceita valores a partir de 1."],
     [range("false, 0, true, 9"), "10", "Este campo aceita valores até 9."],
+    [range('false, "", true, 9'), "10", "Este campo aceita valores até 9."],
+    [range("false, , true, 9"), "10", "Este campo aceita valores até 9."],
+    [range('true, "1", false, ""'), "0", "Este campo aceita valores a partir de 1."],
     [{ Validate: "event.rc = false;" }, "x", "Este campo não aceita esse valor."],
   ])("%j", (actions, typed, expected) => {
     expect(reason(actions, typed)).toBe(expected);
+  });
+
+  it("só se procura no começo do código do campo", () => {
+    const Validate = "AFRange_Validate(true, 1, true, 9);";
+    const generic = "Este campo não aceita esse valor.";
+    expect(reason({ Validate }, "0")).not.toBe(generic);
+    expect(reason({ Validate: " ".repeat(10_000) + Validate }, "0")).toBe(generic);
+  });
+
+  it("o tempo do exame cresce com o tamanho do código, e não com o quadrado dele", () => {
+    const Validate = `AFRange_Validate(true,${" ".repeat(9900)}x`;
+    const one = field(plan({ a: text("a", "", { Validate }) }), "a");
+    const start = performance.now();
+    for (let time = 0; time < 100; time += 1) refusal(one, "0");
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 
   it("não repete texto que veio do PDF", () => {

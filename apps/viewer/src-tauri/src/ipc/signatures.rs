@@ -172,6 +172,7 @@ wire_enum!(VerdictDto from Verdict {
     ChangedAfter,
     UnconfirmedSigner,
     OutOfDate,
+    RefusedSigner,
     Altered,
     Mismatched,
     Unchecked,

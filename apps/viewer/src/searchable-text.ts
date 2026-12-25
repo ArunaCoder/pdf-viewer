@@ -219,7 +219,9 @@ function htmlText(raw: string): string {
   const page = new DOMParser().parseFromString(source, "text/html");
   for (const silent of page.querySelectorAll("script, style, template")) silent.remove();
   const text = withoutInvisible(flatText(page.documentElement))
-    .replace(/ *\n[ \n]*/g, "\n")
+    // Uma volta só por intervalo: ao procurar a quebra a partir de cada espaço, um intervalo
+    // comprido custaria o quadrado do tamanho dele.
+    .replace(/[ \n]+/g, (gap) => (gap.includes("\n") ? "\n" : gap))
     .trim();
   if (text === "") throw new Refused("no_text");
   return text;

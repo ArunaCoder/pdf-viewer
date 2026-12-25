@@ -4,7 +4,7 @@
 import type { Locator } from "@playwright/test";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
-import type { ViewerApp } from "./app";
+import { expect, type ViewerApp } from "./app";
 import { buildPdf, type FieldScripts, type FormField, type PdfSpec } from "./pdf";
 
 const MONEY = '2, 2, 0, 0, "R$ ", true';
@@ -12,6 +12,8 @@ export const money: FieldScripts = {
   keystroke: `AFNumber_Keystroke(${MONEY});`,
   format: `AFNumber_Format(${MONEY});`,
 };
+/** O formato comum que não mostra o zero. */
+export const BLANK_ZERO = `if (event.value == 0) event.value = ""; else AFNumber_Format(${MONEY});`;
 const percent: FieldScripts = {
   keystroke: "AFPercent_Keystroke(2, 2);",
   format: "AFPercent_Format(2, 2);",
@@ -76,6 +78,22 @@ export function guide(extra: Partial<PdfSpec> = {}, { totalPage = 1 } = {}): Buf
 /** Um campo do documento da aba ativa. */
 export function input(app: ViewerApp, name: string): Locator {
   return app.workspace.locator(`[name="${name}"]`);
+}
+
+/** A faixa que avisa que os totais podem não estar certos. */
+export const notice = (app: ViewerApp): Locator =>
+  app.workspace.getByRole("region", { name: "Cálculos do formulário" });
+
+/** Escreve num campo e sai dele. */
+export async function type(app: ViewerApp, name: string, text: string): Promise<void> {
+  await input(app, name).fill(text);
+  await input(app, name).press("Tab");
+}
+
+/** O arquivo que o webview mandou gravar na chamada `count` do comando. */
+export async function sent(app: ViewerApp, command: string, count = 1): Promise<Buffer> {
+  await expect.poll(async () => (await app.calls(command)).length).toBe(count);
+  return Buffer.from((await app.calls(command)).at(-1)?.body ?? "", "base64");
 }
 
 /** O valor de cada campo no arquivo e o texto que ele desenha, lidos por outro leitor. */

@@ -411,6 +411,7 @@ export interface SignatureCheck {
     | "changed_after"
     | "unconfirmed_signer"
     | "out_of_date"
+    | "refused_signer"
     | "altered"
     | "mismatched"
     | "unchecked";

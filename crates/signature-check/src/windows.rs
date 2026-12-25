@@ -120,6 +120,7 @@ const fn status(result: ChainValidationResult) -> ChainStatus {
     match result {
         ChainValidationResult::Success => ChainStatus::Trusted,
         ChainValidationResult::Untrusted | ChainValidationResult::IncompleteChain => ChainStatus::Unknown,
+        // É também o que ele responde do que a pessoa ou a empresa pôs entre os não confiáveis.
         ChainValidationResult::Revoked => ChainStatus::Blocked,
         ChainValidationResult::WrongUsage => ChainStatus::WrongUsage,
         ChainValidationResult::Expired => ChainStatus::Expired,
@@ -132,9 +133,6 @@ fn algorithm_name(scheme: Scheme) -> WindowsResult<HSTRING> {
         Scheme::RsaPkcs1(Digest::Sha256) => AsymmetricAlgorithmNames::RsaSignPkcs1Sha256(),
         Scheme::RsaPkcs1(Digest::Sha384) => AsymmetricAlgorithmNames::RsaSignPkcs1Sha384(),
         Scheme::RsaPkcs1(Digest::Sha512) => AsymmetricAlgorithmNames::RsaSignPkcs1Sha512(),
-        Scheme::RsaPss(Digest::Sha256) => AsymmetricAlgorithmNames::RsaSignPssSha256(),
-        Scheme::RsaPss(Digest::Sha384) => AsymmetricAlgorithmNames::RsaSignPssSha384(),
-        Scheme::RsaPss(Digest::Sha512) => AsymmetricAlgorithmNames::RsaSignPssSha512(),
         Scheme::Ecdsa(Curve::P256) => AsymmetricAlgorithmNames::EcdsaP256Sha256(),
         Scheme::Ecdsa(Curve::P384) => AsymmetricAlgorithmNames::EcdsaP384Sha384(),
         Scheme::Ecdsa(Curve::P521) => AsymmetricAlgorithmNames::EcdsaP521Sha512(),

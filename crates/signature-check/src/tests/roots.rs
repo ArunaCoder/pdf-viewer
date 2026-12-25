@@ -18,7 +18,7 @@ use crate::chain::to_anchors;
 use crate::cms;
 use crate::der::{BIT_STRING, Reader, SEQUENCE};
 use crate::platform::{ChainRequest, ChainStatus, Message, Platform, Unavailable};
-use crate::{Content, Period, Trust, Verdict};
+use crate::{Content, Level, Period, Trust, Verdict};
 
 const EMAIL: &str = "1.3.6.1.5.5.7.3.4";
 const CLIENT: &str = "1.3.6.1.5.5.7.3.2";
@@ -140,6 +140,8 @@ fn the_issuer_unknown_to_windows_may_be_one_of_ours() -> TestResult {
         ("cades-rsa.pdf", "Ana Lima", &[EMAIL, CLIENT]),
         ("no-attributes.pdf", "Ana Lima", &[EMAIL, CLIENT]),
         ("client-only.pdf", "Elisa Prado", &[CLIENT]),
+        // O limite do emissor é de endereços de e-mail, e o certificado não traz nenhum.
+        ("issuer-with-limits.pdf", "Rui Lobo", &[EMAIL, CLIENT]),
     ] {
         let book = unaware()?;
         let check = check_one_by(&sample(name)?, &book, TEST_ANCHORS)?;
@@ -241,6 +243,8 @@ fn only_a_sound_chain_reaches_our_roots() -> TestResult {
         ("self-signed.pdf", "Ana Lima", Trust::SelfSigned),
         ("not-for-signing.pdf", "servidor.exemplo", Trust::NotForSigning),
         ("site.pdf", "www.exemplo", Trust::NotForSigning),
+        ("site-any-usage.pdf", "www.exemplo", Trust::NotForSigning),
+        ("email-out-of-limits.pdf", "Lia Matos", Trust::Rejected),
         ("issued-by-a-person.pdf", "Falso Emitido", Trust::Rejected),
         ("issued-without-power.pdf", "Ivo Sales", Trust::Rejected),
         // Um elo assinado com um método que já não prova nada.
@@ -252,6 +256,24 @@ fn only_a_sound_chain_reaches_our_roots() -> TestResult {
         let certificate = check.certificate.ok_or("o certificado")?;
         assert_eq!(certificate.authority, None, "{name}");
     }
+    Ok(())
+}
+
+/// O Windows vê também os certificados que o app traz: ele pode ter ordem de recusar um deles, e o
+/// arquivo nem sempre o traz.
+#[test]
+fn windows_is_asked_about_our_certificates_too() -> TestResult {
+    let helper = &sample("absent-issuer.cer")?[..];
+    let anchors = Anchors {
+        helpers: &[helper],
+        ..TEST_ANCHORS
+    };
+    // O sistema de mentira só chega à raiz, onde responde, pelo emissor que falta no arquivo.
+    let book = Book::new(|_| ChainStatus::Blocked)?;
+    let check = check_one_by(&sample("no-issuer.pdf")?, &book, anchors)?;
+    let blocked = Some(("Ana Lima", Trust::Blocked));
+    assert_eq!(summary(&check), (Verdict::RefusedSigner, Content::Intact, blocked));
+    assert_eq!(check.verdict.level(), Level::Bad);
     Ok(())
 }
 
@@ -294,7 +316,9 @@ fn a_root_with_the_name_of_another_confirms_nobody() -> TestResult {
     let modulus = find(&root, &[0x02, 0x82, 0x01, 0x01, 0x00])? + 100;
     root[modulus] ^= 1;
     let roots = &[(&root[..], Authority::IcpBrasil)];
-    let check = check_one_by(&sample("pkcs7-rsa.pdf")?, &unaware()?, Anchors { roots, helpers: &[] })?;
+    let mut book = unaware()?;
+    book.told = Some((|_| ChainStatus::Unknown, TEST_ROOT));
+    let check = check_one_by(&sample("pkcs7-rsa.pdf")?, &book, Anchors { roots, helpers: &[] })?;
     let rejected = Some(("Ana Lima", Trust::Rejected));
     assert_eq!(summary(&check), (Verdict::UnconfirmedSigner, Content::Intact, rejected));
     Ok(())

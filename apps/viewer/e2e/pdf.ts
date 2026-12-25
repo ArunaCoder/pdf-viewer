@@ -33,13 +33,31 @@ export type FormField = { name: string; rect: Rect } & (
       /** O texto que o arquivo desenha no campo, quando não é o próprio valor. */
       drawn?: string;
       readOnly?: boolean;
+      /** Quantas letras cabem nele. */
+      maxLength?: number;
+      /** Dividido em casas, uma por letra; pede `maxLength`. */
+      cells?: boolean;
+      multiline?: boolean;
       scripts?: FieldScripts;
     }
   | { kind: "check"; exportValue: string }
   /** O botão que limpa o formulário. */
   | { kind: "reset" }
-  /** Com `list`, a caixa que mostra várias opções; sem ela, a lista que se abre. */
-  | { kind: "choice"; options: string[]; value: string; list?: boolean }
+  | {
+      kind: "choice";
+      options: string[];
+      /** O que está escolhido; mais de um, na que aceita vários. */
+      value: string | string[];
+      /** A caixa que mostra várias opções; sem isto, a lista que se abre. */
+      list?: boolean;
+      /** Aceita mais de uma. */
+      multiple?: boolean;
+      /** Aceita também o que se escrever nela. */
+      editable?: boolean;
+      /** A opção a que o botão de limpar volta. */
+      initial?: string;
+      scripts?: FieldScripts;
+    }
   | { kind: "signature" }
 );
 
@@ -222,11 +240,12 @@ function appearance(table: ObjectTable, { width, height }: Rect, content: string
 }
 
 function textBody(table: ObjectTable, field: FormField & { kind: "text" }): string {
-  const { value = "", drawn, readOnly, scripts, rect } = field;
+  const { value = "", drawn, readOnly, multiline, cells, maxLength, scripts, rect } = field;
   const text = `/Tx BMC q BT /F1 12 Tf 0 g 2 6 Td ${literal(drawn ?? "")} Tj ET Q EMC`;
   return [
     `/FT /Tx /V ${literal(value)}`,
-    readOnly ? "/Ff 1" : "",
+    `/Ff ${(readOnly ? 1 : 0) + (multiline ? 4096 : 0) + (cells ? 16_777_216 : 0)}`,
+    maxLength === undefined ? "" : `/MaxLen ${maxLength}`,
     scripts ? additionalActions(scripts) : "",
     drawn === undefined ? "" : `/AP << /N ${appearance(table, rect, text)} >>`,
   ].join(" ");
@@ -246,8 +265,17 @@ function fieldBody(table: ObjectTable, field: FormField, page: number): string {
   if (field.kind === "signature") {
     return `<< ${base} /FT /Sig /V << /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <00> >> >>`;
   }
+  const { list, multiple, editable, initial, scripts } = field;
+  const flags = (list ? 0 : 131_072) + (editable ? 262_144 : 0) + (multiple ? 2_097_152 : 0);
   const options = field.options.map(literal).join(" ");
-  return `<< ${base} /FT /Ch /Ff ${field.list ? 0 : 131_072} /Opt [${options}] /V ${literal(field.value)} >>`;
+  const value = Array.isArray(field.value)
+    ? `[${field.value.map(literal).join(" ")}]`
+    : literal(field.value);
+  const extra = [
+    initial === undefined ? "" : `/DV ${literal(initial)}`,
+    scripts ? additionalActions(scripts) : "",
+  ].join(" ");
+  return `<< ${base} /FT /Ch /Ff ${flags} /Opt [${options}] /V ${value} ${extra} >>`;
 }
 
 function linkBody(link: PageLink, pageIds: number[]): string {

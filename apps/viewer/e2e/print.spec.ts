@@ -3,7 +3,7 @@ import { getDocument, OPS, type PDFPageProxy } from "pdfjs-dist/legacy/build/pdf
 
 import { bar, editors, pickTool, png } from "./annotating";
 import { expect, test, type ViewerApp } from "./app";
-import { input, line } from "./calculated-form";
+import { BLANK_ZERO, input, line } from "./calculated-form";
 import { buildPdf, type PdfSpec, textPdf } from "./pdf";
 import { chooseAppearance, chooseView, goToPage, pageAt } from "./view";
 
@@ -333,6 +333,21 @@ test("imprimir sem sair do campo leva ao papel o total calculado", async ({ app 
   await confirm(app);
   const [, sheet] = await printed(app.page);
   expect(sheet?.image?.ink, "o total está na segunda página").toBeGreaterThan(0.0001);
+});
+
+test("o total que o formato não mostra também não sai no papel", async ({ app }) => {
+  const calculate = 'event.value = getField("parcela").value;';
+  const total = line("total", 0, { scripts: { calculate, format: BLANK_ZERO } });
+  await open(app, {
+    pages: [{ fields: [line("parcela", 0)] }, { fields: [total] }],
+    calculationOrder: ["total"],
+  });
+  await input(app, "parcela").fill("0");
+  await app.page.keyboard.press("Control+p");
+  await confirm(app);
+  const [first, second] = await printed(app.page);
+  expect(first?.image?.ink, "a parcela que se escreveu").toBeGreaterThan(0);
+  expect(second?.image?.ink).toBe(0);
 });
 
 test("o que se anotou e ainda não se salvou sai no papel, em cada página", async ({ app }) => {

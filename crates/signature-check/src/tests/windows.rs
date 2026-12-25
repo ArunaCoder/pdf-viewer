@@ -1,9 +1,13 @@
 //! O que só o Windows responde: a conta de cada método, e a cadeia até uma raiz que ele conhece.
 //!
-//! A raiz de teste entra no lugar das que o app traz. Nada se instala no computador que os roda.
+//! A raiz de teste entra no lugar das que o app traz. No computador que os roda nada passa a ser
+//! de confiança: um emissor de teste entra na lista dos recusados, e sai dela no fim.
 
+use std::error::Error;
 use std::io::ErrorKind;
 use std::net::TcpListener;
+use std::path::Path;
+use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -15,7 +19,7 @@ use super::{
     with_addition, with_value,
 };
 use crate::algorithm::Scheme;
-use crate::anchors::{BRAZILIAN, HELPERS, ROOTS};
+use crate::anchors::{Anchors, BRAZILIAN, HELPERS, ROOTS};
 use crate::certificate::{Certificate, EMAIL_USAGE};
 use crate::cms::{self, Covered};
 use crate::platform::{ChainRequest, ChainStatus, Message, Platform};
@@ -34,7 +38,6 @@ fn every_method_is_checked_and_a_change_is_seen() -> TestResult {
         ("pkcs7-rsa.pdf", "Ana Lima"),
         ("cades-rsa.pdf", "Ana Lima"),
         ("key-id.pdf", "Ana Lima"),
-        ("pkcs7-pss.pdf", "Ana Lima"),
         ("cades-p256.pdf", "Célia Nunes"),
         ("cades-p384.pdf", "Célia Nunes"),
         ("cades-p521.pdf", "Célia Nunes"),
@@ -71,8 +74,7 @@ fn every_method_is_checked_and_a_change_is_seen() -> TestResult {
     Ok(())
 }
 
-/// O documento inteiro chega à conta já resumido, e a resposta tem de ser a mesma. Menos a do PSS,
-/// que o Windows erra e por isso não se pede.
+/// O documento inteiro chega à conta já resumido, e a resposta tem de ser a mesma.
 #[test]
 fn the_digest_of_the_message_gives_the_same_answer_as_the_message() -> TestResult {
     let (mut found, mut expected) = (Vec::new(), Vec::new());
@@ -152,6 +154,7 @@ fn the_signer_is_confirmed_only_by_a_sound_chain() -> TestResult {
         ("self-signed.pdf", "Ana Lima", Trust::SelfSigned),
         ("not-for-signing.pdf", "servidor.exemplo", Trust::NotForSigning),
         ("site.pdf", "www.exemplo", Trust::NotForSigning),
+        ("site-any-usage.pdf", "www.exemplo", Trust::NotForSigning),
     ] {
         let check = check_one_by(&sample(name)?, &Windows::default(), TEST_ANCHORS)?;
         let certificate = Some((signer, trust));
@@ -162,12 +165,85 @@ fn the_signer_is_confirmed_only_by_a_sound_chain() -> TestResult {
         );
     }
     // O defeito que o Windows dá para estes depende da versão dele; confiança, em nenhuma.
-    for name in ["issued-by-a-person.pdf", "issued-without-power.pdf", "old-issuer.pdf"] {
+    for name in [
+        "issued-by-a-person.pdf",
+        "issued-without-power.pdf",
+        "email-out-of-limits.pdf",
+        "old-issuer.pdf",
+    ] {
         let check = check_one_by(&sample(name)?, &Windows::default(), TEST_ANCHORS)?;
         let certificate = check.certificate.as_ref().ok_or("o certificado")?;
         assert!(!certificate.trust.is_confirmed(), "{name}");
         assert_eq!(check.verdict, Verdict::UnconfirmedSigner, "{name}");
     }
+    Ok(())
+}
+
+/// Um certificado de `samples/` na lista "Certificados Não Confiáveis" desta pessoa, enquanto
+/// durar.
+struct Refusal {
+    /// O nome do titular, por que ele se acha para o tirar.
+    holder: &'static str,
+}
+
+impl Refusal {
+    fn of(name: &str, holder: &'static str) -> Result<Self, Box<dyn Error>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples").join(name);
+        let added = Command::new("certutil")
+            .args(["-user", "-f", "-addstore", "Disallowed"])
+            .arg(path)
+            .output()?;
+        let refusal = Self { holder };
+        if added.status.success() {
+            Ok(refusal)
+        } else {
+            Err(String::from_utf8_lossy(&added.stdout).into())
+        }
+    }
+}
+
+impl Drop for Refusal {
+    fn drop(&mut self) {
+        let removed = Command::new("certutil")
+            .args(["-user", "-delstore", "Disallowed", self.holder])
+            .output();
+        // O teste já deu a resposta dele, e um emissor de teste recusado não atrapalha ninguém.
+        drop(removed);
+    }
+}
+
+/// O emissor que a pessoa ou a empresa mandou recusar não vale, chegue ele à raiz que chegar,
+/// venha ele no arquivo ou no app.
+#[test]
+fn what_this_computer_refuses_is_not_recognized() -> TestResult {
+    let helper = &sample("refused-issuer.cer")?[..];
+    let answers = || -> Result<Vec<_>, Box<dyn Error>> {
+        let mut answers = Vec::new();
+        for (name, helpers) in [
+            ("refused-issuer.pdf", &[][..]),
+            ("refused-issuer-absent.pdf", &[helper][..]),
+        ] {
+            let anchors = Anchors {
+                helpers,
+                ..TEST_ANCHORS
+            };
+            let check = check_one_by(&sample(name)?, &Windows::default(), anchors)?;
+            answers.push((
+                name,
+                check.verdict,
+                check.certificate.map(|certificate| certificate.trust),
+            ));
+        }
+        Ok(answers)
+    };
+    let both =
+        |verdict, trust| ["refused-issuer.pdf", "refused-issuer-absent.pdf"].map(|name| (name, verdict, Some(trust)));
+    assert_eq!(answers()?, both(Verdict::Valid, Trust::Recognized));
+    {
+        let _refusal = Refusal::of("refused-issuer.cer", "Emissor Recusado")?;
+        assert_eq!(answers()?, both(Verdict::RefusedSigner, Trust::Blocked));
+    }
+    assert_eq!(answers()?, both(Verdict::Valid, Trust::Recognized));
     Ok(())
 }
 

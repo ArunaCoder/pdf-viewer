@@ -6,7 +6,7 @@ use pdf_attachments::signatures;
 
 use super::book::Book;
 use super::{NOW, TestResult, check_one, checks, clock, find, replace, sample, summary, with_addition};
-use crate::algorithm::{Curve, Digest, Scheme};
+use crate::algorithm::{Curve, Scheme};
 use crate::platform::ChainStatus;
 use crate::{Changes, Clock, Content, DeclaredDate, Moment, Period, Reason, Trust, Verdict, check_with};
 
@@ -76,6 +76,11 @@ fn an_addition_is_covered_only_by_a_later_signature_that_holds() -> TestResult {
     let altered = (Verdict::Altered, Changes::None);
     assert_eq!(results(&later)?, [(Verdict::ChangedAfter, Changes::Uncovered), altered]);
 
+    // Um acréscimo depois da segunda também veio depois da primeira, e ninguém o abrange.
+    let more = with_addition(&whole, 4, "<< /Length 0 >>\nstream\n\nendstream")?;
+    let uncovered = (Verdict::ChangedAfter, Changes::Uncovered);
+    assert_eq!(results(&more)?, [uncovered, uncovered]);
+
     // A segunda de um formato que não se confere: não se sabe, e isso se diz.
     let unknown = replace(&whole, b"/ETSI.CAdES.detached", b"/ETSI.RFC3161       ")?;
     assert_eq!(
@@ -97,8 +102,7 @@ fn what_cannot_be_checked_says_why() -> TestResult {
         ("two-signers.pdf", Reason::Malformed),
         ("embedded.pdf", Reason::Malformed),
         ("no-certificate.pdf", Reason::NoCertificate),
-        // O Windows diria que ela não bate.
-        ("no-attributes-pss.pdf", Reason::UnsupportedAlgorithm),
+        ("pkcs7-pss.pdf", Reason::UnsupportedAlgorithm),
     ] {
         let check = check_one(&sample(name)?, &Book::trusting()?)?;
         let expected = (Verdict::Unchecked, Content::Unchecked(reason), None);
@@ -124,7 +128,6 @@ fn what_cannot_be_checked_says_why() -> TestResult {
 #[test]
 fn a_system_that_does_not_answer_leaves_the_question_open() -> TestResult {
     for (name, scheme, size) in [
-        ("pkcs7-pss.pdf", Scheme::RsaPss(Digest::Sha256), 256),
         ("cades-p256.pdf", Scheme::Ecdsa(Curve::P256), 64),
         ("cades-p384.pdf", Scheme::Ecdsa(Curve::P384), 96),
         ("cades-p521.pdf", Scheme::Ecdsa(Curve::P521), 132),
@@ -170,7 +173,13 @@ fn without_a_trusted_issuer_the_signer_is_not_confirmed() -> TestResult {
             ChainStatus::Broken | ChainStatus::Trusted => |_| ChainStatus::Broken,
         };
         let check = check_one(&sample("pkcs7-rsa.pdf")?, &Book::new(answer)?)?;
-        let expected = (Verdict::UnconfirmedSigner, Content::Intact, Some(("Ana Lima", trust)));
+        // O que o Windows recusa não é só falta de confirmação.
+        let verdict = if trust == Trust::Blocked {
+            Verdict::RefusedSigner
+        } else {
+            Verdict::UnconfirmedSigner
+        };
+        let expected = (verdict, Content::Intact, Some(("Ana Lima", trust)));
         assert_eq!(summary(&check), expected);
     }
     // O que o sistema de mentira descobre sozinho, sem que o teste mande.
@@ -205,7 +214,11 @@ fn a_trusted_chain_with_a_weak_link_or_without_the_signer_confirms_nobody() -> T
 
 #[test]
 fn the_certificate_must_be_meant_for_signing() -> TestResult {
-    for (name, holder) in [("not-for-signing.pdf", "servidor.exemplo"), ("site.pdf", "www.exemplo")] {
+    for (name, holder) in [
+        ("not-for-signing.pdf", "servidor.exemplo"),
+        ("site.pdf", "www.exemplo"),
+        ("site-any-usage.pdf", "www.exemplo"),
+    ] {
         let book = Book::trusting()?;
         let check = check_one(&sample(name)?, &book)?;
         let certificate = Some((holder, Trust::NotForSigning));

@@ -42,7 +42,8 @@ pub enum Message<'a> {
 pub struct ChainRequest<'a> {
     /// O certificado de quem assinou.
     pub certificate: &'a [u8],
-    /// Os que vieram junto na assinatura.
+    /// Os que podem ligá-lo à raiz: os que vieram na assinatura e, ao perguntar ao sistema, os que
+    /// o app traz.
     pub others: &'a [&'a [u8]],
     /// O dia em que a cadeia tem de estar no prazo.
     pub at: Moment,

@@ -36,6 +36,17 @@ describe("nome na largura que ele tem", () => {
   });
 });
 
+describe("nome do tamanho que o autor do PDF quis", () => {
+  it.each([
+    ["de letras", `${"a".repeat(60_000)}.${"b".repeat(60_000)}!`, `${"a".repeat(17)}…`],
+    ["de espaços", `a${" ".repeat(60_000)}b c`, "a…c"],
+  ])("custa o tamanho dele, e não o quadrado dele: %s", (_, name, expected) => {
+    const start = performance.now();
+    expect(fittedName(name, (text) => text.length <= 18)).toBe(expected);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+});
+
 describe("nomes que se repetem", () => {
   it("ganham a pasta, e só eles", () => {
     expect(

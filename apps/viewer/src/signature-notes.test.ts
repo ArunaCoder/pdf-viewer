@@ -76,6 +76,7 @@ const LEVELS: Record<SignatureCheck["verdict"], Level> = {
   changed_after: "caution",
   unconfirmed_signer: "caution",
   out_of_date: "caution",
+  refused_signer: "bad",
   altered: "bad",
   mismatched: "bad",
   unchecked: "unknown",
@@ -147,9 +148,15 @@ describe("a faixa, depois de conferir", () => {
     });
   });
 
-  it("continua dizendo que pode haver outra que não se leu", () => {
-    for (const signatures of [[verified()], [verified(), verified()], []])
-      expect(verifiedNotice({ signatures, incomplete: true }).text).toContain("pode haver outras");
+  it("continua dizendo que pode haver outra que não se leu, e nunca que tudo confere", () => {
+    for (const signatures of [[verified()], [verified(), verified()], []]) {
+      const { level, text } = verifiedNotice({ signatures, incomplete: true });
+      expect(text).toContain("pode haver outras");
+      expect(level).toBe(signatures.length > 0 ? "caution" : "unknown");
+    }
+    const both = verifiedNotice({ signatures: [verified(), verified()], incomplete: true });
+    expect(both.text).toContain("2 conferem.");
+    expect(both.text).not.toContain("ressalva");
   });
 });
 

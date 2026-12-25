@@ -1,8 +1,9 @@
 // Os campos de um documento onde a pessoa os vê e onde o pdf.js os guarda para salvar e
 // imprimir. Os cálculos leem o formulário daqui e escrevem nele por aqui.
 
+import { el } from "./dom";
 import type { FieldUpdate } from "./form-engine-core";
-import { engineText, type FormField, type FormPlan, presented } from "./form-fields";
+import { chosen, engineText, type FormField, type FormPlan, presented } from "./form-fields";
 import { fieldElement } from "./form-isolation";
 import { numberText } from "./form-numbers";
 
@@ -83,24 +84,40 @@ export class FormScreen {
     return stored === null || formattedValue === null || stored.formattedValue === formattedValue;
   }
 
-  /** Põe no campo, em toda página em que ele aparece, o que o motor respondeu. */
-  write(plan: FormPlan, field: FormField, { value, formattedValue }: FieldUpdate): void {
-    if (field.kind === "text") {
-      const single = Array.isArray(value) ? value.join() : value;
-      const { stored, shown } = presented(plan, field, single, formattedValue);
-      this.writeText(field, shown);
-      for (const { id } of field.widgets) this.keep(id, { value: stored, formattedValue });
-      return;
-    }
-    const values = Array.isArray(value) ? value : [asText(value)];
+  /**
+   * Põe no campo, em toda página em que ele aparece, o que o motor respondeu, no que cabe nele.
+   * `false` se não coube tudo: o motor conta com um valor que não é o do campo.
+   */
+  write(plan: FormPlan, field: FormField, update: FieldUpdate): boolean {
+    if (field.kind === "text") return this.present(plan, field, update);
+    if (field.kind === "choice") return this.choose(field, engineValue(update));
+    const values = [engineValue(update)].flat();
     for (const { id, exportValue } of field.widgets) {
       const element = fieldElement(this.root, id);
       const on = values.includes(exportValue);
       if (element instanceof HTMLInputElement) element.checked = on;
-      if (element instanceof HTMLSelectElement) choose(element, values);
-      const chosen = Array.isArray(value) ? values : asText(value);
-      this.storage.setValue(id, { value: field.kind === "button" ? on : chosen });
+      this.storage.setValue(id, { value: on });
     }
+    return true;
+  }
+
+  private present(plan: FormPlan, field: FormField, update: FieldUpdate): boolean {
+    const value = Array.isArray(update.value) ? update.value.join() : update.value;
+    const { stored, formatted, whole } = presented(plan, field, value, update.formattedValue);
+    this.writeText(field, formatted ?? stored);
+    for (const { id } of field.widgets) this.keep(id, { value: stored, formattedValue: formatted });
+    return whole;
+  }
+
+  private choose(field: FormField, value: EngineValue): boolean {
+    const values = chosen(field, value);
+    if (values === null) return false;
+    for (const { id } of field.widgets) {
+      const element = fieldElement(this.root, id);
+      if (element instanceof HTMLSelectElement) select(element, values);
+      this.storage.setValue(id, { value: field.choices.multiple ? values : (values[0] ?? "") });
+    }
+    return true;
   }
 
   private writeText(field: FormField, text: string): void {
@@ -167,8 +184,19 @@ export function engineValue({ value }: FieldUpdate): EngineValue {
   return value ?? "";
 }
 
-function choose(list: HTMLSelectElement, values: readonly string[]): void {
-  for (const option of list.options) option.selected = values.includes(option.value);
+function select(list: HTMLSelectElement, values: readonly string[]): void {
+  if (list.multiple) {
+    for (const option of list.options) option.selected = values.includes(option.value);
+    return;
+  }
+  const [value] = values;
+  const find = (): number => [...list.options].findIndex((option) => option.value === value);
+  // O que se escreve na lista que aceita texto não está entre as opções dela.
+  if (value !== undefined && find() < 0) {
+    list.append(el("option", { text: value, attrs: { value } }));
+  }
+  // Sem nenhuma, a lista fica em branco; desmarcar uma por uma mostraria a primeira.
+  list.selectedIndex = find();
 }
 
 function asText(value: unknown): string {

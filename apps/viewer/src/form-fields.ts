@@ -10,6 +10,15 @@ export interface FieldObject {
   type?: string;
   value?: unknown;
   exportValues?: unknown;
+  /** As opções de uma lista. */
+  items?: ReadonlyArray<{ exportValue?: unknown }>;
+  multipleSelection?: unknown;
+  /** Do pdf.js corrigido: a lista aceita também o que se escreve nela. */
+  acceptsText?: unknown;
+  /** Quantas letras cabem num campo de texto; zero, sem limite. */
+  charLimit?: unknown;
+  comb?: unknown;
+  multiline?: unknown;
   actions?: ReadonlyMap<string, string[]> | null;
   [extra: string]: unknown;
 }
@@ -21,6 +30,22 @@ interface NumberFormat {
   percent: boolean;
 }
 
+/** O que cabe num campo de texto. */
+interface TextRoom {
+  /** Quantas letras; zero, sem limite. */
+  limit: number;
+  /** Dividido em casas, uma por letra. */
+  cells: boolean;
+  lines: boolean;
+}
+
+/** O que se pode escolher numa lista. */
+interface Choices {
+  options: ReadonlySet<string>;
+  multiple: boolean;
+  acceptsText: boolean;
+}
+
 export interface FormField {
   name: string;
   kind: "text" | "choice" | "button";
@@ -29,6 +54,8 @@ export interface FormField {
   /** O valor no arquivo, já na forma do motor. */
   fileValue: string | string[];
   number: NumberFormat | null;
+  room: TextRoom;
+  choices: Choices;
   scripts: ReadonlyMap<string, string[]>;
   calculated: boolean;
 }
@@ -60,13 +87,33 @@ const DOCUMENT_EVENTS = new Set([
   "DidPrint",
 ]);
 
+/**
+ * Quanto se examina, na página, do código de um campo e do documento inteiro: aqui não há prazo,
+ * como há no motor. As funções do PDF que se procuram vêm logo no começo do código do campo.
+ */
+const MAX_FIELD_CODE = 10_000;
+const MAX_CODE = 2_000_000;
+
+/** O código que `field` roda nesses momentos, até onde se examina. */
+function codeOf(scripts: ReadonlyMap<string, string[]>, ...moments: string[]): string {
+  return moments
+    .flatMap((moment) => scripts.get(moment) ?? [])
+    .join("\n")
+    .slice(0, MAX_FIELD_CODE);
+}
+
 const NUMBER_CALL = /AF(Number|Percent)_(?:Keystroke|Format)\(\s*"?(\d+)"?\s*,\s*"?(\d)"?/;
 
 const TREATS_TEXT = /\.\s*(?:replace|replaceAll|split)\s*\(/;
 
+/** Se algum código troca ou corta texto; o que é grande demais para se examinar, talvez. */
+function treatsText(scripts: readonly string[]): boolean {
+  const size = scripts.reduce((total, code) => total + code.length, 0);
+  return size > MAX_CODE || scripts.some((code) => TREATS_TEXT.test(code));
+}
+
 function numberFormat(scripts: ReadonlyMap<string, string[]>): NumberFormat | null {
-  const code = [...(scripts.get("Format") ?? []), ...(scripts.get("Keystroke") ?? [])].join("\n");
-  const [, kind, decimals, style] = NUMBER_CALL.exec(code) ?? [];
+  const [, kind, decimals, style] = NUMBER_CALL.exec(codeOf(scripts, "Format", "Keystroke")) ?? [];
   if (kind === undefined) return null;
   return {
     comma: style === "2" || style === "3",
@@ -82,22 +129,26 @@ function kindOf(type: string | undefined): FormField["kind"] | null {
 }
 
 /** O código que confere uma data ou hora: o pdf.js o entrega junto do que a formata. */
-const DATE_CHECK = /AF(?:Date|Time)_Keystroke/;
+const isDateCheck = (code: string): boolean =>
+  /AF(?:Date|Time)_Keystroke/.test(code.slice(0, MAX_FIELD_CODE));
 
 /** O código do campo que é cálculo, por momento. */
 function fieldScripts({ actions }: FieldObject): Map<string, string[]> {
   const scripts = new Map([...(actions ?? [])].filter(([on]) => FIELD_SCRIPTS.includes(on)));
   const format = scripts.get("Format") ?? [];
-  if (scripts.has("Keystroke") || !format.some((code) => DATE_CHECK.test(code))) return scripts;
-  scripts.set(
-    "Keystroke",
-    format.filter((code) => DATE_CHECK.test(code)),
-  );
+  if (scripts.has("Keystroke") || !format.some(isDateCheck)) return scripts;
+  scripts.set("Keystroke", format.filter(isDateCheck));
   scripts.set(
     "Format",
-    format.filter((code) => !DATE_CHECK.test(code)),
+    format.filter((code) => !isDateCheck(code)),
   );
   return scripts;
+}
+
+/** O valor de um campo no arquivo; a lista com várias escolhidas as traz todas. */
+function fileValue(value: unknown): string | string[] {
+  if (Array.isArray(value)) return value.map(String);
+  return typeof value === "string" ? value : "";
 }
 
 function fieldFrom(name: string, objects: readonly FieldObject[]): FormField | null {
@@ -113,8 +164,18 @@ function fieldFrom(name: string, objects: readonly FieldObject[]): FormField | n
       id,
       exportValue: typeof exportValues === "string" ? exportValues : "",
     })),
-    fileValue: typeof first.value === "string" ? first.value : "",
+    fileValue: fileValue(first.value),
     number: kind === "text" ? numberFormat(scripts) : null,
+    room: {
+      limit: typeof first.charLimit === "number" ? first.charLimit : 0,
+      cells: first.comb === true,
+      lines: first.multiline === true,
+    },
+    choices: {
+      options: new Set((first.items ?? []).map(({ exportValue }) => String(exportValue ?? ""))),
+      multiple: first.multipleSelection === true,
+      acceptsText: first.acceptsText === true,
+    },
     scripts,
     calculated: scripts.has("Calculate"),
   };
@@ -154,9 +215,9 @@ export function formPlan(
     calculates: calculated.length > 0,
     skipsSome: calculated.some((field) => !listed.has(field)),
     comma,
-    readsText: [scripts, ...read.map((field) => field.scripts)]
-      .flatMap((code) => [...code.values()].flat())
-      .some((code) => TREATS_TEXT.test(code)),
+    readsText: treatsText(
+      [scripts, ...read.map((field) => field.scripts)].flatMap((code) => [...code.values()].flat()),
+    ),
     start: {
       objects: new Map(
         [...objects].map(([name, own]) => [
@@ -238,7 +299,7 @@ export function changeEvents(
     const byComma =
       field.number?.comma === true &&
       isPlainNumber(text) &&
-      /AF(?:Number|Percent)_/.test((field.scripts.get("Keystroke") ?? []).join("\n"));
+      /AF(?:Number|Percent)_/.test(codeOf(field.scripts, "Keystroke"));
     const typed = byComma ? text.replace(".", ",") : text;
     return [{ id, name: "Keystroke", value: typed, willCommit: true }];
   }
@@ -249,33 +310,77 @@ export function changeEvents(
   ];
 }
 
-/** Como o campo mostra e guarda um valor que veio do motor. */
+/** Um valor que veio do motor, como o campo o guarda e mostra. */
+export interface Presented {
+  stored: string;
+  /** O texto que se mostra no lugar do valor; `null` quando é o próprio valor. */
+  formatted: string | null;
+  /** Nada se cortou para caber no campo. */
+  whole: boolean;
+}
+
 export function presented(
   plan: FormPlan,
   field: FormField,
   value: string | number | null,
   formatted: string | null,
-): { stored: string; shown: string } {
-  if (typeof value !== "number") {
-    const text = value ?? "";
-    return { stored: text, shown: formatted ?? text };
+): Presented {
+  const { limit, cells, lines } = field.room;
+  const inLine = (text: string): string => (lines ? text : text.replaceAll(/[\r\n]+/g, ""));
+  const fitting = (text: string): string => (limit > 0 ? text.slice(0, limit) : text);
+  const stored = inLine(
+    typeof value === "number" ? written(plan, field, value, formatted) : (value ?? ""),
+  );
+  // Num campo com formato, o número é o valor, e não o que se lê nele: cortado, seria outro.
+  const kept = typeof value === "number" && formatted !== null ? stored : fitting(stored);
+  // O formato foi feito do valor inteiro.
+  if (formatted === null || kept !== stored) {
+    return { stored: kept, formatted: null, whole: kept === stored };
   }
+  const text = inLine(formatted);
+  // Só as casas têm lugar contado: fora delas, o texto do formato pode passar do limite do valor.
+  const shown = cells ? fitting(text) : text;
+  return { stored, formatted: shown, whole: shown === text };
+}
+
+/** O número `value` em texto, como o campo o guarda. */
+function written(
+  plan: FormPlan,
+  field: FormField,
+  value: number,
+  formatted: string | null,
+): string {
   const text = numberText(value);
   // Sem formato, o que se lê na tela é o próprio valor: `1.234` seria lido como mil e tantos.
   if (formatted === null) {
-    const written = plan.comma && field.number === null ? text.replace(".", ",") : text;
-    return { stored: written, shown: written };
+    return plan.comma && field.number === null ? text.replace(".", ",") : text;
   }
   // Um zero a mais não muda o número, e quem abrir o arquivo não o toma por milhar.
-  return { stored: /^-?[1-9]\d{0,2}\.\d{3}$/.test(text) ? `${text}0` : text, shown: formatted };
+  return /^-?[1-9]\d{0,2}\.\d{3}$/.test(text) ? `${text}0` : text;
 }
 
+/**
+ * O que a lista passa a ter escolhido quando o motor lhe dá `value`, na ordem das opções; `null`
+ * se ela não pode ficar assim.
+ */
+export function chosen(
+  { choices: { options, multiple, acceptsText } }: FormField,
+  value: string | string[],
+): string[] | null {
+  const asked = new Set([value].flat().filter((one) => one !== "" || options.has(one)));
+  const known = [...asked].every((one) => options.has(one));
+  if (multiple) return known ? [...options].filter((option) => asked.has(option)) : null;
+  return asked.size < 2 && (known || acceptsText) ? [...asked] : null;
+}
+
+// Os espaços em volta de um valor que falta contam uma vez só: com duas repetições vizinhas deles,
+// o exame cresceria com o quadrado do tamanho do código.
 const RANGE =
-  /AFRange_Validate\(\s*(true|false)\s*,\s*"?(-?[\d.]+)?"?\s*,\s*(true|false)\s*,\s*"?(-?[\d.]+)?"?/;
+  /AFRange_Validate\(\s*(true|false)\s*,\s*(?:(?:"?(-?[\d.]+)"?|"")\s*)?,\s*(true|false)\s*,\s*(?:"?(-?[\d.]+))?/;
 
 /** Por que o campo recusou `text`. As palavras são do app; do PDF, só o número e o formato. */
 export function refusal(field: FormField, text: string): string {
-  const code = [...field.scripts.values()].flat().join("\n");
+  const code = codeOf(field.scripts, "Keystroke", "Validate", "Format");
   if (field.number && !isPlainNumber(text)) return "Este campo só aceita números.";
   const [, format] = /AF(?:Date|Time)_KeystrokeEx\(\s*["']([^"']{1,30})["']/.exec(code) ?? [];
   if (format !== undefined && /^[dmyhMHst\s/.:,-]+$/.test(format)) {

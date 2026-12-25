@@ -116,6 +116,8 @@ pub enum Verdict {
     UnconfirmedSigner,
     /// O conteúdo confere, mas o certificado está ou estava fora do prazo.
     OutOfDate,
+    /// O conteúdo confere, mas o certificado é um dos que o Windows recusa.
+    RefusedSigner,
     /// O conteúdo não é o que foi assinado.
     Altered,
     /// A assinatura não bate com o conteúdo e o certificado que a acompanha.
@@ -131,7 +133,7 @@ impl Verdict {
         match self {
             Self::Valid => Level::Good,
             Self::LaterAdditions | Self::ChangedAfter | Self::UnconfirmedSigner | Self::OutOfDate => Level::Caution,
-            Self::Altered | Self::Mismatched => Level::Bad,
+            Self::RefusedSigner | Self::Altered | Self::Mismatched => Level::Bad,
             Self::Unchecked => Level::Unknown,
         }
     }
@@ -268,7 +270,7 @@ pub enum Trust {
     NotForSigning,
     /// Ele, ou o de um emissor, foi assinado com um método antigo.
     WeakAlgorithm,
-    /// O Windows o tem como revogado.
+    /// O Windows o tem como revogado, ou a pessoa ou a empresa mandou recusá-lo.
     Blocked,
     /// Há um defeito no caminho até o emissor.
     Rejected,
@@ -351,12 +353,21 @@ fn check_by(bytes: &[u8], signatures: &[Signature], judge: Judge<'_, impl Platfo
     found
 }
 
-/// O que as assinaturas seguintes, `later`, garantem do que veio antes delas.
+/// O que as assinaturas seguintes, `later`, garantem do que veio antes delas. Só serve a que chega
+/// ao fim do arquivo, por si ou por outra depois dela: o acréscimo que ela mesma não abrange
+/// também veio depois da anterior.
 fn covered_by_later(later: &[Check]) -> Changes {
-    let has = |wanted: fn(Content) -> bool| later.iter().any(|check| wanted(check.content));
-    if has(|content| content == Content::Intact) {
+    let has = |wanted: fn(&Check) -> bool| later.iter().any(wanted);
+    if has(|check| check.content == Content::Intact && matches!(check.changes, Changes::None | Changes::CoveredByLater))
+    {
         Changes::CoveredByLater
-    } else if has(|content| matches!(content, Content::Unchecked(_))) {
+    } else if has(|check| {
+        matches!(check.content, Content::Intact | Content::Unchecked(_))
+            && matches!(
+                check.changes,
+                Changes::None | Changes::CoveredByLater | Changes::CoveredByUnchecked
+            )
+    }) {
         Changes::CoveredByUnchecked
     } else {
         Changes::Uncovered
@@ -373,7 +384,9 @@ fn verdict(content: Content, certificate: Option<&CertificateCheck>, changes: Ch
     let Some(certificate) = certificate else {
         return Verdict::Unchecked;
     };
-    if changes == Changes::Inside {
+    if certificate.trust == Trust::Blocked {
+        Verdict::RefusedSigner
+    } else if changes == Changes::Inside {
         Verdict::Unchecked
     } else if changes == Changes::Uncovered {
         Verdict::ChangedAfter
@@ -430,11 +443,6 @@ fn compare(
     }
     let key = signed.signer.key()?;
     let scheme = Scheme::of(signed.algorithm, signed.digest, key)?;
-    if matches!((&signed.covered, scheme), (Covered::Content, Scheme::RsaPss(_))) {
-        // A conta do PSS a partir do resumo, que é como o documento chega a ela, dá "não bate" no
-        // Windows até para a assinatura boa. Com os atributos, o que chega são os bytes deles.
-        return Err(Reason::UnsupportedAlgorithm);
-    }
     let signature = scheme.plain_signature(signed.signature, key)?;
     let digest = signed.digest.compute(content, deadline)?;
     let (message, declared_digest) = match &signed.covered {
@@ -569,10 +577,17 @@ impl<P: Platform> Inquiry<'_, P> {
 
     fn ask_one(&self, usage: Usage, roots: Roots<'_>) -> Answer {
         let holder = &self.signed.signer;
-        let platform = self.judge.platform;
+        let Judge { platform, anchors, .. } = self.judge;
+        let mut others = self.signed.others.clone();
+        if matches!(roots, Roots::System) {
+            // O Windows pode ter ordem de recusar um dos que o app traz, e o arquivo nem sempre os
+            // tem. Vê-los não o faz confiar neles.
+            others.extend(anchors.helpers);
+            others.extend(anchors.roots.iter().map(|&(root, _)| root));
+        }
         let request = ChainRequest {
             certificate: holder.raw,
-            others: &self.signed.others,
+            others: &others,
             at: self.at,
             usage,
             deadline: self.judge.clock.deadline,
