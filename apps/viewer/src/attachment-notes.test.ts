@@ -5,6 +5,7 @@ import {
   integrityNote,
   missingNote,
   nameList,
+  openedPdfsNotice,
   relationshipLabel,
   reportNotice,
   riskNote,
@@ -121,7 +122,7 @@ describe("avisos depois de salvar", () => {
   });
 });
 
-describe("aviso da relação dos anexos", () => {
+describe("avisos do que se faz com vários", () => {
   const report: SavedReport = {
     path: "D:\\relação.csv",
     place: 1,
@@ -143,6 +144,19 @@ describe("aviso da relação dos anexos", () => {
     expect(notice.kind).toBe("warning");
     expect(notice.text).toContain("Sem SHA-256, com o motivo na relação: a.zip, b.xml.");
     expect(notice.text).toContain("pode estar incompleta");
+  });
+
+  it("dos PDFs em abas, diz quantos abriram de quantos e quais estão danificados", () => {
+    expect(openedPdfsNotice(1, 1, []).text).toBe("1 PDF aberto em aba");
+    expect(openedPdfsNotice(3, 3, []).text).toBe("3 PDFs abertos em abas");
+    expect(openedPdfsNotice(1, 3, [])).toEqual({
+      kind: "success",
+      text: "1 de 3 PDFs abertos em abas",
+    });
+    expect(openedPdfsNotice(2, 2, ["ata.pdf"])).toEqual({
+      kind: "warning",
+      text: "2 PDFs abertos em abas. Danificados ou diferentes do que o PDF declara: ata.pdf.",
+    });
   });
 });
 

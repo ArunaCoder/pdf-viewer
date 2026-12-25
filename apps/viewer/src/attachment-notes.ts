@@ -178,6 +178,16 @@ export function reportNotice(report: SavedReport): Notice {
   return notice(`Relação de ${listed} salva em ${report.path}`, warnings);
 }
 
+/** O aviso depois de abrir `total` anexos PDF em abas, dos quais `opened` abriram. */
+export function openedPdfsNotice(opened: number, total: number, suspect: string[]): Notice {
+  const warnings =
+    suspect.length > 0
+      ? [`Danificados ou diferentes do que o PDF declara: ${nameList(suspect)}.`]
+      : [];
+  const count = countLabel(opened, "PDF aberto em aba", "PDFs abertos em abas");
+  return notice(opened === total ? count : `${opened} de ${total} PDFs abertos em abas`, warnings);
+}
+
 function notice(text: string, warnings: string[]): Notice {
   if (warnings.length === 0) return { kind: "success", text };
   return { kind: "warning", text: `${text}. ${warnings.join(" ")}` };

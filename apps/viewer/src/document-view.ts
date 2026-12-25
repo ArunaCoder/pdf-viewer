@@ -132,8 +132,8 @@ export interface ViewState {
 }
 
 export interface DocumentHost {
-  /** Abre o documento numa aba; com `found`, já com a busca por ele feita. */
-  openDocument(info: DocumentInfo, found: Term | null): void;
+  /** Abre o documento numa aba, à frente ou não; com `found`, já com a busca por ele feita. */
+  openDocument(info: DocumentInfo, found: Term | null, front: boolean): void;
   changed(view: DocumentView): void;
   close(view: DocumentView): void;
   /** Traz a aba para a frente. */
@@ -334,7 +334,10 @@ export class DocumentView {
       close: () => this.closeAnnotations(),
     });
     this.panel = new AttachmentsPanel(
-      { documentId: info.id, openDocument: (opened, found) => host.openDocument(opened, found) },
+      {
+        documentId: info.id,
+        openDocument: (opened, found, front) => host.openDocument(opened, found, front),
+      },
       () => this.setDrawer(false),
     );
     this.area = formArea([this.container, this.loadingNote]);

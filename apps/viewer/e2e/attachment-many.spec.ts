@@ -145,6 +145,76 @@ test.describe("a relação dos anexos", () => {
   });
 });
 
+test.describe("os PDFs em abas", () => {
+  test("abrem ao lado do documento, na ordem da lista, com o primeiro à frente", async ({
+    app,
+  }) => {
+    const panel = await openPanel(app);
+    await choose(app, panel, "Abrir os PDFs em abas");
+    await expect(app.page.locator(".toast-success")).toContainText("3 PDFs abertos em abas");
+    await expect(app.page.getByRole("tab")).toHaveText([
+      /processo\.pdf/,
+      /contrato\.pdf/,
+      /ata\.pdf/,
+      /laudo\.pdf/,
+      /outro\.pdf/,
+    ]);
+    await expect(app.tab("contrato.pdf")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("com seleção, só os dela; e, sem nenhum PDF nela, não há o que abrir", async ({ app }) => {
+    const panel = await openPanel(app);
+    await panel.getByRole("checkbox", { name: "Selecionar foto.png" }).click();
+    await more(panel).click();
+    const item = app.page.getByRole("menuitem", { name: "Abrir os PDFs da seleção em abas" });
+    await expect(item).toBeDisabled();
+    await app.page.keyboard.press("Escape");
+    await panel.getByRole("checkbox", { name: "Selecionar laudo.pdf" }).click();
+    await more(panel).click();
+    await item.click();
+    await expect
+      .poll(() => args(app, "open_attachment_as_document"))
+      .toEqual([{ documentId: 1, attachmentId: 5 }]);
+    await expect(app.tab("laudo.pdf")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("o que não coube e o que não é PDF não impedem os outros, e o motivo é dito", async ({
+    app,
+  }) => {
+    const panel = await openPanel(app, undefined, {
+      contents: {
+        2: { failure: "too_much_open" },
+        3: { bytes: textPdf("Ata", 1) },
+        5: { failure: "not_a_pdf" },
+      },
+    });
+    await choose(app, panel, "Abrir os PDFs em abas");
+    await expect(app.page.locator(".toast-success")).toContainText("1 de 3 PDFs abertos em abas");
+    await app.page
+      .locator(".toast-error", { hasText: "2 arquivos não puderam ser abertos." })
+      .getByRole("button", { name: "Ver quais" })
+      .click();
+    const reasons = app.page.getByRole("dialog", { name: "Arquivos que não abriram" });
+    await expect(reasons.getByRole("listitem")).toContainText([
+      /contrato\.pdf.*já ocupam quase todos os 2 GB/s,
+      /laudo\.pdf.*não é um PDF/s,
+    ]);
+  });
+
+  test("muitos de uma vez, só depois de a pessoa confirmar", async ({ app }) => {
+    const many = Array.from({ length: 16 }, (_, index) =>
+      attachment({ id: index + 1, name: `parte ${index + 1}.pdf`, kind: "pdf" }),
+    );
+    const panel = await openPanel(app, { attachments: many });
+    await choose(app, panel, "Abrir os PDFs em abas");
+    const question = app.page.getByRole("alertdialog", { name: "Abrir 16 PDFs em abas?" });
+    await expect(question.getByRole("button", { name: "Cancelar" })).toBeFocused();
+    await app.page.keyboard.press("Enter");
+    await expect(question).toBeHidden();
+    expect(await app.calls("open_attachment_as_document")).toEqual([]);
+  });
+});
+
 for (const width of [1360, 720]) {
   test(`no cabeçalho do painel, a contagem não some debaixo dos botões em ${width} px`, async ({
     app,

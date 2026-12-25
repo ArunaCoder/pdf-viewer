@@ -3,7 +3,7 @@
 // Tudo o que se decide sobre um anexo — tipo, se pode abrir, se confere com o que o PDF
 // declara — vem pronto do Rust. Aqui só se escolhe como mostrar.
 
-import { askAboutBlocked, confirmOpen } from "./attachment-dialogs";
+import { askAboutBlocked, confirmManyTabs, confirmOpen } from "./attachment-dialogs";
 import { AttachmentGrid } from "./attachment-grid";
 import {
   listRows,
@@ -18,6 +18,7 @@ import {
   integrityNote,
   isBlocked,
   missingNote,
+  openedPdfsNotice,
   savedNotice,
 } from "./attachment-notes";
 import { AttachmentPreview, warningNote } from "./attachment-preview";
@@ -32,6 +33,7 @@ import {
   type DocumentInfo,
   type Integrity,
   type IpcFailure,
+  type OpenFailure,
   openAttachmentAsDocument,
   openAttachmentExternally,
   saveAttachment,
@@ -40,17 +42,25 @@ import {
   type Unreadable,
   verifyAttachment,
 } from "./ipc";
+import { reportFailures } from "./open-failures";
 import { savedToast } from "./saved-notice";
 import type { Term } from "./text-search";
-import { button, type MenuEntry, showMenu, toast, withProgress } from "./ui";
+import { button, type MenuEntry, showMenu, showProgress, toast, withProgress } from "./ui";
 
 /** De quantos anexos em diante procurar entre eles e marcar vários poupa trabalho. */
 const MIN_TO_CHOOSE = 3;
 
+/** Até quantos PDFs se abrem de uma vez sem perguntar: a faixa cheia de abas não se desfaz com
+ * um gesto só. */
+const MAX_TABS_UNASKED = 15;
+
 export interface AttachmentHost {
   documentId: number;
-  /** Abre o documento que saiu de um anexo numa aba nova, com a busca por `found` já feita. */
-  openDocument(info: DocumentInfo, found: Term | null): void;
+  /**
+   * Abre o documento que saiu de um anexo numa aba nova, ao lado da deste documento, com a busca
+   * por `found` já feita; `front` a põe à frente.
+   */
+  openDocument(info: DocumentInfo, found: Term | null, front: boolean): void;
 }
 
 /** Um clipe desenhado na página: o nome que o pdf.js leu e a página em que ele está. */
@@ -165,8 +175,9 @@ export class AttachmentsPanel {
   /** O clipe da página que a pessoa acionou, até a próxima lista ou o próximo clipe. */
   private clip: Clip | null = null;
   private readonly opening = new Set<number>();
-  /** Se a relação dos anexos, que demora, está a caminho. */
+  /** Se a relação dos anexos ou os PDFs em abas, que demoram, estão a caminho. */
   private reporting = false;
+  private openingPdfs = false;
 
   constructor(
     private readonly host: AttachmentHost,
@@ -486,7 +497,7 @@ export class AttachmentsPanel {
         `Abrindo ${attachment.name}…`,
         openAttachmentAsDocument(this.host.documentId, attachment.id),
       );
-      this.host.openDocument(info, found);
+      this.host.openDocument(info, found, true);
       warnIfSuspect(attachment, await verifyAttachment(this.host.documentId, attachment.id));
     } catch (error) {
       toast("error", toFailure(error).message);
@@ -530,7 +541,8 @@ export class AttachmentsPanel {
 
   /** O que se faz com vários de uma vez, além de salvá-los. */
   private moreEntries(): MenuEntry[] {
-    const { ids } = this.chosen;
+    const { ids, attachments } = this.chosen;
+    const pdfs = attachments.filter(({ kind }) => kind === "pdf");
     return [
       {
         label: ids === null ? "Salvar relação dos anexos…" : "Salvar relação da seleção…",
@@ -538,6 +550,12 @@ export class AttachmentsPanel {
         icon: "list",
         disabled: this.reporting,
         run: () => void this.saveReport(ids),
+      },
+      {
+        label: ids === null ? "Abrir os PDFs em abas" : "Abrir os PDFs da seleção em abas",
+        icon: "arrow-up-right",
+        disabled: pdfs.length === 0 || this.openingPdfs,
+        run: () => void this.openPdfs(pdfs),
       },
     ];
   }
@@ -549,6 +567,48 @@ export class AttachmentsPanel {
     } finally {
       this.reporting = false;
     }
+  }
+
+  private async openPdfs(pdfs: Attachment[]): Promise<void> {
+    if (pdfs.length > MAX_TABS_UNASKED && !(await confirmManyTabs(pdfs.length))) return;
+    this.openingPdfs = true;
+    try {
+      await this.openAsTabs(pdfs);
+    } finally {
+      this.openingPdfs = false;
+    }
+  }
+
+  /** Abre cada um numa aba, na ordem da lista e com o primeiro à frente, e diz quais não abriram. */
+  private async openAsTabs(pdfs: Attachment[]): Promise<void> {
+    const opened: Array<{ info: DocumentInfo; attachment: Attachment }> = [];
+    const failed: OpenFailure[] = [];
+    const suspect: string[] = [];
+    const progress = showProgress("Abrindo os PDFs…");
+    for (const [position, attachment] of pdfs.entries()) {
+      const { id, name } = attachment;
+      progress.update(`Abrindo ${name} (${position + 1} de ${pdfs.length})…`);
+      try {
+        const info = await openAttachmentAsDocument(this.host.documentId, id);
+        opened.push({ info, attachment });
+        const verdict = await verifyAttachment(this.host.documentId, id);
+        if (integrityNote(verdict).suspect) suspect.push(name);
+      } catch (error) {
+        const { code, detail } = toFailure(error);
+        failed.push({ name, error: { code, message: detail } });
+      }
+    }
+    progress.end();
+    // Cada aba nova entra logo depois da deste documento: de trás para a frente, ficam em ordem.
+    for (const [position, { info, attachment }] of [...opened.entries()].reverse()) {
+      const found = this.content.foundIn(attachment)?.term ?? null;
+      this.host.openDocument(info, found, position === 0);
+    }
+    if (opened.length > 0) {
+      const { kind, text } = openedPdfsNotice(opened.length, pdfs.length, suspect);
+      toast(kind, text);
+    }
+    reportFailures(failed);
   }
 
   private async saveChosen(): Promise<void> {

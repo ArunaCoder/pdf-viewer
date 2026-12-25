@@ -391,16 +391,20 @@ function installFakeRust(setup: MockSetup): void {
     verify_attachment: ({ attachmentId }) => ({
       status: setup.contents[Number(attachmentId)]?.damaged ? "damaged" : "not_declared",
     }),
-    open_attachment_as_document: ({ documentId, attachmentId }) => ({
-      id: 50 + Number(attachmentId),
-      name:
-        setup.listings[fileOf(documentId)]?.attachments.find(({ id }) => id === attachmentId)
-          ?.name ?? "anexo.pdf",
-      size: setup.contents[Number(attachmentId)]?.size ?? 0,
-      path: null,
-      parentId: documentId,
-      view: null,
-    }),
+    open_attachment_as_document: ({ documentId, attachmentId }) => {
+      const content = setup.contents[Number(attachmentId)];
+      if (content?.failure) throw { code: content.failure, message: "simulated failure" };
+      return {
+        id: 50 + Number(attachmentId),
+        name:
+          setup.listings[fileOf(documentId)]?.attachments.find(({ id }) => id === attachmentId)
+            ?.name ?? "anexo.pdf",
+        size: content?.size ?? 0,
+        path: null,
+        parentId: documentId,
+        view: null,
+      };
+    },
     list_bookmarks: ({ documentId }) => ({
       bookmarks: remembers(Number(documentId)) ? (setup.bookmarks[fileOf(documentId)] ?? []) : [],
       kept: remembers(Number(documentId)),

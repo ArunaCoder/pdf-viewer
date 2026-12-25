@@ -393,7 +393,7 @@ export class App {
   /** A aba do documento `info`, escondida e ainda fora da faixa. */
   private create(info: DocumentInfo): DocumentView {
     const view = new DocumentView(info, {
-      openDocument: (opened, found) => this.add(opened, true, { found }),
+      openDocument: (opened, found, front) => this.add(opened, front, { found }),
       changed: (changed) => this.changed(changed),
       close: (closing) => void this.close(closing),
       activate: (chosen) => this.activate(chosen),
