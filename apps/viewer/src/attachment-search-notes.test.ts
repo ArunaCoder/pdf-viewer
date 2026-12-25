@@ -108,7 +108,7 @@ describe("o que ficou de fora", () => {
     ]);
     expect(groups).toEqual([
       ["Com senha", ["a.pdf", "c.pdf"]],
-      ["Imagem: o app não lê o texto de imagens", ["b.pdf"]],
+      ["Imagem: o Violeta não lê o texto de imagens", ["b.pdf"]],
     ]);
   });
 
