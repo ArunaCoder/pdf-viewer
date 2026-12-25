@@ -292,7 +292,7 @@ test("fechar uma aba de fora com alteração por salvar pergunta, e os dois volt
   await app.launch({ documents: [minuta, { name: "ficha.pdf", bytes: requestForm() }, parecer] });
   await app.tab("ficha.pdf").click();
   await app.waitForPage();
-  await app.workspace.locator('.annotationLayer input[name="nome"]').fill("Ana");
+  await app.workspace.locator('.annotationLayer input[name="nome"]').first().fill("Ana");
   await app.tab("parecer.pdf").click();
   await openBeside(app, "minuta.pdf");
   await app.tab("ficha.pdf").click({ button: "middle" });

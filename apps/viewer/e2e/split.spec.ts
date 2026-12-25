@@ -223,13 +223,13 @@ test.describe("quem está em uso", () => {
     const line = await boxOf(side(app, "minuta.pdf").getByText("Minuta, página 1"));
     await app.page.mouse.move(line.x + line.width - 1, line.y + line.height / 2);
     await app.page.mouse.down();
-    await app.page.mouse.move(line.x - 200, line.y + line.height / 2, { steps: 8 });
-    await app.page.mouse.move(line.x + 1, line.y + line.height / 2, { steps: 4 });
+    const other = await boxOf(side(app, "parecer.pdf").getByText("Parecer, página 1"));
+    await app.page.mouse.move(other.x + 10, line.y + 60, { steps: 12 });
     await app.page.mouse.up();
     await expectSides(app, "minuta.pdf", "parecer.pdf");
     const selected = await app.page.evaluate(() => String(document.getSelection()));
-    expect(selected).toContain("Minuta, página");
-    expect(selected).not.toContain("Parecer");
+    expect(selected, "o gesto selecionou").toContain("página 1");
+    expect("Minuta, página 1", "e nada além da linha dele").toContain(selected);
   });
 
   test("o F6 alcança os dois lados, e o uso vai junto do foco", async ({ app }) => {

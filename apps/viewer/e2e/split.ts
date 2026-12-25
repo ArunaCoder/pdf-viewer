@@ -3,6 +3,7 @@
 import type { Locator } from "@playwright/test";
 
 import { expect, type ViewerApp } from "./app";
+import { settle } from "./view";
 
 /** A área de trabalho do documento que está ao lado do em uso. */
 export const beside = (app: ViewerApp): Locator => app.page.locator(".workspace.beside");
@@ -34,13 +35,23 @@ export async function divide(app: ViewerApp): Promise<void> {
   await app.page.keyboard.press("Control+Shift+d");
   await expect(beside(app).locator(".page canvas").first()).toBeVisible();
   await expect(app.workspace.locator(".page canvas").first()).toBeVisible();
+  // O zoom do que já estava na tela acompanha o espaço novo um instante depois.
+  await app.page.waitForTimeout(150);
+  await settle(app);
+  await settle(app, beside(app).locator(".viewer-container"));
 }
 
-/** Onde o elemento está na tela. */
-export async function boxOf(
-  target: Locator,
-): Promise<{ x: number; y: number; width: number; height: number }> {
-  const box = await target.boundingBox();
+type Box = NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>;
+
+/** Onde o elemento está na tela; o texto da página some por um instante enquanto ela se refaz. */
+export async function boxOf(target: Locator): Promise<Box> {
+  let box: Box | null = null;
+  await expect
+    .poll(async () => {
+      box = await target.boundingBox();
+      return box;
+    }, "o elemento está na tela")
+    .not.toBeNull();
   if (!box) throw new Error("o elemento não está na tela");
   return box;
 }
