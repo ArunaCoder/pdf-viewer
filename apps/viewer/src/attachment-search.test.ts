@@ -5,8 +5,9 @@ import { type Attachment, IpcFailure, searchableBytes } from "./ipc";
 
 // No Node, o pdf.js moderno não carrega; o buscador é o mesmo.
 vi.mock("./pdfjs", async () => {
-  Object.assign(globalThis, { pdfjsLib: await import("pdfjs-dist/legacy/build/pdf.mjs") });
-  return { viewerLib: await import("pdfjs-dist/legacy/web/pdf_viewer.mjs") };
+  const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  Object.assign(globalThis, { pdfjsLib });
+  return { pdfjsLib, viewerLib: await import("pdfjs-dist/legacy/web/pdf_viewer.mjs") };
 });
 
 vi.mock("./ipc", async (original) => ({
