@@ -18,12 +18,13 @@ interpretador dos cálculos de formulário é o QuickJS (MIT, https://github.com
 na forma que a Mozilla lhe dá (MIT, https://github.com/mozilla/pdf.js.quickjs).
 
 O Violeta PDF altera três arquivos do pdf.js. Em pdf.worker.min.mjs, a contagem das páginas de um
-PDF danificado segue adiante depois da página que não se lê, em vez de parar nela, e o número de
-um campo sem desenho sai no formato do campo. Em pdf.sandbox.mjs, os cálculos de formulário leem,
-conferem e escrevem número e data à brasileira. Em pdf.mjs, que vai dentro de um dos arquivos da
-pasta assets, o lugar de cada imagem é anotado também dentro de um grupo de transparência, e com
-mais precisão. Os três dizem que foram alterados, e as mudanças estão em
-apps/viewer/vite.config.ts e apps/viewer/scripts/pdfjs-sandbox.ts, no repositório do Violeta PDF
+PDF danificado segue adiante depois da página que não se lê, em vez de parar nela; o número de um
+campo sem desenho sai no formato do campo; e o documento fechado no meio da leitura não espera
+pelo que já tinha pedido. Em pdf.sandbox.mjs, os cálculos de formulário leem, conferem e escrevem
+número e data à brasileira. Em pdf.mjs, que vai dentro de um dos arquivos da pasta assets, o lugar
+de cada imagem é anotado também dentro de um grupo de transparência, e com mais precisão. Os três
+dizem que foram alterados, e as mudanças estão em apps/viewer/vite.config.ts e
+apps/viewer/scripts/pdfjs-sandbox.ts, no repositório do Violeta PDF
 (https://github.com/ArunaCoder/pdf-viewer).
 
 O programa que monta estes arquivos, o Vite, deixa neles um trecho seu.

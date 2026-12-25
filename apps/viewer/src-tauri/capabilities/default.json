@@ -18,6 +18,7 @@
     "allow-remove-recent",
     "allow-clear-recent",
     "allow-document-bytes",
+    "allow-document-range",
     "allow-document-shown",
     "allow-remember-view",
     "allow-set-tabs",

@@ -19,6 +19,7 @@ const COMMANDS: &[&str] = &[
     "remove_recent",
     "clear_recent",
     "document_bytes",
+    "document_range",
     "document_shown",
     "remember_view",
     "set_tabs",
