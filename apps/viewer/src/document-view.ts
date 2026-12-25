@@ -49,6 +49,7 @@ import { watchPageFailures } from "./page-failures";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import { isInternalLink } from "./page-link";
 import { heightInArea } from "./page-point";
+import { type Occasion, PanelsAside } from "./panels-aside";
 import {
   createL10n,
   type EventBus,
@@ -135,6 +136,9 @@ export interface DocumentHost {
   reload(view: DocumentView): void;
 }
 
+/** Até esta largura da aba, em pixels, a barra lateral e a gaveta não cabem juntas. */
+const ONE_PANEL = 1100;
+
 export class DocumentView {
   readonly root: HTMLElement;
   readonly state: ViewState;
@@ -204,12 +208,12 @@ export class DocumentView {
   private readonly foreground = new Foreground();
   private readonly hand: HandTool;
   private readonly presented: PresentedPages;
-  /** Na tela cheia, que os tira da frente, como os painéis voltam a ficar depois dela. */
-  private aside: Pick<ViewState, "drawerOpen" | "sidebarOpen"> | null = null;
+  /** Como os painéis voltam a ficar depois da tela cheia, que os tira da frente. */
+  private readonly aside = new PanelsAside();
   /** A área que a pessoa está marcando na página, enquanto a marca. */
   private picking: AbortController | null = null;
-  /** A janela é estreita demais para a barra lateral e a gaveta ao mesmo tempo. */
-  private readonly onePanel = window.matchMedia("(max-width: 1100px)");
+  /** A aba é estreita demais para a barra lateral e a gaveta ao mesmo tempo. */
+  private onePanel = false;
   /** Tira da tela o aviso de que há anexos. */
   private dismissNotice: (() => void) | null = null;
   /** Já se avisou que há anexos. */
@@ -254,7 +258,7 @@ export class DocumentView {
       rotation: view?.rotation ?? 0,
       scrollMode: SCROLL_MODES[view?.scrollMode ?? reading.scrollMode],
       spreadMode: SPREAD_MODES[view?.spreadMode ?? reading.spreadMode],
-      sidebarOpen: this.sidebarWanted && window.innerWidth >= 1100,
+      sidebarOpen: this.sidebarWanted && window.innerWidth >= ONE_PANEL,
       sidebarShown: false,
       sidebarSection: null,
       drawerOpen: view?.drawer ?? false,
@@ -409,9 +413,14 @@ export class DocumentView {
     });
     this.memory = new ReadingMemory(info, this.viewer, this.navigation, () => this.readingView());
     this.wireEvents();
+    this.fitPanels();
     this.applyLayout();
     const { signal } = this.lifetime;
-    this.onePanel.addEventListener("change", () => this.applyLayout(), { signal });
+    // Fora da tela a aba não tem largura, e acompanha a da janela.
+    window.addEventListener("resize", () => this.fitPanels(), { signal });
+    const resizing = new ResizeObserver(() => this.fitPanels());
+    resizing.observe(this.root);
+    signal.addEventListener("abort", () => resizing.disconnect(), { once: true });
   }
 
   // ── Carga ─────────────────────────────────────────────────────────────────
@@ -638,8 +647,8 @@ export class DocumentView {
       this.state.attachmentsFailed = listing.incomplete && listing.attachments.length === 0;
       const count = listing.attachments.length;
       if (listing.openPanel && count > 0 && !this.drawerSettled) {
-        // Na tela cheia o painel que o documento pede espera a pessoa sair dela.
-        if (this.aside) this.aside.drawerOpen = true;
+        // Na tela cheia ou dividida, o painel que o documento pede espera a pessoa sair dela.
+        if (this.aside.kept) this.aside.choose({ drawerOpen: true });
         else {
           this.setDrawer(true);
           this.panel.announceOpening();
@@ -771,9 +780,9 @@ export class DocumentView {
     const { place } = this.navigation;
     if (this.destroyed || !place) return null;
     const { rotation } = this.state;
-    // O que a apresentação e a tela cheia mudam vale só enquanto elas duram.
+    // O que a apresentação e a tela cheia ou dividida mudam vale só enquanto elas duram.
     const { scaleValue, scrollMode, spreadMode } = this.presented.readingModes;
-    const { drawerOpen } = this.aside ?? this.state;
+    const { drawerOpen } = this.aside.kept ?? this.state;
     return {
       page: place.page,
       left: Math.round(place.left),
@@ -1166,20 +1175,21 @@ export class DocumentView {
 
   // ── Painéis e tela cheia ──────────────────────────────────────────────────
 
+  setImmersive(on: boolean): void {
+    this.setAside("immersive", on);
+  }
+
   /**
    * Na tela cheia os painéis saem da frente, e depois dela voltam como estavam — a menos que a
    * pessoa os tenha aberto ou fechado durante: aí ficam como ela deixou.
    */
-  setImmersive(on: boolean): void {
-    if (on === (this.aside !== null)) return;
-    if (this.aside) {
-      Object.assign(this.state, this.aside);
-      this.aside = null;
+  private setAside(occasion: Occasion, on: boolean): void {
+    if (on === this.aside.during(occasion)) return;
+    if (on) {
+      this.aside.start(occasion, this.state);
+      Object.assign(this.state, { sidebarOpen: false, drawerOpen: false });
     } else {
-      const { sidebarOpen, drawerOpen } = this.state;
-      this.aside = { sidebarOpen, drawerOpen };
-      this.state.sidebarOpen = false;
-      this.state.drawerOpen = false;
+      Object.assign(this.state, this.aside.end(occasion));
     }
     this.applyLayout();
   }
@@ -1197,29 +1207,28 @@ export class DocumentView {
 
   setSidebar(open: boolean): void {
     this.state.sidebarOpen = open;
-    if (this.aside) this.aside.sidebarOpen = open;
+    this.aside.choose({ sidebarOpen: open });
     this.sidebarWanted = open;
     this.memory.changed();
     // Onde só cabe um painel, pedir a barra lateral fecha a gaveta.
-    if (open && this.onePanel.matches) this.setDrawer(false);
+    if (open && this.onePanel) this.setDrawer(false);
     else this.applyLayout();
   }
 
   /** A barra entra antes de deslizar para a vista e sai do layout depois de deslizar para fora. */
   private async syncSidebar(): Promise<void> {
     if (!this.state.sidebarShown) {
-      await Promise.allSettled(this.root.getAnimations().map(({ finished }) => finished));
+      const sliding = [this.root, this.sidebarSlot].flatMap((node) => node.getAnimations());
+      await Promise.allSettled(sliding.map(({ finished }) => finished));
     }
     this.sidebar?.setOpen(this.state.sidebarShown);
   }
 
   setDrawer(open: boolean): void {
-    // O painel que se fecha com o foco dentro o devolve ao documento.
-    if (!open && this.panel.root.contains(document.activeElement)) this.focus();
     // Com a gaveta aberta, o convite para abri-la sobra.
     if (open) this.withdrawNotice();
     this.state.drawerOpen = open;
-    if (this.aside) this.aside.drawerOpen = open;
+    this.aside.choose({ drawerOpen: open });
     this.drawerSettled = true;
     this.memory.changed();
     this.applyLayout();
@@ -1237,10 +1246,22 @@ export class DocumentView {
     this.applyLayout();
   }
 
+  /** Acompanha a largura da aba. */
+  private fitPanels(): void {
+    const width = this.root.clientWidth || window.innerWidth;
+    const onePanel = width <= ONE_PANEL;
+    if (onePanel === this.onePanel) return;
+    this.onePanel = onePanel;
+    this.root.classList.toggle("one-panel", onePanel);
+    this.applyLayout();
+  }
+
   private applyLayout(): void {
     const { sidebarOpen, drawerOpen } = this.state;
-    const shown = sidebarOpen && !(drawerOpen && this.onePanel.matches);
-    if (!shown && this.sidebarSlot.contains(document.activeElement)) this.focus();
+    const shown = sidebarOpen && !(drawerOpen && this.onePanel);
+    // O painel que se fecha com o foco dentro o devolve ao documento.
+    const closing = [shown ? null : this.sidebarSlot, drawerOpen ? null : this.panel.root];
+    if (closing.some((panel) => panel?.contains(document.activeElement))) this.focus();
     this.root.classList.toggle("sidebar-open", shown);
     this.root.classList.toggle("drawer-open", drawerOpen);
     if (shown !== this.state.sidebarShown) {
@@ -1318,7 +1339,7 @@ export class DocumentView {
    * arrumou, vale nesta. */
   inherit(old: DocumentView): void {
     const { nightMode, sidebarOpen, drawerOpen, attachmentCount } = old.state;
-    this.aside = old.aside && { ...old.aside };
+    this.aside.continueFrom(old.aside);
     this.setPointer(old.state.pointer);
     this.password = old.password;
     this.attachmentsTold = old.attachmentsTold;
