@@ -2,8 +2,9 @@
 // arquivo e no documento reaberto. O papel está em `print.spec.ts`.
 
 import { expect, test, type ViewerApp } from "./app";
-import { input, line, notice, type } from "./calculated-form";
+import { BLANK_ZERO, input, line, notice, savedFields, sent, type } from "./calculated-form";
 import { buildPdf, type FormField, type PdfSpec } from "./pdf";
+import { goToPage, pageAt } from "./view";
 
 const LAST_PAGE = 15;
 
@@ -21,7 +22,73 @@ function sheet(fields: FormField[], extra: Partial<PdfSpec> = {}): Buffer {
 const open = (app: ViewerApp, bytes: Buffer) =>
   app.launch({ documents: [{ name: "ficha.pdf", bytes }] });
 
+/** Leva a primeira página a ser desenhada de novo, do que ficou guardado. */
+async function redraw(app: ViewerApp): Promise<void> {
+  // O pdf.js guarda as últimas páginas desenhadas: a primeira só sai depois de várias outras.
+  for (let page = 2; page <= LAST_PAGE; page += 1) {
+    await goToPage(app, page);
+    await expect(pageAt(app, page).locator("canvas").first()).toBeVisible();
+  }
+  await expect(pageAt(app, 1).locator("input, select")).toHaveCount(0);
+  await goToPage(app, 1);
+  await expect(pageAt(app, 1).locator("input, select").first()).toBeVisible();
+}
+
+async function saved(app: ViewerApp) {
+  await app.page.keyboard.press("Control+s");
+  const bytes = await sent(app, "save_document");
+  return { bytes, fields: await savedFields(bytes) };
+}
+
 const NOT_ALL = "Parte dos cálculos deste formulário não funcionou.";
+
+test.describe("o formato que não mostra nada", () => {
+  const blankZero = (total: Partial<FormField & { kind: "text" }> = {}) =>
+    sheet([
+      line("a", 0),
+      line("total", 1, {
+        scripts: { calculate: 'event.value = getField("a").value;', format: BLANK_ZERO },
+        ...total,
+      }),
+    ]);
+
+  test("fica em branco na tela, na página redesenhada, no arquivo e ao reabrir", async ({
+    app,
+  }) => {
+    await open(app, blankZero());
+    await type(app, "a", "5");
+    await expect(input(app, "total")).toHaveValue("R$ 5,00");
+    await type(app, "a", "0");
+    await expect(input(app, "total")).toHaveValue("");
+    await redraw(app);
+    await expect(input(app, "total")).toHaveValue("");
+    const { bytes, fields } = await saved(app);
+    expect(fields.total).toEqual({ value: "0", drawn: "" });
+
+    await open(app, bytes);
+    await expect(input(app, "a")).toHaveValue("0");
+    await expect(input(app, "total")).toHaveValue("");
+    // O valor continua lá, para as contas.
+    await type(app, "a", "7");
+    await expect(input(app, "total")).toHaveValue("R$ 7,00");
+  });
+
+  test("o valor que volta ao do arquivo leva junto o desenho do formato", async ({ app }) => {
+    await open(app, blankZero({ value: "0", drawn: "0" }));
+    await type(app, "a", "5");
+    await expect(input(app, "total")).toHaveValue("R$ 5,00");
+    await type(app, "a", "0");
+    await expect(input(app, "total")).toHaveValue("");
+    const { fields } = await saved(app);
+    expect(fields.total).toEqual({ value: "0", drawn: "" });
+  });
+
+  test("o valor que outro programa pôs sem desenhar continua a aparecer", async ({ app }) => {
+    const format = 'AFNumber_Format(2, 2, 0, 0, "R$ ", true);';
+    await open(app, sheet([line("total", 0, { value: "7", drawn: "", scripts: { format } })]));
+    await expect(input(app, "total")).toHaveValue("7");
+  });
+});
 
 for (const [what, code] of [
   ["um erro", "naoExiste();"],

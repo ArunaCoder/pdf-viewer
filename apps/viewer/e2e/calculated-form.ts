@@ -12,6 +12,8 @@ export const money: FieldScripts = {
   keystroke: `AFNumber_Keystroke(${MONEY});`,
   format: `AFNumber_Format(${MONEY});`,
 };
+/** O formato comum que não mostra o zero. */
+export const BLANK_ZERO = `if (event.value == 0) event.value = ""; else AFNumber_Format(${MONEY});`;
 const percent: FieldScripts = {
   keystroke: "AFPercent_Keystroke(2, 2);",
   format: "AFPercent_Format(2, 2);",
