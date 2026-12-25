@@ -16,11 +16,17 @@ const selected = (app: ViewerApp) =>
 
 const hint = (app: ViewerApp) => app.workspace.locator(".area-hint");
 
-/** O ligado dos três botões; mais de um, ou nenhum, é defeito. */
-const inUse = (app: ViewerApp) =>
-  app.page
-    .locator(".pointer-tools button[aria-pressed=true]")
-    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")));
+/** Dos três botões, só `name` está ligado; a barra o mostra no quadro seguinte ao da troca. */
+const expectInUse = (app: ViewerApp, name: string, message?: string) =>
+  expect
+    .poll(
+      () =>
+        app.page
+          .locator(".pointer-tools button[aria-pressed=true]")
+          .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label"))),
+      message,
+    )
+    .toEqual([name]);
 
 test("a mão arrasta a página, não seleciona texto e continua seguindo os links", async ({
   app,
@@ -46,21 +52,21 @@ test("a mão arrasta a página, não seleciona texto e continua seguindo os link
 test("selecionar, mão e anotar se excluem, e o Esc volta a selecionar", async ({ app }) => {
   await app.launch({ documents });
   const { page } = app;
-  expect(await inUse(app)).toEqual(["Selecionar texto"]);
+  await expectInUse(app, "Selecionar texto");
   await button(app, "Mão").click();
-  expect(await inUse(app)).toEqual(["Mão"]);
+  await expectInUse(app, "Mão");
 
   await page.keyboard.press("Control+e");
   await expect(bar(app)).toBeVisible();
-  expect(await inUse(app), "anotar larga a mão").toEqual(["Anotar"]);
+  await expectInUse(app, "Anotar", "anotar larga a mão");
   await expect(area(app)).not.toHaveClass(/hand/);
 
   await button(app, "Mão").click();
   await expect(bar(app), "a mão fecha a barra de anotação").toBeHidden();
-  expect(await inUse(app)).toEqual(["Mão"]);
+  await expectInUse(app, "Mão");
 
   await page.keyboard.press("Escape");
-  expect(await inUse(app)).toEqual(["Selecionar texto"]);
+  await expectInUse(app, "Selecionar texto");
   await expect(area(app)).toBeFocused();
 });
 
@@ -69,16 +75,17 @@ test("a letra da ferramenta é letra dentro de um campo", async ({ app }) => {
   await app.page.keyboard.press("Control+f");
   await app.page.keyboard.type("hvz");
   await expect(app.page.getByRole("searchbox")).toHaveValue("hvz");
-  expect(await inUse(app)).toEqual(["Selecionar texto"]);
+  await expect(area(app)).not.toHaveClass(/hand|picking/);
+  await expectInUse(app, "Selecionar texto");
 });
 
 test("a mão é de cada aba", async ({ app }) => {
   await app.launch({ documents: [...documents, { name: "b.pdf", bytes: textPdf("B", 2) }] });
   await app.page.keyboard.press("h");
   await app.tab("relatorio.pdf").click();
-  expect(await inUse(app)).toEqual(["Selecionar texto"]);
+  await expectInUse(app, "Selecionar texto");
   await app.tab("b.pdf").click();
-  expect(await inUse(app)).toEqual(["Mão"]);
+  await expectInUse(app, "Mão");
 });
 
 test("o zoom por área enche a janela com o que foi marcado", async ({ app }) => {
@@ -125,7 +132,7 @@ test("o Esc desiste da área, e só dela", async ({ app }) => {
   await page.keyboard.press("Escape");
   await expect(hint(app)).toHaveCount(0);
   await expect(area(app)).not.toHaveClass(/picking/);
-  expect(await inUse(app), "a mão, que estava por baixo, fica").toEqual(["Mão"]);
+  await expectInUse(app, "Mão", "a mão, que estava por baixo, fica");
   expect(await pageWidth(app)).toBe(width);
 });
 
