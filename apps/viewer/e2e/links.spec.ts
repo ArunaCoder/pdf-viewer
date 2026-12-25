@@ -199,7 +199,7 @@ test.describe("o que o documento pede num link", () => {
     await toast(app).last().getByRole("button", { name: "Fechar aviso" }).click();
     await expect(toast(app)).toHaveCount(1);
     await follow(app, 4);
-    await expect(toast(app).last()).toContainText("uma ação que o visualizador não faz");
+    await expect(toast(app).last()).toContainText("uma ação que o Violeta não faz");
     await expect(app.page.getByLabel("Página atual")).toHaveValue("1");
     expect(await opened(app)).toEqual([]);
   });

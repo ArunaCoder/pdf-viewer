@@ -98,7 +98,7 @@ export async function changeSettings(change: SettingsChange): Promise<void> {
   } catch (error) {
     toast(
       "warning",
-      `A preferência não pôde ser guardada e vale só até o app fechar. ${toFailure(error).message}`,
+      `A preferência não pôde ser guardada e vale só até o Violeta fechar. ${toFailure(error).message}`,
     );
   }
 }

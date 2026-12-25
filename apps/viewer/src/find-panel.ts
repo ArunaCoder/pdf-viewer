@@ -24,7 +24,7 @@ export interface FindPanelHost {
 /** A altura de uma linha, em pixels: a de `.find-result`, em `styles/find.css`. */
 const ROW = 52;
 
-const SEARCHING = "Procurando…";
+const SEARCHING = "Buscando…";
 
 let panelCount = 0;
 
@@ -133,7 +133,7 @@ export class FindPanel implements SidebarContent {
     if (search.results.total > 0) return "";
     if (searching) return SEARCHING;
     const narrowing = narrowingNames(search.options);
-    const missing = `Nenhum resultado para “${query.trim()}”.`;
+    const missing = `Nenhuma ocorrência de “${query.trim()}”.`;
     if (narrowing.length === 0) return missing;
     return `${missing} Opções ligadas: ${narrowing.join(", ")}.`;
   }

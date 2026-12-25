@@ -46,7 +46,7 @@ function supportSection(versions: Versions): HTMLElement {
     el("h3", { text: title }),
     el("p", {
       class: "settings-note",
-      text: "O diagnóstico traz as versões e os últimos registros do programa, sem os nomes nem os caminhos dos seus arquivos. Copie-o e cole na mensagem para quem ajuda você.",
+      text: "O diagnóstico traz as versões e os últimos registros do Violeta, sem os nomes nem os caminhos dos seus arquivos. Copie-o e cole na mensagem para quem ajuda você.",
     }),
     el("div", { class: "about-actions" }, [
       button({
@@ -96,7 +96,7 @@ async function showLicenses(): Promise<void> {
       ? el("pre", { class: "licenses", text: await response.text() })
       : el("p", {
           class: "modal-text",
-          text: "O arquivo de licenças não foi encontrado. Reinstalar o programa o traz de volta.",
+          text: "O arquivo de licenças não foi encontrado. Reinstalar o Violeta o traz de volta.",
           attrs: { role: "alert" },
         }),
   );

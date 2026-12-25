@@ -263,8 +263,8 @@ export class CommentsPanel implements SidebarContent {
     this.tools.hidden = this.state !== "ready" || total === 0;
     const text =
       query.trim() === "" && kind === null && author === null
-        ? countLabel(total, "anotação", "anotações")
-        : `${found} de ${countLabel(total, "anotação", "anotações")}`;
+        ? countLabel(total, "comentário", "comentários")
+        : `${found} de ${countLabel(total, "comentário", "comentários")}`;
     if (this.status.textContent !== text) this.status.textContent = text;
     this.menuButton.classList.toggle("active", kind !== null || author !== null);
   }
@@ -293,8 +293,8 @@ export class CommentsPanel implements SidebarContent {
     } else {
       this.setNote("filtered", [
         icon("filter", 22),
-        el("p", { text: "Nenhuma anotação com este filtro." }),
-        button({ label: "Limpar o filtro", variant: "soft", onClick: () => this.clearFilter() }),
+        el("p", { text: "Nenhum comentário com este filtro." }),
+        button({ label: "Limpar filtro", variant: "soft", onClick: () => this.clearFilter() }),
       ]);
     }
   }

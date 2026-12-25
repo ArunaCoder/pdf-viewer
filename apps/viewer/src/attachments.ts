@@ -270,7 +270,7 @@ export class AttachmentsPanel {
       this.body.append(emptyState("alert", "Não foi possível ler os anexos", missing));
     } else if (attachments.length === 0 && unreadable.length === 0) {
       this.body.append(
-        emptyState("paperclip", "Nenhum anexo", "Este PDF não carrega arquivos anexados."),
+        emptyState("paperclip", "Nenhum anexo", "Este PDF não traz outros arquivos dentro dele."),
       );
     } else if (missing !== null) {
       this.body.append(warningNote(missing));
@@ -286,7 +286,7 @@ export class AttachmentsPanel {
       unreadableSection(
         unreadable.filter((item) => item.reason === "not_embedded"),
         ["arquivo citado fora do PDF", "arquivos citados fora do PDF"],
-        "O documento referencia estes arquivos, mas eles não estão embutidos nele.",
+        "O documento cita estes arquivos, mas eles não vieram dentro dele.",
       ),
     ]);
   }
@@ -391,7 +391,7 @@ export class AttachmentsPanel {
       { separator: true },
       { label: "Salvar como…", icon: "download", run: () => void this.save(attachment) },
       {
-        label: "Abrir no app padrão",
+        label: "Abrir com o aplicativo padrão",
         icon: "external",
         disabled: isBlocked(attachment),
         run: () => void this.openExternally(attachment),

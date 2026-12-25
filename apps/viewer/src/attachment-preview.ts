@@ -73,7 +73,7 @@ export class AttachmentPreview {
     const stage = el("div", { class: "preview-stage" });
     const integrity = el("div", { class: "integrity pending" }, [
       el("span", { class: "spinner" }),
-      el("span", { text: "Conferindo integridade…" }),
+      el("span", { text: "Conferindo o arquivo…" }),
     ]);
     body.classList.add("preview");
     const blocked = isBlocked(attachment);
@@ -84,7 +84,7 @@ export class AttachmentPreview {
     );
 
     const external = button({
-      label: "Abrir no app padrão",
+      label: "Abrir com o aplicativo padrão",
       icon: "external",
       onClick: () => host.openExternally(attachment),
     });
@@ -156,7 +156,7 @@ export class AttachmentPreview {
         placeholder(
           "file-pdf",
           "Documento PDF",
-          "Abra em uma nova aba para ler com todos os recursos do visualizador.",
+          "Abra em nova aba para ler, buscar e anotar como em qualquer documento.",
         ),
       );
       return;
@@ -172,7 +172,7 @@ export class AttachmentPreview {
           : placeholder(
               "archive",
               "Sem pré-visualização",
-              "Este tipo de arquivo não tem pré-visualização. Salve-o ou abra no app padrão.",
+              "Este tipo de arquivo não tem pré-visualização. Salve-o ou abra com o aplicativo padrão.",
             ),
       );
       return;
@@ -213,7 +213,7 @@ export class AttachmentPreview {
         placeholder(
           "image",
           "Imagem ilegível",
-          "O conteúdo não é uma imagem que o visualizador consiga desenhar.",
+          "O conteúdo não é uma imagem que o Violeta consiga mostrar.",
         ),
       );
     });

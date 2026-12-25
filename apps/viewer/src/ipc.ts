@@ -424,21 +424,21 @@ export function errorMessage(code: IpcErrorCode): string {
     case "not_a_pdf":
       return "O arquivo não é um PDF, apesar do nome. Confira se o download terminou ou peça o arquivo de novo.";
     case "document_too_large":
-      return "O PDF passa do limite de 1 GB do visualizador.";
+      return "O PDF tem mais de 1 GB, que é o limite do Violeta.";
     case "too_much_open":
-      return "Os PDFs abertos já ocupam quase todos os 2 GB que o visualizador usa. Feche algum e tente de novo.";
+      return "Os PDFs abertos já ocupam quase todos os 2 GB que o Violeta usa. Feche algum e tente de novo.";
     case "password_required":
       return "O PDF é protegido por senha.";
     case "wrong_password":
       return "A senha está incorreta.";
     case "unsupported_encryption":
-      return "Este PDF usa um tipo de proteção que o visualizador ainda não lê.";
+      return "Este PDF usa um tipo de proteção que o Violeta ainda não lê.";
     case "malformed_pdf":
       return "A estrutura do PDF está danificada; os anexos não puderam ser lidos.";
     case "attachment_too_large":
       return "O anexo é grande demais para esta operação.";
     case "attachment_undecodable":
-      return "O conteúdo do anexo está corrompido ou usa uma compressão não suportada.";
+      return "O conteúdo do anexo está danificado ou usa uma compressão que o Violeta não lê.";
     case "unsupported_document":
       return "O conteúdo do anexo não é um documento .docx ou .odt, apesar do nome.";
     case "protected_document":
@@ -446,13 +446,13 @@ export function errorMessage(code: IpcErrorCode): string {
     case "malformed_document":
       return "A estrutura do documento está danificada; não foi possível pré-visualizá-lo.";
     case "blocked_executable":
-      return "Este tipo de arquivo pode executar código ou trazer programas, e o visualizador não o abre. Salve-o e verifique-o com o antivírus antes de usar.";
+      return "Este tipo de arquivo pode executar código ou trazer programas, e o Violeta não o abre. Salve-o e verifique-o com o antivírus antes de usar.";
     case "confirmation_required":
       return "Este tipo de arquivo só é aberto depois da sua confirmação.";
     case "download_mark_failed":
       return "O arquivo não pôde ser marcado como vindo da internet, e sem isso o Windows não avisaria dos riscos. Salve-o e verifique-o antes de abrir.";
     case "unsupported_link":
-      return "Este tipo de link não é aberto fora do visualizador, por segurança.";
+      return "Por segurança, o Violeta não abre este tipo de link.";
     case "not_on_disk":
       return "Este documento veio de um anexo e não está em nenhuma pasta. Salve uma cópia primeiro.";
     case "file_changed":
@@ -474,11 +474,11 @@ export function errorMessage(code: IpcErrorCode): string {
     case "update_check_failed":
       return "Não foi possível procurar a atualização. Confira a conexão com a internet e tente de novo.";
     case "update_download_failed":
-      return "A atualização não chegou inteira ou não passou na conferência, e nada mudou no programa. Confira a conexão e tente de novo.";
+      return "A atualização não chegou inteira ou não passou na conferência, e nada mudou no Violeta. Confira a conexão e tente de novo.";
     case "update_install_failed":
-      return "A atualização não pôde ser instalada, e o programa continua como estava. Tente de novo mais tarde.";
+      return "A atualização não pôde ser instalada, e o Violeta continua como estava. Tente de novo mais tarde.";
     case "internal":
-      return "Ocorreu um erro interno no visualizador. Tente de novo; se continuar, feche e abra o programa.";
+      return "Algo falhou no Violeta. Tente de novo; se continuar, feche-o e abra de novo.";
     default:
       return unhandled(code);
   }

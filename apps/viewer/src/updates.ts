@@ -74,7 +74,7 @@ export class Updates {
 
 /** O que é das abas, dito antes: quem lê um documento que não volta precisa saber. */
 function whatHappens({ returning, lost }: TabsAfterUpdate): string {
-  const restart = "O programa fecha, instala a versão nova e abre de novo";
+  const restart = "O Violeta fecha, instala a versão nova e abre de novo";
   if (returning === 0 && lost.length > 0) {
     return `${restart}, sem os documentos que estão abertos: eles fecham e não reabrem.`;
   }

@@ -5,6 +5,7 @@ import { el } from "./dom";
 import { formatZoom } from "./format";
 import type { IconName } from "./icons";
 import { button, commandEntry, showMenu } from "./ui";
+import { AUTO_ZOOM_NAME } from "./view-names";
 import { scaleFromText, ZOOM_PRESETS, ZOOM_RANGE } from "./zoom";
 
 export type ZoomView = Pick<DocumentView, "focus" | "setScale" | "state" | "zoomToArea">;
@@ -102,7 +103,7 @@ export class ZoomField {
     showMenu(this.menuButton, [
       commandEntry("fitWidth", choice("page-width", "fit-width")),
       commandEntry("fitPage", choice("page-fit", "fit-page")),
-      { label: "Automático", ...choice("auto") },
+      { label: AUTO_ZOOM_NAME, ...choice("auto") },
       commandEntry("actualSize", choice("page-actual")),
       { separator: true },
       ...ZOOM_PRESETS.map((scale) => ({ label: formatZoom(scale), ...choice(String(scale)) })),
