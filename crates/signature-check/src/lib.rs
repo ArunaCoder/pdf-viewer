@@ -24,8 +24,9 @@
 //! que quiser.
 //!
 //! Quem diz se o emissor merece confiança é o Windows, com as raízes dele. Só do emissor que ele
-//! **não conhece** é que se pergunta se chega a uma das raízes brasileiras que o app traz. O
-//! certificado que o Windows recusa, por revogado, defeito ou uso errado, continua recusado.
+//! **não conhece** é que se confere, aqui mesmo (`chain`), se chega a uma das raízes brasileiras
+//! que o app traz. O certificado que o Windows recusa, por revogado, defeito ou uso errado,
+//! continua recusado.
 //!
 //! # O que não se confere
 //!
@@ -41,6 +42,7 @@
 mod algorithm;
 mod anchors;
 mod certificate;
+mod chain;
 mod cms;
 mod der;
 mod moment;
@@ -58,10 +60,12 @@ use pdf_attachments::signatures::{Coverage, Seal, Signature};
 
 pub use algorithm::{Curve, Digest, Scheme};
 pub use anchors::Authority;
+pub use certificate::Usage;
 pub use moment::Moment;
-pub use platform::{Chain, ChainRequest, ChainStatus, Message, Platform, Roots, Unavailable};
+pub use platform::{Chain, ChainRequest, ChainStatus, Message, Platform, Unavailable};
 
 use algorithm::Key;
+use anchors::{Anchors, BRAZILIAN};
 use certificate::Certificate;
 use cms::{Covered, Signed};
 use der::Malformed;
@@ -266,7 +270,7 @@ pub enum Trust {
     WeakAlgorithm,
     /// O Windows o tem como revogado.
     Blocked,
-    /// O Windows achou um defeito no caminho até o emissor.
+    /// Há um defeito no caminho até o emissor.
     Rejected,
     /// O Windows não respondeu.
     Unchecked,
@@ -301,10 +305,35 @@ pub fn check(bytes: &[u8], signatures: &[Signature], clock: Clock) -> Vec<Check>
 /// [`check`] com outro sistema no lugar do Windows.
 #[must_use]
 pub fn check_with(bytes: &[u8], signatures: &[Signature], platform: &impl Platform, clock: Clock) -> Vec<Check> {
+    let judge = Judge {
+        platform,
+        anchors: BRAZILIAN,
+        clock,
+    };
+    check_by(bytes, signatures, judge)
+}
+
+/// Com que se confere: o sistema, as raízes que o app traz e o relógio.
+#[derive(Debug)]
+struct Judge<'a, P> {
+    platform: &'a P,
+    anchors: Anchors<'a>,
+    clock: Clock,
+}
+
+impl<P> Clone for Judge<'_, P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P> Copy for Judge<'_, P> {}
+
+fn check_by(bytes: &[u8], signatures: &[Signature], judge: Judge<'_, impl Platform>) -> Vec<Check> {
     let mut found: Vec<Check> = Vec::with_capacity(signatures.len());
     // Da última para a primeira: o acréscimo só está abrangido se a assinatura seguinte vale.
     for signature in signatures.iter().rev() {
-        let (content, certificate) = examine(bytes, signature, platform, clock);
+        let (content, certificate) = examine(bytes, signature, judge);
         let changes = match signature.coverage {
             Coverage::WholeDocument => Changes::None,
             Coverage::BeforeLaterSignature => covered_by_later(&found),
@@ -363,8 +392,7 @@ fn verdict(content: Content, certificate: Option<&CertificateCheck>, changes: Ch
 fn examine(
     bytes: &[u8],
     signature: &Signature,
-    platform: &impl Platform,
-    clock: Clock,
+    judge: Judge<'_, impl Platform>,
 ) -> (Content, Option<CertificateCheck>) {
     let seal = match &signature.seal {
         Seal::Detached(seal) => seal,
@@ -378,14 +406,14 @@ fn examine(
         Ok(signed) => signed,
         Err(reason) => return (Content::Unchecked(reason), None),
     };
-    let content = match compare(&seal.signed(bytes), &signed, platform, clock.deadline) {
+    let content = match compare(&seal.signed(bytes), &signed, judge.platform, judge.clock.deadline) {
         Ok(content) => content,
         Err(reason) => return (Content::Unchecked(reason), None),
     };
     // Sem a prova de que a assinatura é da chave dele, o certificado é só um arquivo ao lado.
     let certificate = (content != Content::Mismatched).then(|| {
         let declared = signature.signed_at.map(|date| Moment(date.unix_seconds()));
-        examine_certificate(&signed, declared, platform, clock)
+        examine_certificate(&signed, declared, judge)
     });
     (content, certificate)
 }
@@ -402,6 +430,11 @@ fn compare(
     }
     let key = signed.signer.key()?;
     let scheme = Scheme::of(signed.algorithm, signed.digest, key)?;
+    if matches!((&signed.covered, scheme), (Covered::Content, Scheme::RsaPss(_))) {
+        // A conta do PSS a partir do resumo, que é como o documento chega a ela, dá "não bate" no
+        // Windows até para a assinatura boa. Com os atributos, o que chega são os bytes deles.
+        return Err(Reason::UnsupportedAlgorithm);
+    }
     let signature = scheme.plain_signature(signed.signature, key)?;
     let digest = signed.digest.compute(content, deadline)?;
     let (message, declared_digest) = match &signed.covered {
@@ -425,9 +458,9 @@ fn compare(
 fn examine_certificate(
     signed: &Signed<'_>,
     declared: Option<Moment>,
-    platform: &impl Platform,
-    clock: Clock,
+    judge: Judge<'_, impl Platform>,
 ) -> CertificateCheck {
+    let clock = judge.clock;
     let holder = &signed.signer;
     let latest = Moment(clock.now.0.saturating_add(CLOCK_SLACK_SECONDS));
     let declared_date = declared.map(|date| {
@@ -447,13 +480,7 @@ fn examine_certificate(
         .unwrap_or(clock.now)
         .max(holder.not_before)
         .min(holder.not_after);
-    let inquiry = Inquiry {
-        signed,
-        at,
-        platform,
-        deadline: clock.deadline,
-    };
-    let Answer { trust, authority } = inquiry.answer();
+    let Answer { trust, authority } = Inquiry { signed, at, judge }.answer();
     CertificateCheck {
         subject: holder.subject_name(),
         issuer: holder.issuer_name(),
@@ -491,8 +518,16 @@ struct Inquiry<'a, P> {
     signed: &'a Signed<'a>,
     /// O dia em que a cadeia tem de valer.
     at: Moment,
-    platform: &'a P,
-    deadline: Instant,
+    judge: Judge<'a, P>,
+}
+
+/// Quem monta a cadeia, e as raízes que ele aceita.
+#[derive(Debug, Clone, Copy)]
+enum Roots<'a> {
+    /// O sistema, com as dele.
+    System,
+    /// O app, com as que traz.
+    Ours(Anchors<'a>),
 }
 
 impl<P: Platform> Inquiry<'_, P> {
@@ -504,12 +539,12 @@ impl<P: Platform> Inquiry<'_, P> {
         if answer.trust != Trust::UnknownIssuer {
             return answer;
         }
-        self.ask(&unknown, Roots::Only(&anchors::ROOTS)).0
+        self.ask(&unknown, Roots::Ours(self.judge.anchors)).0
     }
 
     /// Pergunta por um uso de cada vez, até um servir. Devolve também os usos em que não se
     /// conhece o emissor.
-    fn ask(&self, usages: &[&'static str], roots: Roots<'_>) -> (Answer, Vec<&'static str>) {
+    fn ask(&self, usages: &[Usage], roots: Roots<'_>) -> (Answer, Vec<Usage>) {
         let mut worst = Trust::NotForSigning;
         let mut unknown = Vec::new();
         for &usage in usages {
@@ -532,21 +567,21 @@ impl<P: Platform> Inquiry<'_, P> {
         (worst.into(), unknown)
     }
 
-    fn ask_one(&self, usage: &str, roots: Roots<'_>) -> Answer {
+    fn ask_one(&self, usage: Usage, roots: Roots<'_>) -> Answer {
         let holder = &self.signed.signer;
-        let mut others = self.signed.others.clone();
-        if matches!(roots, Roots::Only(_)) {
-            others.extend(anchors::HELPERS);
-        }
+        let platform = self.judge.platform;
         let request = ChainRequest {
             certificate: holder.raw,
-            others: &others,
+            others: &self.signed.others,
             at: self.at,
             usage,
-            roots,
-            deadline: self.deadline,
+            deadline: self.judge.clock.deadline,
         };
-        let chain = match self.platform.chain(request) {
+        let chain = match roots {
+            Roots::System => platform.chain(request),
+            Roots::Ours(anchors) => chain::to_anchors(request, anchors, platform),
+        };
+        let chain = match chain {
             Ok(chain) => chain,
             Err(error) => {
                 log::warn!("a certificate chain could not be checked: {error}");
@@ -585,12 +620,12 @@ impl<P: Platform> Inquiry<'_, P> {
         if links.iter().any(is_weak) {
             return Trust::WeakAlgorithm.into();
         }
-        let authority = links.iter().find_map(|link| anchors::authority_of(link.raw));
+        let authority = links.iter().find_map(|link| self.judge.anchors.authority_of(link.raw));
         let trust = match (roots, authority) {
             (Roots::System, _) => Trust::Trusted,
-            (Roots::Only(_), Some(_)) => Trust::Recognized,
-            // O sistema diz que a cadeia chega a uma das raízes do app, e ela não está lá.
-            (Roots::Only(_), None) => Trust::Unchecked,
+            (Roots::Ours(_), Some(_)) => Trust::Recognized,
+            // A cadeia devia chegar a uma das raízes do app, e ela não está lá.
+            (Roots::Ours(_), None) => Trust::Unchecked,
         };
         Answer { trust, authority }
     }

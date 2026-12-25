@@ -97,6 +97,8 @@ fn what_cannot_be_checked_says_why() -> TestResult {
         ("two-signers.pdf", Reason::Malformed),
         ("embedded.pdf", Reason::Malformed),
         ("no-certificate.pdf", Reason::NoCertificate),
+        // O Windows diria que ela não bate.
+        ("no-attributes-pss.pdf", Reason::UnsupportedAlgorithm),
     ] {
         let check = check_one(&sample(name)?, &Book::trusting()?)?;
         let expected = (Verdict::Unchecked, Content::Unchecked(reason), None);
@@ -131,7 +133,7 @@ fn a_system_that_does_not_answer_leaves_the_question_open() -> TestResult {
         let check = check_one(&sample(name)?, &book)?;
         let expected = (Verdict::Unchecked, Content::Unchecked(Reason::Unavailable), None);
         assert_eq!(summary(&check), expected, "{name}");
-        assert_eq!(*book.schemes.borrow(), [(scheme, size)], "{name}");
+        assert_eq!(book.schemes(), [(scheme, size)], "{name}");
     }
     Ok(())
 }
@@ -211,12 +213,12 @@ fn the_certificate_must_be_meant_for_signing() -> TestResult {
             summary(&check),
             (Verdict::UnconfirmedSigner, Content::Intact, certificate)
         );
-        assert!(book.asked.borrow().is_empty(), "{name}: não há uso por que perguntar");
+        assert!(book.asked().is_empty(), "{name}: não há uso por que perguntar");
     }
 
-    let asked = |name: &str, book: &Book| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let asked = |name: &str, book: &Book| -> Result<Vec<&str>, Box<dyn std::error::Error>> {
         assert_eq!(check_one(&sample(name)?, book)?.verdict, Verdict::Valid);
-        Ok(book.asked.borrow().iter().map(|(usage, _)| usage.clone()).collect())
+        Ok(book.asked().into_iter().map(|(usage, _)| usage).collect())
     };
     assert_eq!(asked("client-only.pdf", &Book::trusting()?)?, [CLIENT]);
     assert_eq!(asked("pkcs7-rsa.pdf", &Book::trusting()?)?, [EMAIL]);
@@ -306,7 +308,7 @@ fn the_certificate_must_be_in_its_period_today_and_when_it_signed() -> TestResul
             Verdict::OutOfDate
         };
         assert_eq!(check.verdict, expected, "{case}");
-        assert_eq!(book.asked.borrow().first().map(|(_, at)| *at), Some(asked), "{case}");
+        assert_eq!(book.asked().first().map(|&(_, at)| at), Some(asked), "{case}");
     }
 
     // Sem data declarada, só hoje conta.

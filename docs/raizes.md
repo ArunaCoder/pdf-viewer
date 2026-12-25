@@ -24,7 +24,7 @@ Em 24/12/2026 ficaram de fora, entre as da ICP-Brasil:
 1. Baixe o certificado do ITI, por `https`, e calcule a impressão digital: `openssl x509 -in raiz.crt -noout -fingerprint -sha256`.
 2. Confira a impressão, por `https`, em **duas fontes de autores diferentes**. Para a ICP-Brasil: o relatório WebTrust da AC Raiz, que o ITI publica em [Extratos de Auditoria](https://www.gov.br/iti/pt-br/assuntos/comite-gestor/extratos-de-auditoria), e a lista de raízes da Microsoft ou os pacotes do Demoiselle Signer, do Serpro, no Maven Central. **Se uma das duas faltar, a raiz não entra.**
 3. Grave-a em DER na pasta: `openssl x509 -in raiz.crt -outform DER -out crates/signature-check/roots/icp-brasil-vN.cer`.
-4. Acrescente-a ao `src/anchors.rs` e, com o nome, a impressão, as fontes e a data, ao `src/tests/roots.rs`. O teste reprova a raiz que não bate com a impressão ou usa método fraco. No Windows, outro teste confere que ela é aceita sozinha.
+4. Acrescente-a ao `src/anchors.rs` e, com o nome, a impressão, as fontes e a data, ao `src/tests/roots.rs`. O teste reprova a raiz que não bate com a impressão ou usa método fraco. No Windows, outro teste refaz com a conta dele a assinatura de cada uma.
 5. Atualize a tabela acima e o `CHANGELOG.md`.
 
 A raiz que **vence** deixa de confirmar sozinha, e sai da pasta na versão seguinte. A que o ITI **revogar** precisa sair na hora, numa versão nova, porque o app não consulta revogação.

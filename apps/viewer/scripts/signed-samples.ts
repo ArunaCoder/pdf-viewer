@@ -2,8 +2,9 @@
 // máquina: `node apps/viewer/scripts/signed-samples.ts`.
 //
 // As chaves nascem numa pasta temporária e somem com ela: o repositório só guarda os arquivos
-// assinados e o certificado da raiz de teste. Rodar de novo troca tudo — chaves, certificados e
-// arquivos —, e os testes continuam valendo, porque nenhum depende de um valor deles.
+// assinados e os certificados da raiz de teste e de um emissor. Rodar de novo troca tudo —
+// chaves, certificados e arquivos —, e os testes continuam valendo, porque nenhum depende de um
+// valor deles.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -270,7 +271,25 @@ const absent = certificate({
   to: "20440101000000Z",
   extensions: ISSUER,
 });
-openssl("x509", "-in", "root.pem", "-outform", "DER", "-out", join(samples, "root.cer"));
+// Assinado pela raiz, mas com a chave só para assinar documento: o que ele emite não vale.
+const clerk = certificate({
+  id: "clerk",
+  name: "Emissor Sem Poder",
+  issuer: root,
+  from: "20200101000000Z",
+  to: "20440101000000Z",
+  extensions: [
+    "basicConstraints=critical,CA:TRUE",
+    "keyUsage=critical,digitalSignature",
+    "subjectKeyIdentifier=hash",
+  ],
+});
+for (const [{ id }, name] of [
+  [root, "root"],
+  [absent, "absent-issuer"],
+] as const) {
+  openssl("x509", "-in", `${id}.pem`, "-outform", "DER", "-out", join(samples, `${name}.cer`));
+}
 
 const person = (id: string, name: string, extra: Partial<Certificate> = {}): Person =>
   certificate({ id, name, issuer: intermediate, extensions: PERSON, ...extra });
@@ -281,10 +300,9 @@ const cades = "ETSI.CAdES.detached";
 
 signed({ signers: [ana] }).save("pkcs7-rsa");
 signed({ signers: [ana], format: cades, digest: "sha512" }).save("cades-rsa");
-signed({
-  signers: [ana],
-  options: ["-keyopt", "rsa_padding_mode:pss", "-keyopt", "rsa_pss_saltlen:digest"],
-}).save("pkcs7-pss");
+const pss = ["-keyopt", "rsa_padding_mode:pss", "-keyopt", "rsa_pss_saltlen:digest"];
+signed({ signers: [ana], options: pss }).save("pkcs7-pss");
+signed({ signers: [ana], options: [...pss, "-noattr"] }).save("no-attributes-pss");
 for (const [curve, digest] of [
   ["P-256", "sha256"],
   ["P-384", "sha384"],
@@ -327,6 +345,10 @@ signed({
   signers: [person("fake", "Falso Emitido", { issuer: ana })],
   chain: [ana, intermediate],
 }).save("issued-by-a-person");
+signed({
+  signers: [person("unduly", "Ivo Sales", { issuer: clerk })],
+  chain: [clerk],
+}).save("issued-without-power");
 signed({ signers: [person("old", "Fábio Costa", { digest: "sha1" })] }).save("old-issuer");
 signed({ signers: [person("short", "Gil Souza", { key: { rsa: 1024 } })] }).save("short-key");
 signed({ signers: [ana], digest: "sha1" }).save("sha1");

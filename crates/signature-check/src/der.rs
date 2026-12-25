@@ -25,6 +25,25 @@ pub const fn context_value(number: u8) -> u8 {
     0x80 | number
 }
 
+/// O elemento de etiqueta `tag` com `parts` dentro, uma depois da outra.
+pub fn encode(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let content = parts.concat();
+    let length = content.len().to_be_bytes();
+    let zeros = length.iter().take_while(|&&byte| byte == 0).count();
+    let digits = length.get(zeros..).unwrap_or_default();
+    let mut whole = vec![tag];
+    // De 128 em diante, o primeiro byte diz em quantos vem o tamanho.
+    if content.len() >= 0x80 {
+        whole.push(0x80 | u8::try_from(digits.len()).unwrap_or_default());
+    }
+    if content.is_empty() {
+        whole.push(0);
+    }
+    whole.extend_from_slice(digits);
+    whole.extend_from_slice(&content);
+    whole
+}
+
 /// Quantos tamanhos indefinidos podem estar um dentro do outro. Cada nível relê os de dentro, e
 /// um CMS real tem seis.
 const MAX_INDEFINITE_DEPTH: usize = 12;

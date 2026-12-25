@@ -25,7 +25,7 @@ use windows_collections::IIterable;
 
 use crate::algorithm::{Curve, Digest, Scheme};
 use crate::moment::Moment;
-use crate::platform::{Chain, ChainRequest, ChainStatus, Message, Platform, Roots, Unavailable};
+use crate::platform::{Chain, ChainRequest, ChainStatus, Message, Platform, Unavailable};
 
 /// De 1601, onde o Windows começa a contar, até 1970, em segundos.
 const SECONDS_FROM_1601: i64 = 11_644_473_600;
@@ -36,10 +36,6 @@ const TICKS_PER_SECOND: i64 = 10_000_000;
 /// O Windows deste computador.
 #[derive(Debug, Default)]
 pub struct Windows {
-    /// As únicas raízes a aceitar, no lugar das do computador. É o que deixa um teste ter a
-    /// própria raiz sem instalá-la.
-    #[cfg(test)]
-    pub roots: Vec<Vec<u8>>,
     /// Se a rede fica ligada, para o teste saber que desligá-la faz diferença.
     #[cfg(test)]
     pub is_online: bool,
@@ -80,24 +76,9 @@ impl Platform for Windows {
         parameters.SetRevocationCheckEnabled(false)?;
         parameters.SetCurrentTimeValidationEnabled(false)?;
         parameters.SetValidationTimestamp(date_time(request.at))?;
-        parameters.EnhancedKeyUsages()?.Append(&HSTRING::from(request.usage))?;
-        match request.roots {
-            #[cfg(test)]
-            Roots::System => {
-                for root in &self.roots {
-                    parameters.ExclusiveTrustRoots()?.Append(&self::certificate(root)?)?;
-                }
-            }
-            #[cfg(not(test))]
-            Roots::System => {}
-            // Para o Windows, a lista vazia são as raízes do computador, o contrário do pedido.
-            Roots::Only([]) => return Err(Unavailable::Failed("there is no root to accept".to_owned())),
-            Roots::Only(roots) => {
-                for root in roots {
-                    parameters.ExclusiveTrustRoots()?.Append(&self::certificate(root)?)?;
-                }
-            }
-        }
+        parameters
+            .EnhancedKeyUsages()?
+            .Append(&HSTRING::from(request.usage.text))?;
         #[cfg(test)]
         {
             parameters.SetNetworkRetrievalEnabled(self.is_online)?;

@@ -203,8 +203,8 @@ const TRUST: Record<SignerCertificate["trust"], readonly [level: Level, text: st
     "Ele depende de um método ou de uma chave antigos, que já não garantem de quem ele é.",
   ],
   blocked: ["bad", "O Windows o recusa: ele consta como cancelado."],
-  rejected: ["caution", "O Windows achou um defeito no caminho entre ele e quem o emitiu."],
-  unchecked: ["unknown", "O Windows não conseguiu conferir quem o emitiu."],
+  rejected: ["caution", "Há um defeito no caminho entre ele e quem o emitiu."],
+  unchecked: ["unknown", "Não deu para conferir quem o emitiu."],
 };
 
 /** Se se reconhece o emissor, quem o reconhece e, se for brasileira, de que cadeia ele é. */

@@ -21,21 +21,38 @@ const ICP_BRASIL_V5: &[u8] = include_bytes!("../roots/icp-brasil-v5.cer");
 const ICP_BRASIL_V12: &[u8] = include_bytes!("../roots/icp-brasil-v12.cer");
 const GOV_BR_V1: &[u8] = include_bytes!("../roots/gov-br-v1.cer");
 
+/// As raízes em que uma cadeia pode terminar, além das do Windows.
+#[derive(Debug, Clone, Copy)]
+pub struct Anchors<'a> {
+    /// Cada raiz, e a cadeia que começa nela.
+    pub roots: &'a [(&'a [u8], Authority)],
+    /// O que ajuda a chegar a elas, e não vale por si: nenhuma cadeia pode terminar neles.
+    pub helpers: &'a [&'a [u8]],
+}
+
+impl Anchors<'_> {
+    /// De que cadeia é a raiz `certificate`, se é uma das daqui, byte a byte.
+    pub fn authority_of(&self, certificate: &[u8]) -> Option<Authority> {
+        let (_, authority) = self.roots.iter().find(|&&(root, _)| root == certificate)?;
+        Some(*authority)
+    }
+}
+
+/// As que o app traz.
+pub const BRAZILIAN: Anchors<'static> = Anchors {
+    roots: &ROOTS,
+    helpers: &HELPERS,
+};
+
 /// As raízes.
-pub const ROOTS: [&[u8]; 3] = [ICP_BRASIL_V5, ICP_BRASIL_V12, GOV_BR_V1];
+pub const ROOTS: [(&[u8], Authority); 3] = [
+    (ICP_BRASIL_V5, Authority::IcpBrasil),
+    (ICP_BRASIL_V12, Authority::IcpBrasil),
+    (GOV_BR_V1, Authority::GovBr),
+];
 
 /// Os emissores do gov.br entre a raiz e a pessoa: a assinatura dele só traz o certificado dela.
-/// Ajudam a montar a cadeia, e não valem por si: nenhuma pode terminar neles.
 pub const HELPERS: [&[u8]; 2] = [
     include_bytes!("../roots/gov-br-v1-intermediate.cer"),
     include_bytes!("../roots/gov-br-v1-final.cer"),
 ];
-
-/// De que cadeia é a raiz `certificate`, se é uma das daqui, byte a byte.
-pub fn authority_of(certificate: &[u8]) -> Option<Authority> {
-    match certificate {
-        GOV_BR_V1 => Some(Authority::GovBr),
-        ICP_BRASIL_V5 | ICP_BRASIL_V12 => Some(Authority::IcpBrasil),
-        _ => None,
-    }
-}

@@ -16,13 +16,22 @@ use std::time::{Duration, Instant};
 
 use pdf_attachments::signatures;
 
+use crate::anchors::{Anchors, Authority};
 use crate::platform::Platform;
-use crate::{Check, Clock, Content, Moment, Trust, Verdict, check_with};
+use crate::{Check, Clock, Content, Judge, Moment, Trust, Verdict, check_by, check_with};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// 1º de junho de 2026, ao meio-dia.
 const NOW: Moment = Moment(1_780_315_200);
+
+const TEST_ROOT: &[u8] = include_bytes!("../../samples/root.cer");
+
+/// A raiz de teste no lugar das que o app traz.
+const TEST_ANCHORS: Anchors<'static> = Anchors {
+    roots: &[(TEST_ROOT, Authority::IcpBrasil)],
+    helpers: &[],
+};
 
 fn sample(name: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples").join(name);
@@ -42,9 +51,33 @@ fn checks(bytes: &[u8], platform: &impl Platform) -> Result<Vec<Check>, Box<dyn 
     Ok(check_with(bytes, &signatures.found, platform, clock()))
 }
 
+/// O que se conclui das assinaturas de `bytes` quando o app traz as raízes de `anchors`.
+fn checks_by(
+    bytes: &[u8],
+    platform: &impl Platform,
+    anchors: Anchors<'_>,
+    clock: Clock,
+) -> Result<Vec<Check>, Box<dyn Error>> {
+    let signatures = signatures::read(bytes, None)?;
+    let judge = Judge {
+        platform,
+        anchors,
+        clock,
+    };
+    Ok(check_by(bytes, &signatures.found, judge))
+}
+
 /// O que se conclui da única assinatura de `bytes`.
 fn check_one(bytes: &[u8], platform: &impl Platform) -> Result<Check, Box<dyn Error>> {
-    let mut checks = checks(bytes, platform)?;
+    only(checks(bytes, platform)?)
+}
+
+/// O mesmo, quando o app traz as raízes de `anchors`.
+fn check_one_by(bytes: &[u8], platform: &impl Platform, anchors: Anchors<'_>) -> Result<Check, Box<dyn Error>> {
+    only(checks_by(bytes, platform, anchors, clock())?)
+}
+
+fn only(mut checks: Vec<Check>) -> Result<Check, Box<dyn Error>> {
     assert_eq!(checks.len(), 1, "o arquivo tem uma assinatura");
     checks.pop().ok_or_else(|| "a assinatura".into())
 }

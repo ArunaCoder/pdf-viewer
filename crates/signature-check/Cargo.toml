@@ -8,6 +8,11 @@ publish.workspace = true
 [dependencies]
 # Onde cada assinatura está e o que ela abrange: quem lê o PDF é ele.
 pdf-attachments = { path = "../pdf-attachments" }
+# A cadeia de certificados até as raízes que o app traz: é a biblioteca que o `rustls` usa, em Rust
+# puro. Vem sem a parte de criptografia (`ring` e `aws-lc-rs` compilam C): a conta é do Windows.
+rustls-webpki = { version = "0.103.17", default-features = false }
+# Os tipos que ela recebe, na versão que o atualizador já traz.
+rustls-pki-types = { version = "1.16.0", default-features = false }
 # O resumo do que foi assinado. É a versão que o `lopdf` já compila.
 sha2 = "0.11.1"
 # Por que o Windows não respondeu: sem isso, o diagnóstico só diria que ele não respondeu.

@@ -74,7 +74,7 @@ crates/pdf-attachments/   núcleo puro (sem Tauri, sem disco): lê, classifica e
   tests/                  PDFs montados em memória para cada caso, mais um acervo de outros produtores em corpus/
   examples/sample_pdf.rs  gera um PDF de amostra com anexos de todos os tipos
 crates/office-preview/    núcleo puro: lê .docx e .odt como entrada hostil e devolve blocos com tipo
-crates/signature-check/   confere as assinaturas: as regras são daqui, e a conta e a cadeia de certificados, do Windows
+crates/signature-check/   confere as assinaturas: as regras e a cadeia até as raízes brasileiras são daqui; a conta e as demais raízes, do Windows
   roots/                  raízes da ICP-Brasil e do gov.br; como atualizá-las está em docs/raizes.md
   samples/                PDFs assinados com certificados de teste, gerados por apps/viewer/scripts/signed-samples.ts
 apps/viewer/              o app

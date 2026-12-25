@@ -4,12 +4,13 @@
 use std::time::Instant;
 
 use crate::algorithm::Scheme;
+use crate::certificate::Usage;
 use crate::moment::Moment;
 
 /// Quem faz a conta da assinatura e monta a cadeia de certificados.
 ///
 /// Nenhuma das duas pode usar a rede: o app não a acessa por conta própria.
-pub trait Platform {
+pub trait Platform: Sync {
     /// Se `signature` é a assinatura de `message` com a chave pública `key`
     /// (`SubjectPublicKeyInfo`). O resumo é o de `scheme`.
     ///
@@ -19,7 +20,7 @@ pub trait Platform {
     fn verifies(&self, scheme: Scheme, key: &[u8], message: Message<'_>, signature: &[u8])
     -> Result<bool, Unavailable>;
 
-    /// A cadeia do certificado de `request` até uma das raízes que ele aceita.
+    /// A cadeia do certificado de `request` até uma das raízes do sistema.
     ///
     /// # Errors
     ///
@@ -45,33 +46,22 @@ pub struct ChainRequest<'a> {
     pub others: &'a [&'a [u8]],
     /// O dia em que a cadeia tem de estar no prazo.
     pub at: Moment,
-    /// O uso que ela tem de permitir, pelo identificador com pontos.
-    pub usage: &'a str,
-    /// As raízes em que ela pode terminar.
-    pub roots: Roots<'a>,
+    /// O uso que ela tem de permitir.
+    pub usage: Usage,
     /// Até quando esperar a resposta.
     pub deadline: Instant,
 }
 
-/// As raízes em que uma cadeia pode terminar.
-#[derive(Debug, Clone, Copy)]
-pub enum Roots<'a> {
-    /// As do sistema.
-    System,
-    /// Só estas; as do sistema não contam.
-    Only(&'a [&'a [u8]]),
-}
-
-/// A cadeia que o sistema montou.
+/// A cadeia que se montou.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chain {
-    /// O que ele diz dela.
+    /// O que se conclui dela.
     pub status: ChainStatus,
     /// Os certificados, a raiz inclusive.
     pub certificates: Vec<Vec<u8>>,
 }
 
-/// O veredito do sistema sobre uma cadeia de certificados.
+/// O veredito sobre uma cadeia de certificados.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChainStatus {
     /// Chega a uma das raízes aceitas, sem defeito.

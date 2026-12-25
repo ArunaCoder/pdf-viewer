@@ -1,17 +1,24 @@
 //! As raízes que o app traz: quais são, e quando valem.
 
+use std::error::Error;
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
-use pdf_attachments::signatures;
+use pdf_attachments::signatures::Profile;
 
-use super::book::{Answers, Book, verifies};
-use super::{NOW, TestResult, check_one, clock, sample, summary};
-use crate::algorithm::{Digest, Key};
-use crate::anchors::{Authority, HELPERS, ROOTS, authority_of};
-use crate::certificate::Certificate;
-use crate::der::{BIT_STRING, Malformed, Reader, SEQUENCE};
-use crate::platform::ChainStatus;
-use crate::{Clock, Content, DeclaredDate, Moment, Period, Trust, Verdict, check_with};
+use super::book::{Answers, Book};
+use super::{
+    NOW, TEST_ANCHORS, TEST_ROOT, TestResult, check_one, check_one_by, checks_by, clock, find, replace, sample,
+    summary, value, with_value,
+};
+use crate::algorithm::{Digest, Key, Scheme};
+use crate::anchors::{Anchors, Authority, BRAZILIAN, HELPERS, ROOTS};
+use crate::certificate::{Certificate, EMAIL_USAGE};
+use crate::chain::to_anchors;
+use crate::cms;
+use crate::der::{BIT_STRING, Reader, SEQUENCE};
+use crate::platform::{ChainRequest, ChainStatus, Message, Platform, Unavailable};
+use crate::{Content, Period, Trust, Verdict};
 
 const EMAIL: &str = "1.3.6.1.5.5.7.3.4";
 const CLIENT: &str = "1.3.6.1.5.5.7.3.2";
@@ -63,28 +70,36 @@ fn fingerprint(certificate: &[u8]) -> Result<String, std::fmt::Error> {
     Ok(digits)
 }
 
-/// Se `issuer` assinou `certificate`, com RSA e SHA-512.
-fn is_issued_by(certificate: &Certificate<'_>, issuer: &Certificate<'_>) -> Result<bool, Malformed> {
-    let mut parts = Reader::new(certificate.raw).read(SEQUENCE)?.inside();
-    let hash = Digest::Sha512.compute_short(parts.read(SEQUENCE)?.raw);
-    parts.read(SEQUENCE)?;
-    let signature = parts.read(BIT_STRING)?.content.get(1..).ok_or(Malformed)?;
-    Ok(certificate.issuer.raw == issuer.subject.raw && verifies(Digest::Sha512, issuer.key.raw, &hash, signature)?)
+/// Se `issuer` assinou `certificate`, com RSA e SHA-512, pela conta de `platform`.
+pub fn is_issued_by(
+    certificate: &Certificate<'_>,
+    issuer: &Certificate<'_>,
+    platform: &impl Platform,
+) -> Result<bool, Box<dyn Error>> {
+    let mut parts = Reader::new(certificate.raw)
+        .read(SEQUENCE)
+        .map_err(|_| "o certificado")?
+        .inside();
+    let signed = parts.read(SEQUENCE).map_err(|_| "o que se assina")?;
+    parts.read(SEQUENCE).map_err(|_| "o método")?;
+    let signature = parts.read(BIT_STRING).map_err(|_| "a assinatura")?;
+    let signature = signature.content.get(1..).ok_or("a assinatura")?;
+    let scheme = Scheme::RsaPkcs1(Digest::Sha512);
+    let holds = platform.verifies(scheme, issuer.key.raw, Message::Whole(signed.raw), signature)?;
+    Ok(certificate.issuer.raw == issuer.subject.raw && holds)
 }
 
 #[test]
 fn the_roots_are_the_published_ones() -> TestResult {
     assert_eq!(ROOTS.len(), FINGERPRINTS.len());
-    for (root, (name, authority, expected)) in ROOTS.into_iter().zip(FINGERPRINTS) {
+    for ((root, own_authority), (name, authority, expected)) in ROOTS.into_iter().zip(FINGERPRINTS) {
         assert_eq!(fingerprint(root)?, expected, "{name}");
-        assert_eq!(authority_of(root), Some(authority), "{name}");
+        assert_eq!(own_authority, authority, "{name}");
         let root = Certificate::read(root).map_err(|_| name)?;
         assert_eq!(root.subject_name().as_deref(), Some(name));
         assert!(root.is_self_issued(), "{name}");
-        assert!(
-            is_issued_by(&root, &root).map_err(|_| name)?,
-            "{name}: a assinatura dela"
-        );
+        let holds = is_issued_by(&root, &root, &Book::trusting()?)?;
+        assert!(holds, "{name}: a assinatura dela");
         assert!(root.covers(NOW), "{name}: está no prazo");
         assert!(!root.signed_with.is_broken(), "{name}: método forte");
         assert_eq!(root.key(), Ok(Key::Rsa { bits: 4096 }), "{name}: chave que se confere");
@@ -96,38 +111,45 @@ fn the_roots_are_the_published_ones() -> TestResult {
 /// O que ajuda a montar a cadeia do gov.br chega à raiz dele, e não vale como raiz.
 #[test]
 fn the_helpers_lead_to_the_root_and_are_not_one() -> TestResult {
-    let mut issuer = Certificate::read(ROOTS[2]).map_err(|_| "a raiz do gov.br")?;
+    let mut issuer = Certificate::read(ROOTS[2].0).map_err(|_| "a raiz do gov.br")?;
     assert_eq!(HELPERS.len(), HELPER_FINGERPRINTS.len());
     for (helper, (name, expected)) in HELPERS.into_iter().zip(HELPER_FINGERPRINTS) {
         assert_eq!(fingerprint(helper)?, expected, "{name}");
-        assert_eq!(authority_of(helper), None, "{name}");
+        assert_eq!(BRAZILIAN.authority_of(helper), None, "{name}");
         let helper = Certificate::read(helper).map_err(|_| name)?;
         assert_eq!(helper.subject_name().as_deref(), Some(name));
         assert!(!helper.is_self_issued(), "{name}");
         assert!(helper.covers(NOW), "{name}: está no prazo");
-        assert!(is_issued_by(&helper, &issuer).map_err(|_| name)?, "{name}: o emissor");
+        assert!(helper.may_issue(), "{name}");
+        assert!(is_issued_by(&helper, &issuer, &Book::trusting()?)?, "{name}: o emissor");
         issuer = helper;
     }
     Ok(())
 }
 
-/// O sistema de mentira que não conhece o emissor, e responde `status` pelas raízes do app.
-fn unaware(status: Answers, last: &'static [u8]) -> Result<Book, Box<dyn std::error::Error>> {
-    let mut book = Book::new(|_| ChainStatus::Unknown)?;
-    book.ours = Some((status, last));
-    Ok(book)
+/// O sistema de mentira que não conhece emissor nenhum.
+fn unaware() -> Result<Book, Box<dyn std::error::Error>> {
+    Book::new(|_| ChainStatus::Unknown)
 }
 
+/// A cadeia se monta de verdade, elo por elo, até a raiz de teste.
 #[test]
 fn the_issuer_unknown_to_windows_may_be_one_of_ours() -> TestResult {
-    for (root, (name, authority, _)) in ROOTS.into_iter().zip(FINGERPRINTS) {
-        let book = unaware(|_| ChainStatus::Trusted, root)?;
-        let check = check_one(&sample("pkcs7-rsa.pdf")?, &book)?;
-        let recognized = Some(("Ana Lima", Trust::Recognized));
+    for (name, holder, asked) in [
+        ("pkcs7-rsa.pdf", "Ana Lima", [EMAIL, CLIENT].as_slice()),
+        ("cades-rsa.pdf", "Ana Lima", &[EMAIL, CLIENT]),
+        ("no-attributes.pdf", "Ana Lima", &[EMAIL, CLIENT]),
+        ("client-only.pdf", "Elisa Prado", &[CLIENT]),
+    ] {
+        let book = unaware()?;
+        let check = check_one_by(&sample(name)?, &book, TEST_ANCHORS)?;
+        let recognized = Some((holder, Trust::Recognized));
         assert_eq!(summary(&check), (Verdict::Valid, Content::Intact, recognized), "{name}");
         let certificate = check.certificate.ok_or("o certificado")?;
-        assert_eq!(certificate.authority, Some(authority), "{name}");
-        assert_eq!(*book.asked_ours.borrow(), [(EMAIL.to_owned(), NOW)], "{name}");
+        assert_eq!(certificate.authority, Some(Authority::IcpBrasil), "{name}");
+        // Ao Windows se pergunta antes, por todos os usos.
+        let usages: Vec<_> = book.asked().into_iter().map(|(usage, _)| usage).collect();
+        assert_eq!(usages, asked, "{name}");
     }
     Ok(())
 }
@@ -135,9 +157,9 @@ fn the_issuer_unknown_to_windows_may_be_one_of_ours() -> TestResult {
 /// O Windows conhece uma parte delas: quem confia é ele, e a cadeia se diz do mesmo jeito.
 #[test]
 fn the_chain_has_the_same_name_when_windows_knows_the_root() -> TestResult {
-    for (root, (name, authority, _)) in ROOTS.into_iter().zip(FINGERPRINTS) {
-        let mut book = Book::new(|_| ChainStatus::Unknown)?;
-        book.system = Some((|_| ChainStatus::Trusted, root));
+    for ((root, authority), (name, ..)) in ROOTS.into_iter().zip(FINGERPRINTS) {
+        let mut book = unaware()?;
+        book.told = Some((|_| ChainStatus::Trusted, root));
         let check = check_one(&sample("pkcs7-rsa.pdf")?, &book)?;
         let certificate = check.certificate.ok_or("o certificado")?;
         assert_eq!(
@@ -145,7 +167,6 @@ fn the_chain_has_the_same_name_when_windows_knows_the_root() -> TestResult {
             (Trust::Trusted, Some(authority)),
             "{name}"
         );
-        assert!(book.asked_ours.borrow().is_empty(), "{name}");
     }
     Ok(())
 }
@@ -153,9 +174,8 @@ fn the_chain_has_the_same_name_when_windows_knows_the_root() -> TestResult {
 /// O prazo vale para o que as raízes do app reconhecem como para o resto.
 #[test]
 fn a_recognized_certificate_out_of_its_period_is_not_valid() -> TestResult {
-    let book = unaware(|_| ChainStatus::Trusted, ROOTS[0])?;
     for name in ["expired.pdf", "dated-before.pdf"] {
-        let check = check_one(&sample(name)?, &book)?;
+        let check = check_one_by(&sample(name)?, &unaware()?, TEST_ANCHORS)?;
         assert_eq!(check.verdict, Verdict::OutOfDate, "{name}");
         let certificate = check.certificate.ok_or("o certificado")?;
         assert_eq!(certificate.trust, Trust::Recognized, "{name}");
@@ -163,8 +183,8 @@ fn a_recognized_certificate_out_of_its_period_is_not_valid() -> TestResult {
     Ok(())
 }
 
-/// O que o Windows recusa continua recusado, em qualquer dos usos, e às raízes do app nem se
-/// pergunta.
+/// O que o Windows recusa continua recusado, em qualquer dos usos, mesmo que as raízes do app o
+/// reconhecessem.
 #[test]
 fn our_roots_never_undo_what_windows_says() -> TestResult {
     let answers: [(Answers, Trust); 7] = [
@@ -195,101 +215,176 @@ fn our_roots_never_undo_what_windows_says() -> TestResult {
         ),
     ];
     for (at, (answer, trust)) in answers.into_iter().enumerate() {
-        let mut book = Book::new(answer)?;
-        book.ours = Some((|_| ChainStatus::Trusted, ROOTS[0]));
-        let check = check_one(&sample("pkcs7-rsa.pdf")?, &book)?;
+        let check = check_one_by(&sample("pkcs7-rsa.pdf")?, &Book::new(answer)?, TEST_ANCHORS)?;
         let certificate = check.certificate.ok_or("o certificado")?;
-        assert_eq!((certificate.trust, certificate.authority), (trust, None), "caso {at}");
-        assert!(book.asked_ours.borrow().is_empty(), "caso {at}");
+        assert_eq!(certificate.trust, trust, "caso {at}");
     }
 
-    // O uso que o Windows negou não se pergunta de novo.
-    let mut book = Book::new(|usage| {
+    // O uso que ele negou não impede o outro, de que ele não conhece o emissor.
+    let book = Book::new(|usage| {
         if usage == EMAIL {
             ChainStatus::WrongUsage
         } else {
             ChainStatus::Unknown
         }
     })?;
-    book.ours = Some((|_| ChainStatus::WrongUsage, ROOTS[0]));
-    let check = check_one(&sample("pkcs7-rsa.pdf")?, &book)?;
-    let refused = Some(("Ana Lima", Trust::NotForSigning));
-    assert_eq!(summary(&check), (Verdict::UnconfirmedSigner, Content::Intact, refused));
-    assert_eq!(*book.asked_ours.borrow(), [(CLIENT.to_owned(), NOW)]);
+    let check = check_one_by(&sample("pkcs7-rsa.pdf")?, &book, TEST_ANCHORS)?;
+    assert_eq!(check.verdict, Verdict::Valid);
+    Ok(())
+}
 
-    // Nem do que se assinou a si mesmo, ou não serve para assinar.
-    for name in ["self-signed.pdf", "not-for-signing.pdf", "site.pdf"] {
-        let book = unaware(|_| ChainStatus::Trusted, ROOTS[0])?;
-        let check = check_one(&sample(name)?, &book)?;
-        assert_eq!(check.verdict, Verdict::UnconfirmedSigner, "{name}");
-        assert!(book.asked_ours.borrow().is_empty(), "{name}");
+/// Chegar à raiz não basta: cada elo tem de ter sido emitido por quem podia, para isto.
+#[test]
+fn only_a_sound_chain_reaches_our_roots() -> TestResult {
+    for (name, holder, trust) in [
+        ("no-issuer.pdf", "Ana Lima", Trust::UnknownIssuer),
+        ("self-signed.pdf", "Ana Lima", Trust::SelfSigned),
+        ("not-for-signing.pdf", "servidor.exemplo", Trust::NotForSigning),
+        ("site.pdf", "www.exemplo", Trust::NotForSigning),
+        ("issued-by-a-person.pdf", "Falso Emitido", Trust::Rejected),
+        ("issued-without-power.pdf", "Ivo Sales", Trust::Rejected),
+        // Um elo assinado com um método que já não prova nada.
+        ("old-issuer.pdf", "Fábio Costa", Trust::Rejected),
+    ] {
+        let check = check_one_by(&sample(name)?, &unaware()?, TEST_ANCHORS)?;
+        let expected = (Verdict::UnconfirmedSigner, Content::Intact, Some((holder, trust)));
+        assert_eq!(summary(&check), expected, "{name}");
+        let certificate = check.certificate.ok_or("o certificado")?;
+        assert_eq!(certificate.authority, None, "{name}");
     }
     Ok(())
 }
 
+/// O emissor que o app traz completa a cadeia que veio sem ele, e sozinho não é uma raiz.
 #[test]
-fn a_chain_to_our_roots_passes_the_same_sieve() -> TestResult {
-    let answers: [(Answers, Trust); 5] = [
-        (|_| ChainStatus::Unknown, Trust::UnknownIssuer),
-        (|_| ChainStatus::Blocked, Trust::Blocked),
-        (|_| ChainStatus::WrongUsage, Trust::NotForSigning),
-        (|_| ChainStatus::Expired, Trust::Rejected),
-        (|_| ChainStatus::Broken, Trust::Rejected),
-    ];
-    for (answer, trust) in answers {
-        let check = check_one(&sample("pkcs7-rsa.pdf")?, &unaware(answer, ROOTS[0])?)?;
-        let expected = (Verdict::UnconfirmedSigner, Content::Intact, Some(("Ana Lima", trust)));
-        assert_eq!(summary(&check), expected);
-    }
+fn a_helper_completes_the_chain_and_is_not_its_end() -> TestResult {
+    let helper = &sample("absent-issuer.cer")?[..];
+    let helpers = &[helper][..];
+    let bytes = sample("no-issuer.pdf")?;
+    let check = check_one_by(
+        &bytes,
+        &unaware()?,
+        Anchors {
+            helpers,
+            ..TEST_ANCHORS
+        },
+    )?;
+    let recognized = Some(("Ana Lima", Trust::Recognized));
+    assert_eq!(summary(&check), (Verdict::Valid, Content::Intact, recognized));
 
-    // Diz que confia, e a raiz não é uma das do app: nem a de teste, nem um emissor do gov.br.
-    let test_root: &'static [u8] = include_bytes!("../../samples/root.cer");
-    for last in [test_root, HELPERS[0], HELPERS[1]] {
-        let check = check_one(&sample("pkcs7-rsa.pdf")?, &unaware(|_| ChainStatus::Trusted, last)?)?;
-        let unchecked = Some(("Ana Lima", Trust::Unchecked));
-        assert_eq!(
-            summary(&check),
-            (Verdict::UnconfirmedSigner, Content::Intact, unchecked)
-        );
-    }
-
-    let mut book = unaware(|_| ChainStatus::Trusted, ROOTS[0])?;
-    book.has_signer = false;
-    let check = check_one(&sample("pkcs7-rsa.pdf")?, &book)?;
-    let certificate = check.certificate.ok_or("o certificado")?;
-    assert_eq!(certificate.trust, Trust::Unchecked, "a cadeia é de outro certificado");
-    Ok(())
-}
-
-/// A cadeia do emissor de teste, seguida elo por elo até as raízes do app, não chega a nenhuma.
-#[test]
-fn a_foreign_chain_does_not_reach_our_roots() -> TestResult {
-    let book = Book::new(|_| ChainStatus::Unknown)?;
-    let check = check_one(&sample("pkcs7-rsa.pdf")?, &book)?;
+    let check = check_one_by(&bytes, &unaware()?, Anchors { helpers, ..BRAZILIAN })?;
     let unknown = Some(("Ana Lima", Trust::UnknownIssuer));
     assert_eq!(summary(&check), (Verdict::UnconfirmedSigner, Content::Intact, unknown));
-    assert_eq!(book.asked_ours.borrow().len(), 2, "um por uso");
     Ok(())
 }
 
-/// A raiz que já venceu não volta por causa da data que o arquivo declara.
+/// A cadeia do emissor de teste não chega às raízes que o app traz.
+#[test]
+fn a_foreign_chain_does_not_reach_our_roots() -> TestResult {
+    let check = check_one(&sample("pkcs7-rsa.pdf")?, &unaware()?)?;
+    let unknown = Some(("Ana Lima", Trust::UnknownIssuer));
+    assert_eq!(summary(&check), (Verdict::UnconfirmedSigner, Content::Intact, unknown));
+    Ok(())
+}
+
+/// A raiz de mesmo nome e outra chave não assinou nada do que chega a ela.
+#[test]
+fn a_root_with_the_name_of_another_confirms_nobody() -> TestResult {
+    let mut root = TEST_ROOT.to_vec();
+    let modulus = find(&root, &[0x02, 0x82, 0x01, 0x01, 0x00])? + 100;
+    root[modulus] ^= 1;
+    let roots = &[(&root[..], Authority::IcpBrasil)];
+    let check = check_one_by(&sample("pkcs7-rsa.pdf")?, &unaware()?, Anchors { roots, helpers: &[] })?;
+    let rejected = Some(("Ana Lima", Trust::Rejected));
+    assert_eq!(summary(&check), (Verdict::UnconfirmedSigner, Content::Intact, rejected));
+    Ok(())
+}
+
+/// A raiz que já venceu não vale, nem para o certificado que ainda está no prazo.
 #[test]
 fn an_expired_root_confirms_nobody() -> TestResult {
-    let bytes = sample("pkcs7-rsa.pdf")?;
-    let signatures = signatures::read(&bytes, None)?;
-    let end = Certificate::read(ROOTS[0]).map_err(|_| "a raiz")?.not_after;
-    for (now, verdict, trust) in [
-        (end, Verdict::Valid, Trust::Recognized),
-        (Moment(end.0 + 1), Verdict::UnconfirmedSigner, Trust::Rejected),
+    // A assinatura da raiz em si mesma não se confere: a confiança nela não vem daí.
+    let ends_in = |year: &[u8; 2]| replace(TEST_ROOT, b"450101000000Z", &[&year[..], b"0101000000Z"].concat());
+    for (year, verdict, trust) in [
+        (b"27", Verdict::Valid, Trust::Recognized),
+        (b"26", Verdict::UnconfirmedSigner, Trust::Rejected),
     ] {
-        let book = unaware(|_| ChainStatus::Trusted, ROOTS[0])?;
-        let clock = Clock { now, ..clock() };
-        let checks = check_with(&bytes, &signatures.found, &book, clock);
-        let check = checks.first().ok_or("a assinatura")?;
+        let root = ends_in(year)?;
+        let roots = &[(&root[..], Authority::IcpBrasil)];
+        let check = check_one_by(&sample("pkcs7-rsa.pdf")?, &unaware()?, Anchors { roots, helpers: &[] })?;
         let certificate = check.certificate.as_ref().ok_or("o certificado")?;
-        assert_eq!(certificate.period, Period::Current, "{now}");
-        assert_eq!(certificate.declared_date, Some(DeclaredDate::InPeriod), "{now}");
-        assert_eq!((check.verdict, certificate.trust), (verdict, trust), "{now}");
+        assert_eq!(certificate.period, Period::Current);
+        assert_eq!((check.verdict, certificate.trust), (verdict, trust));
+    }
+    Ok(())
+}
+
+/// A conta que o sistema não fez no meio da cadeia deixa a pergunta aberta: não é o mesmo que o
+/// elo não bater.
+#[test]
+fn a_link_the_system_did_not_check_is_not_a_broken_one() -> TestResult {
+    // A primeira conta é a do documento, e a cadeia tem duas.
+    for (patience, trust) in [(1, Trust::Unchecked), (2, Trust::Unchecked), (3, Trust::Recognized)] {
+        let mut book = unaware()?;
+        book.patience = patience;
+        let check = check_one_by(&sample("pkcs7-rsa.pdf")?, &book, TEST_ANCHORS)?;
+        let certificate = check.certificate.ok_or("o certificado")?;
+        assert_eq!(certificate.trust, trust, "depois de {patience}");
+    }
+    Ok(())
+}
+
+/// Dezenas de emissores que se emitem uns aos outros: a procura não teria fim útil, e nenhuma
+/// conta a fazer.
+#[test]
+fn the_search_for_a_chain_stops_at_the_deadline() -> TestResult {
+    let bytes = value(&sample("no-issuer.pdf")?)?;
+    let signed = cms::read(&bytes, Profile::Pkcs7).map_err(|reason| format!("{reason:?}"))?;
+    let modulus = find(TEST_ROOT, &[0x02, 0x82, 0x01, 0x01, 0x00])? + 100;
+    let mut circle = vec![sample("absent-issuer.cer")?];
+    for number in 0..60 {
+        let mut issuer = TEST_ROOT.to_vec();
+        issuer[modulus] = number;
+        circle.push(issuer);
+    }
+    let others: Vec<_> = circle.iter().map(Vec::as_slice).collect();
+    let patience = Duration::from_millis(50);
+    let started = Instant::now();
+    let answer = to_anchors(
+        ChainRequest {
+            certificate: signed.signer.raw,
+            others: &others,
+            at: NOW,
+            usage: EMAIL_USAGE,
+            deadline: started + patience,
+        },
+        BRAZILIAN,
+        &unaware()?,
+    );
+    assert!(matches!(answer, Err(Unavailable::TimedOut)), "{answer:?}");
+    assert!(started.elapsed() < patience * 20, "{:?}", started.elapsed());
+    Ok(())
+}
+
+/// Um byte trocado em qualquer dos certificados que vêm na assinatura nunca muda quem se
+/// reconhece.
+#[test]
+fn no_single_change_in_the_certificates_is_recognized() -> TestResult {
+    let whole = sample("pkcs7-rsa.pdf")?;
+    let bytes = value(&whole)?;
+    let signed = cms::read(&bytes, Profile::Pkcs7).map_err(|reason| format!("{reason:?}"))?;
+    let book = unaware()?;
+    let original = check_one_by(&whole, &book, TEST_ANCHORS)?;
+    assert_eq!(original.verdict, Verdict::Valid);
+    for certificate in [&[signed.signer.raw][..], &signed.others].concat() {
+        let start = find(&bytes, certificate)?;
+        for at in (start..start + certificate.len()).step_by(7) {
+            let mut changed = bytes.clone();
+            changed[at] ^= 1;
+            let checks = checks_by(&with_value(&whole, &changed)?, &book, TEST_ANCHORS, clock()).unwrap_or_default();
+            let mut found = checks.iter().filter_map(|check| check.certificate.as_ref());
+            assert!(!found.any(|found| found.trust.is_confirmed()), "o byte {at}");
+        }
     }
     Ok(())
 }

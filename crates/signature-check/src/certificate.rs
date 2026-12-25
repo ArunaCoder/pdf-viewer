@@ -1,7 +1,8 @@
 //! O certificado de quem assinou (X.509, RFC 5280): o nome, o emissor, o prazo e para que serve.
 //!
 //! O que está aqui é o que o certificado **diz**. Que ele foi mesmo emitido por quem diz, e que
-//! o emissor merece confiança, quem responde é o Windows ([`crate::platform`]).
+//! o emissor merece confiança, quem responde são o Windows ([`crate::platform`]) e, das raízes que o
+//! app traz, o [`crate::chain`].
 
 use pdf_attachments::clean_text;
 
@@ -25,37 +26,57 @@ const KEY_USAGE: &[u8] = &[0x55, 0x1D, 0x0F];
 const EXTENDED_KEY_USAGE: &[u8] = &[0x55, 0x1D, 0x25];
 
 /// Os usos que se aceitam num certificado de assinar documento, na ordem em que se pergunta por
-/// eles ao Windows: o do identificador DER e o do texto com pontos.
+/// eles.
 ///
 /// São os que o Acrobat aceita e mais o de autenticação de cliente, que na ICP-Brasil é o de
 /// muito certificado de pessoa (DOC-ICP-04 §7.1.2.2).
-const SIGNING_USAGES: [(&[u8], &str); 5] = [
-    // Proteção de e-mail.
-    (&[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x04], "1.3.6.1.5.5.7.3.4"),
+const SIGNING_USAGES: [Usage; 5] = [
+    EMAIL_USAGE,
     // Assinatura de documento, da Microsoft.
-    (
-        &[0x2B, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x0A, 0x03, 0x0C],
-        "1.3.6.1.4.1.311.10.3.12",
-    ),
+    Usage {
+        id: &[0x2B, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x0A, 0x03, 0x0C],
+        text: "1.3.6.1.4.1.311.10.3.12",
+    },
     // Assinatura de documento, do padrão (RFC 9336).
-    (&[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x24], "1.3.6.1.5.5.7.3.36"),
+    Usage {
+        id: &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x24],
+        text: "1.3.6.1.5.5.7.3.36",
+    },
     // Assinatura de PDF, da Adobe.
-    (
-        &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x2F, 0x01, 0x01, 0x05],
-        "1.2.840.113583.1.1.5",
-    ),
-    // Autenticação de cliente.
-    (CLIENT_USAGE, "1.3.6.1.5.5.7.3.2"),
+    Usage {
+        id: &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x2F, 0x01, 0x01, 0x05],
+        text: "1.2.840.113583.1.1.5",
+    },
+    CLIENT_USAGE,
 ];
 
-const CLIENT_USAGE: &[u8] = &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x02];
+/// Proteção de e-mail.
+pub const EMAIL_USAGE: Usage = Usage {
+    id: &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x04],
+    text: "1.3.6.1.5.5.7.3.4",
+};
+
+/// Autenticação de cliente.
+const CLIENT_USAGE: Usage = Usage {
+    id: &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x02],
+    text: "1.3.6.1.5.5.7.3.2",
+};
 
 /// Autenticação de servidor. O certificado de um site costuma ter também a de cliente, e quem o
 /// emite só confere que a pessoa controla o endereço: ele não diz quem assina.
 const SERVER_USAGE: &[u8] = &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01];
 
 /// O uso que vale por todos.
-const ANY_USAGE: &[u8] = &[0x55, 0x1D, 0x25, 0x00];
+pub const ANY_USAGE: &[u8] = &[0x55, 0x1D, 0x25, 0x00];
+
+/// Para que um certificado serve, pelo identificador do uso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    /// O identificador como está no certificado.
+    pub id: &'static [u8],
+    /// Ele com pontos, como o Windows o recebe.
+    pub text: &'static str,
+}
 
 /// Um certificado, com o que se consulta dele.
 #[derive(Debug, Clone, Copy)]
@@ -173,26 +194,35 @@ impl<'a> Certificate<'a> {
         (self.not_before..=self.not_after).contains(&moment)
     }
 
-    /// Os usos do certificado que servem para assinar um documento, do jeito que o Windows os
-    /// recebe. Vazio quando ele foi emitido só para outra coisa.
-    pub fn signing_usages(&self) -> Vec<&'static str> {
-        // Assinatura digital e não repúdio são os dois primeiros bits.
-        let may_sign = self
-            .key_usage
-            .is_none_or(|usage| usage.content.get(1).is_some_and(|bits| bits & 0b1100_0000 != 0));
-        if !may_sign {
+    /// Se a chave serve para um dos usos em `wanted`, os bits da primeira parte da lista. A do
+    /// certificado que não diz nada serve para todos.
+    fn key_may(&self, wanted: u8) -> bool {
+        self.key_usage
+            .is_none_or(|usage| usage.content.get(1).is_some_and(|bits| bits & wanted != 0))
+    }
+
+    /// Se a chave serve para assinar outros certificados.
+    pub fn may_issue(&self) -> bool {
+        self.key_may(0b0000_0100)
+    }
+
+    /// Os usos do certificado que servem para assinar um documento. Vazio quando ele foi emitido
+    /// só para outra coisa.
+    pub fn signing_usages(&self) -> Vec<Usage> {
+        // Assinatura digital e não repúdio.
+        if !self.key_may(0b1100_0000) {
             return Vec::new();
         }
         let declared = self.extended_usage.map(|usage| usages(usage.inside()));
         SIGNING_USAGES
             .iter()
-            .filter(|&&(id, _)| {
+            .filter(|&&usage| {
                 declared.as_ref().is_none_or(|declared| {
-                    let is_from_site = id == CLIENT_USAGE && declared.contains(&SERVER_USAGE);
-                    (declared.contains(&id) && !is_from_site) || declared.contains(&ANY_USAGE)
+                    let is_from_site = usage == CLIENT_USAGE && declared.contains(&SERVER_USAGE);
+                    (declared.contains(&usage.id) && !is_from_site) || declared.contains(&ANY_USAGE)
                 })
             })
-            .map(|&(_, text)| text)
+            .copied()
             .collect()
     }
 
