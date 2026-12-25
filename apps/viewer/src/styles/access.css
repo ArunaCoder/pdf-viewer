@@ -40,6 +40,37 @@
     outline-offset: -2px;
   }
 
+  /* Nestes o contorno é o da caixa em volta deles. */
+  .search-input:focus-visible,
+  .zoom-input:focus-visible,
+  .attachment-filter input:focus-visible {
+    outline: none;
+  }
+
+  /* A borda transparente do sistema de botões vira o contorno deles. */
+  .btn,
+  .badge,
+  .toast,
+  .toolbar-note:not(:empty) {
+    border: 1px solid ButtonBorder;
+  }
+
+  /* O papel pode ter a mesma cor do fundo, e a sombra que os separava some. */
+  .pdfViewer .page,
+  .thumb-frame {
+    outline: 1px solid CanvasText;
+  }
+
+  /* O sistema não troca a cor que um ícone tem por conta própria, e a do tema pode não se ler. */
+  .attachment-note svg,
+  .bookmark-go > svg,
+  .attachment-note.neutral svg,
+  .feature-chips .icon,
+  .recent-state .icon,
+  .signature-coverage.attention .icon {
+    color: inherit;
+  }
+
   .btn.active,
   .btn.active:hover:not(:disabled),
   .tab.active,
@@ -55,9 +86,55 @@
     color: HighlightText;
   }
 
+  /* O contorno do foco, por dentro, some na cor de seleção. */
+  .menu-item.checked:focus,
+  .tab.active:focus-visible {
+    outline-color: HighlightText;
+    outline-offset: -4px;
+  }
+
+  .tab.active::before {
+    content: none;
+  }
+
+  /* Ligado, mas sem poder ser acionado: o cinza não se lê sobre a cor de seleção. */
+  .btn.active:disabled {
+    background: Canvas;
+  }
+
   .tab.active .tab-icon,
+  .tab.active .tab-close,
   .segment.active > svg {
+    border-color: currentcolor;
     color: inherit;
+  }
+
+  .attachments-button.active .badge {
+    border-color: currentcolor;
+    background: transparent;
+    color: inherit;
+  }
+
+  /* Os pontos da aba são só fundo, que o sistema apaga: o anexo fica cheio, e a alteração por
+   * salvar, vazada. */
+  .tab-dot,
+  .tab-unsaved {
+    forced-color-adjust: none;
+    border: 2px solid CanvasText;
+    background: CanvasText;
+    box-shadow: none;
+  }
+
+  .tab-unsaved {
+    background: transparent;
+  }
+
+  .tab.active :is(.tab-dot, .tab-unsaved) {
+    border-color: HighlightText;
+  }
+
+  .tab.active .tab-dot {
+    background: HighlightText;
   }
 
   .find-result[aria-selected="true"] .find-page {
@@ -74,14 +151,6 @@
   .comment-row.current,
   .attachment.revealed {
     outline: 3px solid Highlight;
-  }
-
-  /* A borda transparente do sistema de botões vira o contorno deles. */
-  .btn,
-  .badge,
-  .toast,
-  .toolbar-note:not(:empty) {
-    border: 1px solid ButtonBorder;
   }
 
   .btn:disabled,
@@ -110,6 +179,19 @@
   .swatch[aria-pressed="true"],
   .swatch-other.active {
     outline: 3px solid Highlight;
+    outline-offset: 0;
+  }
+
+  /* Por fora do contorno da cor escolhida, para o foco se ver também nela. */
+  .swatch:focus-visible,
+  .swatch-other:focus-visible {
+    box-shadow: 0 0 0 5px CanvasText;
+  }
+
+  /* O papel não segue o contraste do sistema: a cor do realce é a que se escolheu, e não a
+   * invertida que o pdf.js usaria. */
+  .page .canvasWrapper svg.highlight {
+    --blend-mode: multiply;
   }
 
   /* Letra pintada com degradê fica transparente quando o degradê some. */

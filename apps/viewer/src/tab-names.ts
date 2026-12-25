@@ -46,7 +46,9 @@ export class TabNames {
     const name = this.names.get(label);
     // Sem largura, a faixa está escondida.
     if (!context || name === undefined || width === 0) return;
-    context.font = getComputedStyle(label).font;
+    // Parte por parte: no alto contraste o navegador devolve a forma curta, `font`, vazia.
+    const { fontWeight, fontSize, fontFamily } = getComputedStyle(label);
+    context.font = `${fontWeight} ${fontSize} ${fontFamily}`;
     const text = fittedName(name, (candidate) => context.measureText(candidate).width <= width);
     if (label.textContent !== text) label.textContent = text;
   }

@@ -28,6 +28,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - A mão, que arrasta a página; o zoom por área; e o zoom digitado na barra.
 - Copiar uma região da página como imagem, com as anotações, e exportar o texto do documento para um arquivo.
 - Links mostram para onde levam antes de abrir.
+- O leitor de tela diz a página pedida, o documento em foco e o nome dos campos do formulário, com o atalho de cada item dos menus.
 - Configurações, lista de atalhos e tela Sobre, com o diagnóstico para copiar quando algo dá errado.
 - Voltar e avançar depois de um salto no documento, e os números de página do próprio documento.
 - O instalador registra o Violeta entre os leitores de PDF do Windows sem tomar o lugar do que já é o padrão. Quem quiser torná-lo o padrão tem um botão nas Configurações.
@@ -48,6 +49,8 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - O anexo editado em outro programa não é apagado.
 - Várias abas com o mesmo formulário não se misturam mais.
 - Quando vários arquivos não abrem, um aviso só conta todos, com o motivo de cada um. Os avisos ocupam menos da página, ficam o tempo de ler e se alcançam com F6.
+- No alto contraste do Windows se veem o foco, o que está marcado, os pontos das abas e a borda das páginas, e o realce mantém a cor escolhida.
+- Na aba apertada, o nome é cortado no meio, e se vê qual é o documento.
 - Links e itens do sumário que mandam imprimir, ir à última página ou abrir um anexo funcionam, e os que não dá para seguir dizem isso. O botão do meio do mouse abre os links de fora.
 
 ### Segurança
