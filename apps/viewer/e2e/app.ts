@@ -622,7 +622,10 @@ export class ViewerApp {
   }
 
   tab(name: string) {
-    return this.page.locator(".tab", { hasText: name });
+    // O nome inteiro, e não o que está escrito: na aba apertada, ele aparece cortado.
+    return this.page.locator(".tab", {
+      has: this.page.locator(`[data-name*=${JSON.stringify(name)}]`),
+    });
   }
 
   /** O texto copiado. O Windows o devolve com a quebra de linha dele, que aqui é uma só. */

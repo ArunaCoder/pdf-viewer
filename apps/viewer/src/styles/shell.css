@@ -130,15 +130,18 @@
 }
 
 .tab {
+  /* O lugar do botão de fechar existe em toda aba, e ela não muda de largura quando ele aparece:
+   * enquanto não aparece, é o nome que o usa. */
+  --close-space: 20px;
   position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
+  /* Encolhe até o mínimo do nome, em `.tab-name`. */
   flex: 0 1 auto;
-  min-width: 120px;
   max-width: 220px;
   height: 100%;
-  padding: 0 6px 0 12px;
+  padding: 0 12px;
   border-radius: 10px 10px 0 0;
   color: var(--text-3);
   cursor: pointer;
@@ -159,6 +162,7 @@
 }
 
 .tab.active {
+  padding-right: calc(12px + var(--close-space));
   background: var(--surface-1);
   color: var(--text-1);
   box-shadow: 0 -1px 0 0 var(--border) inset;
@@ -179,37 +183,53 @@
   color: var(--accent-text);
 }
 
-/* A extensão que não cabe inteira passa para uma segunda linha, que não aparece; só depois
- * disso o começo do nome é cortado. */
+/* O que está escrito é o que coube (`tab-names.ts`). O nome inteiro, invisível, diz quanto a aba
+ * pede e o mínimo a que ela encolhe: o que deixa um nome longo ainda reconhecível, e nada além
+ * do nome curto. */
 .tab-name {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  height: 1lh;
-  overflow: hidden;
+  --reserved: var(--close-space);
+  flex: 1 1 auto;
+  display: grid;
   font-size: var(--text-sm);
   font-weight: 600;
 }
 
-.tab-stem {
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
+.tab.active .tab-name {
+  --reserved: 0px;
 }
 
-.tab-stem,
-.tab-name > span {
+.tab-name::before,
+.tab-name::after {
+  content: attr(data-name);
+  grid-area: 1 / 1;
+  height: 0;
+  padding-right: var(--reserved);
+  overflow: clip;
+  visibility: hidden;
+}
+
+.tab-name::before {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tab-name::after {
+  width: max-content;
+  min-width: calc(54px + var(--reserved));
+  max-width: calc(104px + var(--reserved));
   white-space: pre;
 }
 
-.tab-start {
-  min-width: 0;
+.tab-label {
+  grid-area: 1 / 1;
+  width: 0;
+  min-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: pre;
 }
 
 .tab-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -217,20 +237,32 @@
   box-shadow: 0 0 8px var(--fuchsia-500);
 }
 
-/* Enquanto não aparece, o botão cede o lugar dele ao nome da aba apertada. */
 .tab-close {
-  flex: 0 1000 auto;
-  min-width: 0;
-  margin-left: -7px;
-  overflow: hidden;
-  opacity: 0;
+  position: absolute;
+  right: 4px;
+  visibility: hidden;
 }
 
 .tab:hover .tab-close,
 .tab:focus-within .tab-close,
 .tab.active .tab-close {
-  flex-shrink: 0;
-  opacity: 1;
+  visibility: visible;
+}
+
+/* Por cima do fim do nome, que esmaece e não sai do lugar: o texto que se mexe debaixo do mouse
+ * faz errar o clique. */
+.tab:not(.active):hover .tab-label,
+.tab:not(.active):focus-within .tab-label {
+  mask-image: linear-gradient(
+    to left,
+    transparent var(--close-space),
+    black calc(var(--close-space) + 14px)
+  );
+}
+
+.tab:not(.active):hover .tab-dot,
+.tab:not(.active):focus-within .tab-dot {
+  visibility: hidden;
 }
 
 /* ── Uma aba mudando de lugar ────────────────────────────────────────────── */
