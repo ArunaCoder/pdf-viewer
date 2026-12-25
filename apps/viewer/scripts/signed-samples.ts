@@ -389,9 +389,9 @@ signed({
 signed({ signers: [person("inside", "Rui Lobo", { issuer: limited })], chain: [limited] }).save(
   "issuer-with-limits",
 );
-signed({ signers: [person("banned", "Nara Pires", { issuer: refused })], chain: [refused] }).save(
-  "refused-issuer",
-);
+const banned = person("banned", "Nara Pires", { issuer: refused });
+signed({ signers: [banned], chain: [refused] }).save("refused-issuer");
+signed({ signers: [banned], chain: [] }).save("refused-issuer-absent");
 signed({ signers: [person("old", "Fábio Costa", { digest: "sha1" })] }).save("old-issuer");
 signed({ signers: [person("short", "Gil Souza", { key: { rsa: 1024 } })] }).save("short-key");
 signed({ signers: [ana], digest: "sha1" }).save("sha1");

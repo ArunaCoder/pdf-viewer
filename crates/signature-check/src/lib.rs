@@ -577,10 +577,17 @@ impl<P: Platform> Inquiry<'_, P> {
 
     fn ask_one(&self, usage: Usage, roots: Roots<'_>) -> Answer {
         let holder = &self.signed.signer;
-        let platform = self.judge.platform;
+        let Judge { platform, anchors, .. } = self.judge;
+        let mut others = self.signed.others.clone();
+        if matches!(roots, Roots::System) {
+            // O Windows pode ter ordem de recusar um dos que o app traz, e o arquivo nem sempre os
+            // tem. Vê-los não o faz confiar neles.
+            others.extend(anchors.helpers);
+            others.extend(anchors.roots.iter().map(|&(root, _)| root));
+        }
         let request = ChainRequest {
             certificate: holder.raw,
-            others: &self.signed.others,
+            others: &others,
             at: self.at,
             usage,
             deadline: self.judge.clock.deadline,

@@ -19,7 +19,7 @@ use super::{
     with_addition, with_value,
 };
 use crate::algorithm::Scheme;
-use crate::anchors::{BRAZILIAN, HELPERS, ROOTS};
+use crate::anchors::{Anchors, BRAZILIAN, HELPERS, ROOTS};
 use crate::certificate::{Certificate, EMAIL_USAGE};
 use crate::cms::{self, Covered};
 use crate::platform::{ChainRequest, ChainStatus, Message, Platform};
@@ -212,24 +212,38 @@ impl Drop for Refusal {
     }
 }
 
-/// O emissor que a pessoa ou a empresa mandou recusar não vale, chegue ele à raiz que chegar.
+/// O emissor que a pessoa ou a empresa mandou recusar não vale, chegue ele à raiz que chegar,
+/// venha ele no arquivo ou no app.
 #[test]
 fn what_this_computer_refuses_is_not_recognized() -> TestResult {
-    let bytes = sample("refused-issuer.pdf")?;
-    let issuer = sample("refused-issuer.cer")?;
-    let answer = || -> Result<_, Box<dyn Error>> {
-        let check = check_one_by(&bytes, &Windows::default(), TEST_ANCHORS)?;
-        let trust = check.certificate.map(|certificate| certificate.trust);
-        let is_refused = Windows::default().refuses(std::slice::from_ref(&issuer), clock().deadline)?;
-        Ok((check.verdict, trust, is_refused))
+    let helper = &sample("refused-issuer.cer")?[..];
+    let answers = || -> Result<Vec<_>, Box<dyn Error>> {
+        let mut answers = Vec::new();
+        for (name, helpers) in [
+            ("refused-issuer.pdf", &[][..]),
+            ("refused-issuer-absent.pdf", &[helper][..]),
+        ] {
+            let anchors = Anchors {
+                helpers,
+                ..TEST_ANCHORS
+            };
+            let check = check_one_by(&sample(name)?, &Windows::default(), anchors)?;
+            answers.push((
+                name,
+                check.verdict,
+                check.certificate.map(|certificate| certificate.trust),
+            ));
+        }
+        Ok(answers)
     };
-    assert_eq!(answer()?, (Verdict::Valid, Some(Trust::Recognized), false));
+    let both =
+        |verdict, trust| ["refused-issuer.pdf", "refused-issuer-absent.pdf"].map(|name| (name, verdict, Some(trust)));
+    assert_eq!(answers()?, both(Verdict::Valid, Trust::Recognized));
     {
         let _refusal = Refusal::of("refused-issuer.cer", "Emissor Recusado")?;
-        assert_eq!(answer()?, (Verdict::RefusedSigner, Some(Trust::Blocked), true));
-        assert!(!Windows::default().refuses(&[sample("root.cer")?], clock().deadline)?);
+        assert_eq!(answers()?, both(Verdict::RefusedSigner, Trust::Blocked));
     }
-    assert_eq!(answer()?, (Verdict::Valid, Some(Trust::Recognized), false));
+    assert_eq!(answers()?, both(Verdict::Valid, Trust::Recognized));
     Ok(())
 }
 

@@ -259,26 +259,21 @@ fn only_a_sound_chain_reaches_our_roots() -> TestResult {
     Ok(())
 }
 
-/// O que a pessoa ou a empresa mandou o Windows recusar não volta pelas raízes do app, esteja onde
-/// estiver na cadeia. Sem saber se é o caso, não se confirma ninguém.
+/// O Windows vê também os certificados que o app traz: ele pode ter ordem de recusar um deles, e o
+/// arquivo nem sempre o traz.
 #[test]
-fn what_windows_was_told_to_refuse_is_not_recognized() -> TestResult {
-    let bytes = sample("pkcs7-rsa.pdf")?;
-    let mut book = unaware()?;
-    // Pergunta-se pela cadeia toda: quem assinou, o emissor e a raiz.
-    book.refusal = |certificates| Ok(certificates.len() == 3 && certificates.contains(&TEST_ROOT.to_vec()));
-    let check = check_one_by(&bytes, &book, TEST_ANCHORS)?;
+fn windows_is_asked_about_our_certificates_too() -> TestResult {
+    let helper = &sample("absent-issuer.cer")?[..];
+    let anchors = Anchors {
+        helpers: &[helper],
+        ..TEST_ANCHORS
+    };
+    // O sistema de mentira só chega à raiz, onde responde, pelo emissor que falta no arquivo.
+    let book = Book::new(|_| ChainStatus::Blocked)?;
+    let check = check_one_by(&sample("no-issuer.pdf")?, &book, anchors)?;
     let blocked = Some(("Ana Lima", Trust::Blocked));
     assert_eq!(summary(&check), (Verdict::RefusedSigner, Content::Intact, blocked));
     assert_eq!(check.verdict.level(), Level::Bad);
-
-    book.refusal = |_| Err(Unavailable::Failed("the list is gone".to_owned()));
-    let check = check_one_by(&bytes, &book, TEST_ANCHORS)?;
-    let unchecked = Some(("Ana Lima", Trust::Unchecked));
-    assert_eq!(
-        summary(&check),
-        (Verdict::UnconfirmedSigner, Content::Intact, unchecked)
-    );
     Ok(())
 }
 
@@ -321,7 +316,9 @@ fn a_root_with_the_name_of_another_confirms_nobody() -> TestResult {
     let modulus = find(&root, &[0x02, 0x82, 0x01, 0x01, 0x00])? + 100;
     root[modulus] ^= 1;
     let roots = &[(&root[..], Authority::IcpBrasil)];
-    let check = check_one_by(&sample("pkcs7-rsa.pdf")?, &unaware()?, Anchors { roots, helpers: &[] })?;
+    let mut book = unaware()?;
+    book.told = Some((|_| ChainStatus::Unknown, TEST_ROOT));
+    let check = check_one_by(&sample("pkcs7-rsa.pdf")?, &book, Anchors { roots, helpers: &[] })?;
     let rejected = Some(("Ana Lima", Trust::Rejected));
     assert_eq!(summary(&check), (Verdict::UnconfirmedSigner, Content::Intact, rejected));
     Ok(())

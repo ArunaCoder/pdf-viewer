@@ -32,8 +32,6 @@ windows = { version = "0.62.2", features = [
 ] }
 # A lista de certificados que a API acima recebe; é onde a `windows` guarda esse tipo.
 windows-collections = "0.3.2"
-# E o pedido que se espera, com prazo, pelo mesmo motivo.
-windows-future = "0.3.2"
 
 [lints]
 workspace = true

@@ -14,17 +14,14 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Instant;
 
 use windows::Foundation::DateTime;
-use windows::Security::Cryptography::Certificates::{
-    Certificate, CertificateQuery, CertificateStores, ChainBuildingParameters, ChainValidationResult,
-};
+use windows::Security::Cryptography::Certificates::{Certificate, ChainBuildingParameters, ChainValidationResult};
 use windows::Security::Cryptography::Core::{
     AsymmetricAlgorithmNames, AsymmetricKeyAlgorithmProvider, CryptographicEngine, CryptographicPublicKeyBlobType,
 };
 use windows::Security::Cryptography::CryptographicBuffer;
 use windows::Storage::Streams::IBuffer;
-use windows::core::{Array, Error, HSTRING, Result as WindowsResult, RuntimeType};
+use windows::core::{Array, Error, HSTRING, Result as WindowsResult};
 use windows_collections::IIterable;
-use windows_future::{AsyncOperationCompletedHandler, IAsyncOperation};
 
 use crate::algorithm::{Curve, Digest, Scheme};
 use crate::moment::Moment;
@@ -32,9 +29,6 @@ use crate::platform::{Chain, ChainRequest, ChainStatus, Message, Platform, Unava
 
 /// De 1601, onde o Windows começa a contar, até 1970, em segundos.
 const SECONDS_FROM_1601: i64 = 11_644_473_600;
-
-/// A lista "Certificados Não Confiáveis": a da pessoa, que traz junto a do computador.
-const REFUSED_STORE: &str = "Disallowed";
 
 /// Quantas unidades do relógio do Windows cabem num segundo.
 const TICKS_PER_SECOND: i64 = 10_000_000;
@@ -93,7 +87,22 @@ impl Platform for Windows {
 
         let building =
             certificate.BuildChainWithParametersAsync(&IIterable::<Certificate>::from(others), &parameters)?;
-        let built = wait(&building, request.deadline)?;
+        let (sender, receiver) = mpsc::channel();
+        building.when(move |built| {
+            // Quem pediu pode ter desistido de esperar.
+            drop(sender.send(built));
+        })?;
+        let left = request.deadline.saturating_duration_since(Instant::now());
+        let built = match receiver.recv_timeout(left) {
+            Ok(built) => built?,
+            Err(RecvTimeoutError::Timeout) => {
+                building.Cancel()?;
+                return Err(Unavailable::TimedOut);
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(Unavailable::Failed("the chain was abandoned".to_owned()));
+            }
+        };
         let certificates = built
             .GetCertificates(true)?
             .into_iter()
@@ -104,40 +113,6 @@ impl Platform for Windows {
             certificates,
         })
     }
-
-    /// A resposta da cadeia não diz a diferença entre o emissor que o Windows não conhece e o que
-    /// ele tem ordem de recusar.
-    fn refuses(&self, certificates: &[Vec<u8>], deadline: Instant) -> Result<bool, Unavailable> {
-        let query = CertificateQuery::new()?;
-        query.SetStoreName(&HSTRING::from(REFUSED_STORE))?;
-        query.SetIncludeDuplicates(true)?;
-        query.SetIncludeExpiredCertificates(true)?;
-        for refused in wait(&CertificateStores::FindAllWithQueryAsync(&query)?, deadline)? {
-            if certificates.contains(&bytes(&refused.GetCertificateBlob()?)?) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-}
-
-/// O resultado de `operation`, se vier até `deadline`.
-fn wait<T: RuntimeType>(operation: &IAsyncOperation<T>, deadline: Instant) -> Result<T, Unavailable> {
-    let (sender, receiver) = mpsc::channel();
-    operation.SetCompleted(&AsyncOperationCompletedHandler::new(move |_, _| {
-        // Quem pediu pode ter desistido de esperar.
-        sender.send(()).unwrap_or_default();
-        Ok(())
-    }))?;
-    match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        // O pedido que falhou acaba também, e quem diz por quê é o resultado.
-        Ok(()) => Ok(operation.GetResults()?),
-        Err(RecvTimeoutError::Timeout) => {
-            operation.Cancel()?;
-            Err(Unavailable::TimedOut)
-        }
-        Err(RecvTimeoutError::Disconnected) => Err(Unavailable::Failed("the request was abandoned".to_owned())),
-    }
 }
 
 /// O que `result` diz. O que não se conhece é defeito, e nunca confiança.
@@ -145,6 +120,7 @@ const fn status(result: ChainValidationResult) -> ChainStatus {
     match result {
         ChainValidationResult::Success => ChainStatus::Trusted,
         ChainValidationResult::Untrusted | ChainValidationResult::IncompleteChain => ChainStatus::Unknown,
+        // É também o que ele responde do que a pessoa ou a empresa pôs entre os não confiáveis.
         ChainValidationResult::Revoked => ChainStatus::Blocked,
         ChainValidationResult::WrongUsage => ChainStatus::WrongUsage,
         ChainValidationResult::Expired => ChainStatus::Expired,

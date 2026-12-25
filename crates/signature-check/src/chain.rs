@@ -7,8 +7,7 @@
 //!
 //! O motor de cadeias do Windows não serve aqui. Dar a ele as próprias raízes
 //! (`ExclusiveTrustRoots`) falha no Windows 11 24H2 e no Server 2025, com qualquer certificado
-//! (<https://github.com/dotnet/runtime/issues/116977>). O que ele tem ordem de recusar continua
-//! recusado: [`Platform::refuses`].
+//! (<https://github.com/dotnet/runtime/issues/116977>).
 
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
@@ -128,16 +127,14 @@ pub fn to_anchors(
         .zip(anchors.roots)
         .find(|(trusted, _)| *trusted == path.anchor());
     let issuers = path.intermediate_certificates().map(|issuer| issuer.der().to_vec());
-    let certificates: Vec<_> = std::iter::once(request.certificate.to_vec())
+    let certificates = std::iter::once(request.certificate.to_vec())
         .chain(issuers)
         .chain(root.map(|(_, (root, _))| root.to_vec()))
         .collect();
-    let status = if platform.refuses(&certificates, request.deadline)? {
-        ChainStatus::Blocked
-    } else {
-        ChainStatus::Trusted
-    };
-    Ok(Chain { status, certificates })
+    Ok(Chain {
+        status: ChainStatus::Trusted,
+        certificates,
+    })
 }
 
 /// Recusa no caminho o que a biblioteca não olha:
