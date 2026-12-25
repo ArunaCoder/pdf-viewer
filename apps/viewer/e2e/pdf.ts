@@ -43,8 +43,20 @@ export type FormField = { name: string; rect: Rect } & (
   | { kind: "check"; exportValue: string }
   /** O botão que limpa o formulário. */
   | { kind: "reset" }
-  /** Com `list`, a caixa que mostra várias opções; sem ela, a lista que se abre. */
-  | { kind: "choice"; options: string[]; value: string; list?: boolean }
+  | {
+      kind: "choice";
+      options: string[];
+      value: string;
+      /** A caixa que mostra várias opções; sem isto, a lista que se abre. */
+      list?: boolean;
+      /** Aceita mais de uma. */
+      multiple?: boolean;
+      /** Aceita também o que se escrever nela. */
+      editable?: boolean;
+      /** A opção a que o botão de limpar volta. */
+      initial?: string;
+      scripts?: FieldScripts;
+    }
   | { kind: "signature" }
 );
 
@@ -252,8 +264,14 @@ function fieldBody(table: ObjectTable, field: FormField, page: number): string {
   if (field.kind === "signature") {
     return `<< ${base} /FT /Sig /V << /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <00> >> >>`;
   }
+  const { list, multiple, editable, initial, scripts } = field;
+  const flags = (list ? 0 : 131_072) + (editable ? 262_144 : 0) + (multiple ? 2_097_152 : 0);
   const options = field.options.map(literal).join(" ");
-  return `<< ${base} /FT /Ch /Ff ${field.list ? 0 : 131_072} /Opt [${options}] /V ${literal(field.value)} >>`;
+  const extra = [
+    initial === undefined ? "" : `/DV ${literal(initial)}`,
+    scripts ? additionalActions(scripts) : "",
+  ].join(" ");
+  return `<< ${base} /FT /Ch /Ff ${flags} /Opt [${options}] /V ${literal(field.value)} ${extra} >>`;
 }
 
 function linkBody(link: PageLink, pageIds: number[]): string {

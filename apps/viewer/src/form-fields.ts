@@ -10,6 +10,11 @@ export interface FieldObject {
   type?: string;
   value?: unknown;
   exportValues?: unknown;
+  /** As opções de uma lista. */
+  items?: ReadonlyArray<{ exportValue?: unknown }>;
+  multipleSelection?: unknown;
+  /** Do pdf.js corrigido: a lista aceita também o que se escreve nela. */
+  acceptsText?: unknown;
   /** Quantas letras cabem num campo de texto; zero, sem limite. */
   charLimit?: unknown;
   comb?: unknown;
@@ -34,6 +39,13 @@ interface TextRoom {
   lines: boolean;
 }
 
+/** O que se pode escolher numa lista. */
+interface Choices {
+  options: ReadonlySet<string>;
+  multiple: boolean;
+  acceptsText: boolean;
+}
+
 export interface FormField {
   name: string;
   kind: "text" | "choice" | "button";
@@ -43,6 +55,7 @@ export interface FormField {
   fileValue: string | string[];
   number: NumberFormat | null;
   room: TextRoom;
+  choices: Choices;
   scripts: ReadonlyMap<string, string[]>;
   calculated: boolean;
 }
@@ -151,6 +164,11 @@ function fieldFrom(name: string, objects: readonly FieldObject[]): FormField | n
       limit: typeof first.charLimit === "number" ? first.charLimit : 0,
       cells: first.comb === true,
       lines: first.multiline === true,
+    },
+    choices: {
+      options: new Set((first.items ?? []).map(({ exportValue }) => String(exportValue ?? ""))),
+      multiple: first.multipleSelection === true,
+      acceptsText: first.acceptsText === true,
     },
     scripts,
     calculated: scripts.has("Calculate"),
@@ -333,6 +351,20 @@ function written(
   }
   // Um zero a mais não muda o número, e quem abrir o arquivo não o toma por milhar.
   return /^-?[1-9]\d{0,2}\.\d{3}$/.test(text) ? `${text}0` : text;
+}
+
+/**
+ * O que a lista passa a ter escolhido quando o motor lhe dá `value`, na ordem das opções; `null`
+ * se ela não pode ficar assim.
+ */
+export function chosen(
+  { choices: { options, multiple, acceptsText } }: FormField,
+  value: string | string[],
+): string[] | null {
+  const asked = new Set([value].flat().filter((one) => one !== "" || options.has(one)));
+  const known = [...asked].every((one) => options.has(one));
+  if (multiple) return known ? [...options].filter((option) => asked.has(option)) : null;
+  return asked.size < 2 && (known || acceptsText) ? [...asked] : null;
 }
 
 // Os espaços em volta de um valor que falta contam uma vez só: com duas repetições vizinhas deles,

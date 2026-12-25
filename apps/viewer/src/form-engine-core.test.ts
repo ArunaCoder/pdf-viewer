@@ -331,6 +331,78 @@ describe("o que o código do documento alcança", () => {
   });
 });
 
+describe("listas de opções", () => {
+  /** Uma lista com PE, MG e SP, o campo `a`, que ao mudar roda `code`, e `x`, que lê a lista. */
+  async function list(code: string, extra: object = {}, scripts: string[] = []) {
+    const items = [
+      { exportValue: "PE", displayValue: "Pernambuco" },
+      { exportValue: "MG", displayValue: "Minas" },
+      { exportValue: "SP", displayValue: "São Paulo" },
+    ];
+    const actions = (on: string, one: string) => new Map([[on, [one]]]);
+    const uf = { id: "uf", name: "uf", type: "combobox", value: "PE", page: 0, items, ...extra };
+    const input = { id: "a", name: "a", type: "text", value: "", page: 0 };
+    const read = 'event.value = String(getField("uf").value);';
+    return FormEngineCore.start(sandbox, wasm, {
+      objects: new Map<string, object[]>([
+        ["uf", [uf]],
+        ["a", [{ ...input, actions: actions("Validate", code) }]],
+        ["x", [{ ...input, id: "x", name: "x", actions: actions("Calculate", read) }]],
+      ]),
+      calculationOrder: ["x"],
+      scripts: new Map(scripts.map((one, index) => [`s${index}`, [one]])),
+      pages: 1,
+    });
+  }
+  const UF = 'getField("uf")';
+
+  it.each([
+    [`${UF}.setItems(["RJ", "ES"]); ${UF}.value = "RJ";`],
+    [`${UF}.insertItemAt("Rio", "RJ"); ${UF}.value = "RJ";`],
+    [`${UF}.deleteItemAt(0);`],
+    [`${UF}.clearItems();`],
+    [`${UF}.value = "RJ";`],
+    [`${UF}.value = ["PE", "MG"];`],
+    [`${UF}.currentValueIndices = 3;`],
+  ])("%s não muda a lista, e é contado", async (code) => {
+    const result = commit(await list(code), "a", "1");
+    expect(result.failed).toBe(true);
+    expect(shown(result, "x"), "a conta é com o que está na tela").toBe("PE");
+  });
+
+  it.each([
+    [`${UF}.value = "SP";`, "SP"],
+    [`${UF}.currentValueIndices = 2;`, "SP"],
+    [`${UF}.value = "";`, ""],
+    [`${UF}.setItems([["Pernambuco", "PE"], ["Minas", "MG"], ["São Paulo", "SP"]]);`, "PE"],
+    [`${UF}.insertItemAt("Minas");`, "PE"],
+  ])("%s vale", async (code, expected) => {
+    const result = commit(await list(code), "a", "1");
+    expect(result.failed).toBe(false);
+    expect(shown(result, "x")).toBe(expected);
+  });
+
+  it("vale o que já veio no arquivo, e o que se escreve na que aceita texto", async () => {
+    const other = `${UF}.value = "RJ";`;
+    const kept = commit(await list(other, { value: "BA" }), "a", "1");
+    expect([shown(kept, "x"), kept.failed]).toEqual(["BA", true]);
+    const written = commit(await list(other, { value: "BA", acceptsText: true }), "a", "1");
+    expect([shown(written, "x"), written.failed]).toEqual(["RJ", false]);
+  });
+
+  it("a múltipla fica na ordem das opções", async () => {
+    const code = `${UF}.value = ["SP", "PE"];`;
+    const result = commit(await list(code, { multipleSelection: true }), "a", "1");
+    expect(shown(result, "x")).toBe("PE,SP");
+    expect(result.failed).toBe(false);
+  });
+
+  it("a troca feita ao carregar também é contada", async () => {
+    const { opened } = await list("", {}, [`${UF}.setItems(["RJ"]);`]);
+    expect(opened.failed).toBe(true);
+  });
+});
+
 it("o erro ao receber o que mudou na tela é contado na conta que vem depois", async () => {
   const engine = await form(
     {

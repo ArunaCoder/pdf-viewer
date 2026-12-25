@@ -40,7 +40,172 @@ async function saved(app: ViewerApp) {
   return { bytes, fields: await savedFields(bytes) };
 }
 
+/** O que se lê na lista fechada. */
+const chosen = (app: ViewerApp, name: string): Promise<string> =>
+  input(app, name).evaluate((list) =>
+    list instanceof HTMLSelectElement ? (list.selectedOptions[0]?.text ?? "") : "?",
+  );
+
 const NOT_ALL = "Parte dos cálculos deste formulário não funcionou.";
+
+type List = FormField & { kind: "choice" };
+
+const plan = (extra: Partial<List> = {}): List => ({
+  kind: "choice",
+  name: "plano",
+  rect: { x: 60, y: 660, width: 200, height: 24 },
+  options: ["10", "25"],
+  value: "10",
+  ...extra,
+});
+
+/** Uma entrada, a lista, e um total com o código `calculate`. */
+const withList = (list: Partial<List>, calculate: string, extra: Partial<PdfSpec> = {}): Buffer =>
+  sheet([line("a", 0), plan(list), line("total", 2, { scripts: { calculate } })], extra);
+
+const USE = 'event.value = Number(getField("plano").value) * 2;';
+
+test.describe("listas de opções", () => {
+  test("a opção que o arquivo não tem não se escolhe, nem na tela nem no arquivo", async ({
+    app,
+  }) => {
+    const swap = 'const list = getField("plano"); list.setItems(["50", "60"]); list.value = "60";';
+    await open(app, withList({}, `${swap} ${USE}`));
+    await type(app, "a", "1");
+    await expect(notice(app)).toContainText(NOT_ALL);
+    await expect(input(app, "total"), "a conta é com a opção que se vê").toHaveValue("20");
+    expect(await chosen(app, "plano")).toBe("10");
+    const { fields } = await saved(app);
+    expect([fields.plano?.value].flat()).toEqual(["10"]);
+    // E o que a pessoa escolhe entre as que vê continua a valer.
+    await input(app, "plano").selectOption("25");
+    await expect(input(app, "total")).toHaveValue("50");
+    expect(await chosen(app, "plano")).toBe("25");
+  });
+
+  for (const [what, code] of [
+    ["acrescentar", 'getField("plano").insertItemAt("50");'],
+    ["tirar", 'getField("plano").deleteItemAt(0);'],
+    ["esvaziar", 'getField("plano").clearItems();'],
+    ["trocar", 'getField("plano").setItems(["10", "50"]);'],
+  ] as const) {
+    test(`${what} opções acende o aviso mesmo sem valor novo, também ao carregar`, async ({
+      app,
+    }) => {
+      await open(app, withList({}, USE, { scripts: [code] }));
+      await type(app, "a", "1");
+      await expect(notice(app)).toContainText(NOT_ALL);
+      await expect(input(app, "total")).toHaveValue("20");
+    });
+  }
+
+  test("pôr na lista as opções que ela já tem não é troca", async ({ app }) => {
+    const scripts = ['getField("plano").setItems([["10", "10"], "25"]);'];
+    await open(app, withList({}, USE, { scripts }));
+    await type(app, "a", "1");
+    await expect(input(app, "total")).toHaveValue("20");
+    await expect(notice(app)).toBeHidden();
+  });
+
+  test("a opção que existe se escolhe pelo valor, pelo número e pela posição", async ({ app }) => {
+    const code = `const list = getField("plano");
+      const kind = getField("a").value;
+      if (kind === "valor") list.value = "25";
+      if (kind === "numero") list.value = 25;
+      if (kind === "posicao") list.currentValueIndices = 1;
+      if (kind === "nenhuma") list.value = "";`;
+    await open(app, withList({}, `${code} ${USE}`));
+    for (const kind of ["valor", "numero", "posicao"]) {
+      await input(app, "plano").selectOption("10");
+      await expect(input(app, "total")).toHaveValue("20");
+      await type(app, "a", kind);
+      await expect(input(app, "total")).toHaveValue("50");
+      expect(await chosen(app, "plano")).toBe("25");
+      await type(app, "a", "");
+    }
+    await type(app, "a", "nenhuma");
+    await expect(input(app, "total")).toHaveValue("0");
+    expect(await chosen(app, "plano"), "sem escolha, a lista fica em branco").toBe("");
+    await redraw(app);
+    expect((await chosen(app, "plano")).trim()).toBe("");
+    const { fields } = await saved(app);
+    expect([fields.plano?.value].flat().join("")).toBe("");
+    await expect(notice(app)).toBeHidden();
+  });
+
+  test("a lista que não é múltipla fica com uma opção só", async ({ app }) => {
+    const code =
+      'const list = getField("plano"); list.multipleSelection = true; list.value = ["10", "25"];';
+    await open(app, withList({ list: true }, `${code} event.value = "x";`));
+    await type(app, "a", "1");
+    await expect(input(app, "total")).toHaveValue("x");
+    await expect(notice(app)).toContainText(NOT_ALL);
+    const { fields } = await saved(app);
+    expect([fields.plano?.value].flat()).toEqual(["10"]);
+  });
+
+  test("a lista múltipla recebe várias, na ordem do arquivo", async ({ app }) => {
+    const code = 'getField("plano").value = ["40", "10"]; event.value = "x";';
+    const list = { list: true, multiple: true, options: ["10", "25", "40"], value: "25" };
+    await open(app, withList(list, code));
+    await type(app, "a", "1");
+    await expect(input(app, "plano")).toHaveValues(["10", "40"]);
+    await expect(notice(app)).toBeHidden();
+    const { fields } = await saved(app);
+    expect(fields.plano?.value).toEqual(["10", "40"]);
+  });
+
+  test("na lista em que se escreve, vale o que não é opção", async ({ app }) => {
+    const code = 'if (getField("a").value === 2) getField("plano").value = "33";';
+    await open(app, withList({ editable: true, value: "15" }, `${code} ${USE}`));
+    await expect.poll(() => chosen(app, "plano"), "o que veio no arquivo se vê").toBe("15");
+    await type(app, "a", "1");
+    await expect(input(app, "total")).toHaveValue("30");
+    await type(app, "a", "2");
+    await expect(input(app, "total")).toHaveValue("66");
+    expect(await chosen(app, "plano")).toBe("33");
+    await expect(notice(app)).toBeHidden();
+    await redraw(app);
+    expect(await chosen(app, "plano")).toBe("33");
+    const { fields } = await saved(app);
+    expect(fields.plano?.value).toEqual(["33"]);
+  });
+
+  test("a opção escolhida é a mesma na página redesenhada, também se outra cabe nela", async ({
+    app,
+  }) => {
+    await open(app, withList({ options: ["100", "10", "1"], value: "10" }, USE));
+    await input(app, "plano").selectOption("100");
+    await expect(input(app, "total")).toHaveValue("200");
+    await redraw(app);
+    expect(await chosen(app, "plano")).toBe("100");
+  });
+
+  test("o botão de limpar deixa a lista como o arquivo a guarda, e a conta sabe", async ({
+    app,
+  }) => {
+    const rect = { x: 60, y: 400, width: 80, height: 24 };
+    const fields = [
+      plan({ name: "sem", value: "25" }),
+      plan({ rect: { x: 60, y: 620, width: 200, height: 24 }, value: "25", initial: "10" }),
+      line("total", 3, {
+        scripts: {
+          calculate:
+            'event.value = Number(getField("sem").value) + Number(getField("plano").value);',
+        },
+      }),
+      { kind: "reset" as const, name: "limpar", rect },
+    ];
+    await open(app, sheet(fields));
+    await pageAt(app, 1).locator(".pushButton a").click();
+    await expect(input(app, "total")).toHaveValue("10");
+    expect(await chosen(app, "sem"), "sem opção inicial, fica em branco").toBe("");
+    expect(await chosen(app, "plano")).toBe("10");
+    const saving = await saved(app);
+    expect([saving.fields.sem?.value].flat().join("")).toBe("");
+    expect([saving.fields.plano?.value].flat()).toEqual(["10"]);
+  });
+});
 
 test.describe("o formato que não mostra nada", () => {
   const blankZero = (total: Partial<FormField & { kind: "text" }> = {}) =>

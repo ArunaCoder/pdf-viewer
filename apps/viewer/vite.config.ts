@@ -76,7 +76,9 @@ const IMAGE_PLACE_FIX: Change[] = [
 ];
 
 /// Os campos do formulário, na página: ao desenhá-la de novo, o pdf.js tomava por ausente o texto
-/// vazio que o formato deu ao campo e mostrava o número cru.
+/// vazio que o formato deu ao campo e mostrava o número cru, e procurava a opção escolhida como
+/// um pedaço de texto, em que `10` cabe em `100`. E o botão de limpar deixava à vista a primeira
+/// opção da lista que fica sem escolha.
 const FIELD_SCREEN_FIX: Change[] = [
   {
     from: `      let fieldFormattedValues = storedData.formattedValue || this.data.textContent?.join("\\n") || null;
@@ -91,12 +93,22 @@ const FIELD_SCREEN_FIX: Change[] = [
         }
       }`,
   },
+  {
+    from: "if (storedData.value.includes(option.exportValue)) {",
+    to: "if ([storedData.value].flat().includes(option.exportValue)) {",
+  },
+  {
+    from: `      for (const option of selectElement.options) {
+        option.selected = option.value === defaultValue;
+      }`,
+    to: "      selectElement.selectedIndex = Array.prototype.findIndex.call(selectElement.options, option => option.value === defaultValue);",
+  },
 ];
 
 /// A Apache-2.0 pede que o arquivo modificado diga que o foi. O `!` é o que faz o aviso ficar no
 /// arquivo minificado.
 const PAGE_NOTICE = `/*! pdf.js was modified by Violeta PDF: it also records where the images inside a transparency
- * group are, and with more precision; and a form field drawn again shows what it holds.
+ * group are, and with more precision; and a form field drawn again or reset shows what it holds.
  * The changes are in apps/viewer/vite.config.ts, at https://github.com/ArunaCoder/pdf-viewer. */
 `;
 
@@ -161,6 +173,14 @@ const BLANK_FORMAT_FIX: Change[] = [
   },
 ];
 
+/// Os cálculos precisam saber se a lista aceita o que se escreve nela, além das opções.
+const LIST_FIX: Change[] = [
+  {
+    from: "items:this.data.options,",
+    to: "items:this.data.options,acceptsText:this.data.combo&&this.hasFieldFlag(262144),",
+  },
+];
+
 /// Ao fechar o documento que se lê por faixas, o pdf.js cala a falha das que ainda não vieram, e
 /// quem precisava delas as pede de novo e espera para sempre: o worker ficaria vivo, com tudo o
 /// que leu. Aqui a falha chega a quem as pediu, que para ali; se era a própria abertura, sem um
@@ -180,22 +200,29 @@ const CLOSING_FIX: Change[] = [
 const WORKER_NOTICE = `/* This file was modified by Violeta PDF: when counting the pages of a damaged document,
  * pdf.js goes on after a page it cannot read, instead of stopping there; a number is shown in the
  * format of its field when the file has no drawing of it, and nothing is shown when the format
- * gives no text; and a document closed while it was being read no longer waits for what it had
- * asked for. The changes are in apps/viewer/vite.config.ts, at
- * https://github.com/ArunaCoder/pdf-viewer. */
+ * gives no text; a list tells whether it accepts other values; and a document closed while it was
+ * being read no longer waits for what it had asked for. The changes are in
+ * apps/viewer/vite.config.ts, at https://github.com/ArunaCoder/pdf-viewer. */
 `;
 
 function writePdfjsWorker(): void {
   const name = "pdf.worker.min.mjs";
   const source = new URL(`node_modules/pdfjs-dist/build/${name}`, import.meta.url);
-  const changes = [...COUNTING_FIX, ...NUMBER_FIX, ...BLANK_FORMAT_FIX, ...CLOSING_FIX];
+  const changes = [
+    ...COUNTING_FIX,
+    ...NUMBER_FIX,
+    ...BLANK_FORMAT_FIX,
+    ...LIST_FIX,
+    ...CLOSING_FIX,
+  ];
   const code = changed(readFileSync(source, "utf8"), changes);
   writeFileSync(new URL(`public/pdfjs/${name}`, import.meta.url), WORKER_NOTICE + code);
 }
 
 const SANDBOX_NOTICE = `/* This file was modified by Violeta PDF: form calculations read, check and write numbers and
- * dates the Brazilian way, and never return a total they could not compute. The changes are in
- * apps/viewer/scripts/pdfjs-sandbox.ts, at https://github.com/ArunaCoder/pdf-viewer. */
+ * dates the Brazilian way, never return a total they could not compute, and leave the options of
+ * a list as the file has them. The changes are in apps/viewer/scripts/pdfjs-sandbox.ts, at
+ * https://github.com/ArunaCoder/pdf-viewer. */
 `;
 
 function writePdfjsSandbox(): void {

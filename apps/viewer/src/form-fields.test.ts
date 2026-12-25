@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   changeEvents,
+  chosen,
   engineText,
   type FieldObject,
   type FormField,
@@ -147,6 +148,30 @@ describe("o que o campo mostra e guarda", () => {
   ] as const)("%j com %j e o formato %j", (room, value, formatted, expected) => {
     const form = plan({ a: { ...text("a"), ...room } });
     expect(presented(form, field(form, "a"), value, formatted)).toEqual(expected);
+  });
+});
+
+describe("o que uma lista pode ter escolhido", () => {
+  const list = (extra: Partial<FieldObject> = {}): FormField => {
+    const items = ["PE", "MG", "SP"].map((exportValue) => ({ exportValue }));
+    const object = { id: "l1", type: "combobox", value: "PE", items, ...extra };
+    return field(plan({ l: object }), "l");
+  };
+
+  it.each([
+    [{}, "MG", ["MG"]],
+    [{}, ["MG"], ["MG"]],
+    [{}, "", []],
+    [{}, "RJ", null],
+    [{}, ["PE", "MG"], null],
+    [{ multipleSelection: true }, ["SP", "PE"], ["PE", "SP"]],
+    [{ multipleSelection: true }, [], []],
+    [{ multipleSelection: true }, ["PE", "RJ"], null],
+    [{ acceptsText: true }, "RJ", ["RJ"]],
+    [{ acceptsText: true }, ["RJ", "ES"], null],
+    [{ items: [{ exportValue: "" }, { exportValue: "PE" }] }, "", [""]],
+  ])("%j com %j", (extra, value, expected) => {
+    expect(chosen(list(extra), value)).toEqual(expected);
   });
 });
 

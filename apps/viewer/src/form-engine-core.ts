@@ -46,7 +46,7 @@ export interface FieldUpdate {
 
 export interface EngineResult {
   updates: FieldUpdate[];
-  /** Algum código do documento terminou em erro. */
+  /** Algum código do documento terminou em erro, ou pediu a uma lista o que ela não aceita. */
   failed: boolean;
 }
 
