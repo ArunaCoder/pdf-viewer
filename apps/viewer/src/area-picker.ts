@@ -61,6 +61,9 @@ export function pickArea(
     mark.style.height = `${height}px`;
     mark.hidden = false;
   };
+  /** Se o foco saiu da página para outra coisa, como um botão da barra: o Enter é dela. */
+  const isElsewhere = (target: EventTarget | null): boolean =>
+    target instanceof Element && target !== document.body && !container.contains(target);
   const drop = (): void => {
     start = null;
     mark.hidden = true;
@@ -132,7 +135,7 @@ export function pickArea(
       (event) => {
         if (hasLayer() || isTypingTarget(event.target)) return;
         if (event.key === "Escape") finish(null);
-        else if (event.key === "Enter" && whole) finish(whole());
+        else if (event.key === "Enter" && whole && !isElsewhere(event.target)) finish(whole());
         else return;
         event.preventDefault();
         event.stopPropagation();
