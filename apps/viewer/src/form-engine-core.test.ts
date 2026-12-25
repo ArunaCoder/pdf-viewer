@@ -331,6 +331,18 @@ describe("o que o código do documento alcança", () => {
   });
 });
 
+it("o erro ao receber o que mudou na tela é contado na conta que vem depois", async () => {
+  const engine = await form(
+    {
+      a: { actions: { Format: "if (event.value === 'x') naoExiste();" } },
+      t: { actions: { Calculate: "event.value = 1;" } },
+    },
+    ["t"],
+  );
+  expect(engine.run({ sync: [["a", "y"]], events: [] }).failed).toBe(false);
+  expect(engine.run({ sync: [["a", "x"]], events: [] }).failed).toBe(true);
+});
+
 it("o formato feito fora do motor é o mesmo que ele faz", async () => {
   const formats = [
     'AFNumber_Format(2, 2, 0, 0, "R$ ", true);',

@@ -268,7 +268,9 @@ export class FormCalculator {
   ): Promise<EngineResult | null> {
     try {
       const engine = this.startEngine(plan);
-      await engine.started;
+      const opened = await engine.started;
+      // As contas usam o que o código do documento prepara ao carregar.
+      if (opened.failed && plan.calculates) this.notice.show("partial");
       const step = { sync: this.outdated(plan, source?.field), events };
       if (step.events.length === 0 && step.sync.length === 0) return null;
       const result = await engine.run(step);
