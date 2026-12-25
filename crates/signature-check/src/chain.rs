@@ -7,7 +7,8 @@
 //!
 //! O motor de cadeias do Windows não serve aqui. Dar a ele as próprias raízes
 //! (`ExclusiveTrustRoots`) falha no Windows 11 24H2 e no Server 2025, com qualquer certificado
-//! (<https://github.com/dotnet/runtime/issues/116977>).
+//! (<https://github.com/dotnet/runtime/issues/116977>). O que ele tem ordem de recusar continua
+//! recusado: [`Platform::refuses`].
 
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
@@ -116,7 +117,7 @@ pub fn to_anchors(
         UnixTime::since_unix_epoch(at),
         usage,
         None,
-        Some(&only_issuers),
+        Some(&is_sound),
     );
     let path = match path {
         Ok(path) => path,
@@ -127,27 +128,44 @@ pub fn to_anchors(
         .zip(anchors.roots)
         .find(|(trusted, _)| *trusted == path.anchor());
     let issuers = path.intermediate_certificates().map(|issuer| issuer.der().to_vec());
-    let certificates = std::iter::once(request.certificate.to_vec())
+    let certificates: Vec<_> = std::iter::once(request.certificate.to_vec())
         .chain(issuers)
         .chain(root.map(|(_, (root, _))| root.to_vec()))
         .collect();
-    Ok(Chain {
-        status: ChainStatus::Trusted,
-        certificates,
-    })
+    let status = if platform.refuses(&certificates, request.deadline)? {
+        ChainStatus::Blocked
+    } else {
+        ChainStatus::Trusted
+    };
+    Ok(Chain { status, certificates })
 }
 
-/// Recusa o caminho em que um emissor diz para que serve a chave dele, e não é para emitir. A
-/// biblioteca só olha se ele se diz emissor.
-fn only_issuers(path: &VerifiedPath<'_>) -> Result<(), Error> {
-    let may_issue = path
-        .intermediate_certificates()
-        .all(|issuer| Certificate::read(&issuer.der()).is_ok_and(|issuer| issuer.may_issue()));
-    if may_issue {
-        Ok(())
-    } else {
-        Err(Error::EndEntityUsedAsCa)
+/// Recusa no caminho o que a biblioteca não olha:
+///
+/// - o emissor que diz para que serve a chave dele, e não é para emitir. Ela só vê se ele se diz
+///   emissor;
+/// - o endereço de e-mail escrito só no nome do titular, quando um emissor acima dele tem os
+///   endereços limitados (RFC 5280 §4.2.1.10). Ela só confere os da extensão própria.
+fn is_sound(path: &VerifiedPath<'_>) -> Result<(), Error> {
+    let holder = path.end_entity().der();
+    let mut has_loose_email = read(&holder)?.has_loose_email();
+    // Do emissor do titular para cima.
+    for issuer in path.intermediate_certificates() {
+        let issuer = issuer.der();
+        let issuer = read(&issuer)?;
+        if !issuer.may_issue() {
+            return Err(Error::EndEntityUsedAsCa);
+        }
+        if has_loose_email && issuer.limits_emails() {
+            return Err(Error::NameConstraintViolation);
+        }
+        has_loose_email |= issuer.has_loose_email();
     }
+    Ok(())
+}
+
+fn read<'a>(certificate: &'a CertificateDer<'_>) -> Result<Certificate<'a>, Error> {
+    Certificate::read(certificate).map_err(|_| Error::BadDer)
 }
 
 /// O que a recusa diz. A que não se conhece é defeito, e nunca confiança.

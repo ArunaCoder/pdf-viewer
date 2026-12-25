@@ -90,7 +90,9 @@ export function verifiedNotice({ signatures, incomplete }: VerifiedListing): Not
   const [first] = signatures;
   if (!first) return note("unknown", MAY_HAVE_MORE);
   const levels = signatures.map(({ check }) => check.level);
-  const worst = WORST_FIRST.find((level) => levels.includes(level)) ?? "unknown";
+  // A assinatura que não se leu pode não valer, e "tudo confere" seria demais.
+  const weights: Level[] = incomplete ? [...levels, "caution"] : levels;
+  const worst = WORST_FIRST.find((level) => weights.includes(level)) ?? "unknown";
   if (signatures.length === 1) return note(worst, withMissing(verdictNote(first).text, incomplete));
   const parts = WORST_FIRST.map((level) => {
     const count = levels.filter((other) => other === level).length;
@@ -112,6 +114,7 @@ const VERDICTS: Record<SignatureCheck["verdict"], string> = {
   unconfirmed_signer: "O conteúdo assinado confere, mas não foi possível confirmar quem assinou.",
   out_of_date:
     "O conteúdo assinado confere, mas há um problema com o prazo do certificado de quem assinou.",
+  refused_signer: "Assinatura inválida: o Windows recusa o certificado de quem assinou.",
   altered: "Assinatura inválida: o conteúdo mudou depois de assinado.",
   mismatched:
     "Assinatura inválida: ou o conteúdo mudou depois de assinado, ou ela não foi feita com o certificado que a acompanha.",
@@ -202,7 +205,10 @@ const TRUST: Record<SignerCertificate["trust"], readonly [level: Level, text: st
     "caution",
     "Ele depende de um método ou de uma chave antigos, que já não garantem de quem ele é.",
   ],
-  blocked: ["bad", "O Windows o recusa: ele consta como cancelado."],
+  blocked: [
+    "bad",
+    "O Windows o recusa: ele, ou o de quem o emitiu, consta como cancelado ou não confiável neste computador.",
+  ],
   rejected: ["caution", "Há um defeito no caminho entre ele e quem o emitiu."],
   unchecked: ["unknown", "Não deu para conferir quem o emitiu."],
 };

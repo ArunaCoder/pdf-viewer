@@ -1,9 +1,13 @@
 //! O que só o Windows responde: a conta de cada método, e a cadeia até uma raiz que ele conhece.
 //!
-//! A raiz de teste entra no lugar das que o app traz. Nada se instala no computador que os roda.
+//! A raiz de teste entra no lugar das que o app traz. No computador que os roda nada passa a ser
+//! de confiança: um emissor de teste entra na lista dos recusados, e sai dela no fim.
 
+use std::error::Error;
 use std::io::ErrorKind;
 use std::net::TcpListener;
+use std::path::Path;
+use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -150,6 +154,7 @@ fn the_signer_is_confirmed_only_by_a_sound_chain() -> TestResult {
         ("self-signed.pdf", "Ana Lima", Trust::SelfSigned),
         ("not-for-signing.pdf", "servidor.exemplo", Trust::NotForSigning),
         ("site.pdf", "www.exemplo", Trust::NotForSigning),
+        ("site-any-usage.pdf", "www.exemplo", Trust::NotForSigning),
     ] {
         let check = check_one_by(&sample(name)?, &Windows::default(), TEST_ANCHORS)?;
         let certificate = Some((signer, trust));
@@ -160,12 +165,71 @@ fn the_signer_is_confirmed_only_by_a_sound_chain() -> TestResult {
         );
     }
     // O defeito que o Windows dá para estes depende da versão dele; confiança, em nenhuma.
-    for name in ["issued-by-a-person.pdf", "issued-without-power.pdf", "old-issuer.pdf"] {
+    for name in [
+        "issued-by-a-person.pdf",
+        "issued-without-power.pdf",
+        "email-out-of-limits.pdf",
+        "old-issuer.pdf",
+    ] {
         let check = check_one_by(&sample(name)?, &Windows::default(), TEST_ANCHORS)?;
         let certificate = check.certificate.as_ref().ok_or("o certificado")?;
         assert!(!certificate.trust.is_confirmed(), "{name}");
         assert_eq!(check.verdict, Verdict::UnconfirmedSigner, "{name}");
     }
+    Ok(())
+}
+
+/// Um certificado de `samples/` na lista "Certificados Não Confiáveis" desta pessoa, enquanto
+/// durar.
+struct Refusal {
+    /// O nome do titular, por que ele se acha para o tirar.
+    holder: &'static str,
+}
+
+impl Refusal {
+    fn of(name: &str, holder: &'static str) -> Result<Self, Box<dyn Error>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples").join(name);
+        let added = Command::new("certutil")
+            .args(["-user", "-f", "-addstore", "Disallowed"])
+            .arg(path)
+            .output()?;
+        let refusal = Self { holder };
+        if added.status.success() {
+            Ok(refusal)
+        } else {
+            Err(String::from_utf8_lossy(&added.stdout).into())
+        }
+    }
+}
+
+impl Drop for Refusal {
+    fn drop(&mut self) {
+        let removed = Command::new("certutil")
+            .args(["-user", "-delstore", "Disallowed", self.holder])
+            .output();
+        // O teste já deu a resposta dele, e um emissor de teste recusado não atrapalha ninguém.
+        drop(removed);
+    }
+}
+
+/// O emissor que a pessoa ou a empresa mandou recusar não vale, chegue ele à raiz que chegar.
+#[test]
+fn what_this_computer_refuses_is_not_recognized() -> TestResult {
+    let bytes = sample("refused-issuer.pdf")?;
+    let issuer = sample("refused-issuer.cer")?;
+    let answer = || -> Result<_, Box<dyn Error>> {
+        let check = check_one_by(&bytes, &Windows::default(), TEST_ANCHORS)?;
+        let trust = check.certificate.map(|certificate| certificate.trust);
+        let is_refused = Windows::default().refuses(std::slice::from_ref(&issuer), clock().deadline)?;
+        Ok((check.verdict, trust, is_refused))
+    };
+    assert_eq!(answer()?, (Verdict::Valid, Some(Trust::Recognized), false));
+    {
+        let _refusal = Refusal::of("refused-issuer.cer", "Emissor Recusado")?;
+        assert_eq!(answer()?, (Verdict::RefusedSigner, Some(Trust::Blocked), true));
+        assert!(!Windows::default().refuses(&[sample("root.cer")?], clock().deadline)?);
+    }
+    assert_eq!(answer()?, (Verdict::Valid, Some(Trust::Recognized), false));
     Ok(())
 }
 

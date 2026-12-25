@@ -26,6 +26,14 @@ pub trait Platform: Sync {
     ///
     /// [`Unavailable`] quando ela não foi montada, ou não no prazo.
     fn chain(&self, request: ChainRequest<'_>) -> Result<Chain, Unavailable>;
+
+    /// Se algum de `certificates` está entre os que a pessoa, ou a empresa dela, mandou o sistema
+    /// recusar.
+    ///
+    /// # Errors
+    ///
+    /// [`Unavailable`] quando a lista não foi lida, ou não até `deadline`.
+    fn refuses(&self, certificates: &[Vec<u8>], deadline: Instant) -> Result<bool, Unavailable>;
 }
 
 /// O que uma assinatura assina, na forma em que se tem à mão.

@@ -18,7 +18,7 @@ use crate::chain::to_anchors;
 use crate::cms;
 use crate::der::{BIT_STRING, Reader, SEQUENCE};
 use crate::platform::{ChainRequest, ChainStatus, Message, Platform, Unavailable};
-use crate::{Content, Period, Trust, Verdict};
+use crate::{Content, Level, Period, Trust, Verdict};
 
 const EMAIL: &str = "1.3.6.1.5.5.7.3.4";
 const CLIENT: &str = "1.3.6.1.5.5.7.3.2";
@@ -140,6 +140,8 @@ fn the_issuer_unknown_to_windows_may_be_one_of_ours() -> TestResult {
         ("cades-rsa.pdf", "Ana Lima", &[EMAIL, CLIENT]),
         ("no-attributes.pdf", "Ana Lima", &[EMAIL, CLIENT]),
         ("client-only.pdf", "Elisa Prado", &[CLIENT]),
+        // O limite do emissor é de endereços de e-mail, e o certificado não traz nenhum.
+        ("issuer-with-limits.pdf", "Rui Lobo", &[EMAIL, CLIENT]),
     ] {
         let book = unaware()?;
         let check = check_one_by(&sample(name)?, &book, TEST_ANCHORS)?;
@@ -241,6 +243,8 @@ fn only_a_sound_chain_reaches_our_roots() -> TestResult {
         ("self-signed.pdf", "Ana Lima", Trust::SelfSigned),
         ("not-for-signing.pdf", "servidor.exemplo", Trust::NotForSigning),
         ("site.pdf", "www.exemplo", Trust::NotForSigning),
+        ("site-any-usage.pdf", "www.exemplo", Trust::NotForSigning),
+        ("email-out-of-limits.pdf", "Lia Matos", Trust::Rejected),
         ("issued-by-a-person.pdf", "Falso Emitido", Trust::Rejected),
         ("issued-without-power.pdf", "Ivo Sales", Trust::Rejected),
         // Um elo assinado com um método que já não prova nada.
@@ -252,6 +256,29 @@ fn only_a_sound_chain_reaches_our_roots() -> TestResult {
         let certificate = check.certificate.ok_or("o certificado")?;
         assert_eq!(certificate.authority, None, "{name}");
     }
+    Ok(())
+}
+
+/// O que a pessoa ou a empresa mandou o Windows recusar não volta pelas raízes do app, esteja onde
+/// estiver na cadeia. Sem saber se é o caso, não se confirma ninguém.
+#[test]
+fn what_windows_was_told_to_refuse_is_not_recognized() -> TestResult {
+    let bytes = sample("pkcs7-rsa.pdf")?;
+    let mut book = unaware()?;
+    // Pergunta-se pela cadeia toda: quem assinou, o emissor e a raiz.
+    book.refusal = |certificates| Ok(certificates.len() == 3 && certificates.contains(&TEST_ROOT.to_vec()));
+    let check = check_one_by(&bytes, &book, TEST_ANCHORS)?;
+    let blocked = Some(("Ana Lima", Trust::Blocked));
+    assert_eq!(summary(&check), (Verdict::RefusedSigner, Content::Intact, blocked));
+    assert_eq!(check.verdict.level(), Level::Bad);
+
+    book.refusal = |_| Err(Unavailable::Failed("the list is gone".to_owned()));
+    let check = check_one_by(&bytes, &book, TEST_ANCHORS)?;
+    let unchecked = Some(("Ana Lima", Trust::Unchecked));
+    assert_eq!(
+        summary(&check),
+        (Verdict::UnconfirmedSigner, Content::Intact, unchecked)
+    );
     Ok(())
 }
 

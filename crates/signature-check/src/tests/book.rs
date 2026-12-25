@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use crate::algorithm::{Digest, Scheme};
 use crate::certificate::Certificate;
@@ -26,6 +27,8 @@ pub struct Book {
     pub has_signer: bool,
     /// A resposta pronta.
     pub told: Option<Told>,
+    /// O que se responde de quem se mandou recusar.
+    pub refusal: fn(&[Vec<u8>]) -> Result<bool, Unavailable>,
     /// Quantas contas se fazem antes de o sistema deixar de responder.
     pub patience: usize,
     /// O que se perguntou da cadeia: o uso e o dia.
@@ -47,6 +50,7 @@ impl Book {
             root: super::sample("root.cer")?,
             has_signer: true,
             told: None,
+            refusal: |_| Ok(false),
             patience: usize::MAX,
             asked: Mutex::default(),
             schemes: Mutex::default(),
@@ -151,6 +155,10 @@ impl Platform for Book {
             status: defect.unwrap_or_else(|| (self.status)(usage)),
             certificates: signer.into_iter().chain(links).collect(),
         })
+    }
+
+    fn refuses(&self, certificates: &[Vec<u8>], _: Instant) -> Result<bool, Unavailable> {
+        (self.refusal)(certificates)
     }
 }
 
