@@ -49,7 +49,8 @@ import { receiveSettings } from "./settings";
 import { showSettings } from "./settings-dialog";
 import { comboOf } from "./shortcuts";
 import { showShortcuts } from "./shortcuts-dialog";
-import { type TabActions, tabEntries, tabListEntries } from "./tab-menus";
+import { SplitScreen } from "./split-screen";
+import { type TabActions, type TabSet, tabEntries, tabListEntries } from "./tab-menus";
 import { cycleIndex, indexAfterClose, insertionIndex, moveItem, restoredOrder } from "./tab-order";
 import { TabStrip } from "./tab-strip";
 import type { Term } from "./text-search";
@@ -71,7 +72,6 @@ const APP_NAME = "Violeta PDF";
 
 export class App {
   private readonly views: DocumentView[] = [];
-  private active: DocumentView | null = null;
   private readonly tabActions: TabActions = {
     activate: (view) => this.activate(view),
     close: (view) => void this.close(view),
@@ -80,13 +80,22 @@ export class App {
     reopen: () => this.reopenTab(),
     reload: (view) => void this.reloads.reload(view),
     showInFolder: (view) => void this.showInFolder(view),
+    openBeside: (view) => this.split.open(view),
+    splitEntries: () => this.split.entries(),
   };
   private readonly tabs = new TabStrip({
     ...this.tabActions,
-    list: (anchor) =>
-      showMenu(anchor, tabListEntries({ views: this.views, active: this.active }, this.tabActions)),
+    list: (anchor) => showMenu(anchor, tabListEntries(this.tabSet, this.tabActions)),
   });
   private readonly stage = el("main", { class: "stage" });
+  private readonly split = new SplitScreen(this.stage, {
+    views: () => this.views,
+    recent: () => this.loaded.recent,
+    activate: (view, focus) => this.activate(view, focus),
+    changed: () => this.arranged(),
+    alone: () => this.screen.active,
+    leaveFullScreen: () => this.screen.leave(),
+  });
   private readonly home = new Home({
     pick: () => void this.pick(),
     joinFiles: () => this.actions.joinFiles(),
@@ -97,7 +106,7 @@ export class App {
   });
   private readonly loaded = new LoadedTabs<DocumentView>(() => this.views);
   private readonly reloads = new FileReload({
-    shown: () => (this.active ? [this.active] : []),
+    shown: () => this.split.shown,
     includes: (view) => this.views.includes(view),
     prepare: (info) => {
       this.countDelivery(info);
@@ -136,6 +145,7 @@ export class App {
     extractPages: () => void this.active?.extractPages(),
     joinFiles: () => void this.joinFiles(),
     present: () => this.screen.present(),
+    splitEntries: () => this.split.entries(),
   };
   private readonly closer = new WindowCloser<DocumentView>(
     () => this.views,
@@ -158,10 +168,20 @@ export class App {
   private readonly screen = new FullScreen(this.shell, {
     views: () => this.views,
     active: () => this.active,
+    turned: () => this.split.render(),
   });
 
   constructor(private readonly mount: HTMLElement) {
     this.toolbar = new Toolbar(this.actions);
+  }
+
+  /** O documento em uso. */
+  private get active(): DocumentView | null {
+    return this.split.active;
+  }
+
+  private get tabSet(): TabSet {
+    return { views: this.views, active: this.split.active, beside: this.split.beside };
   }
 
   async start(): Promise<void> {
@@ -199,6 +219,7 @@ export class App {
       ]),
       this.toolbar.root,
       this.stage,
+      this.split.spoken,
       ...this.screen.nodes,
     );
     this.mount.append(this.shell, this.dropOverlay);
@@ -376,26 +397,38 @@ export class App {
       close: (closing) => void this.close(closing),
       activate: (chosen) => this.activate(chosen),
       reload: (changed) => void this.reloads.reload(changed),
+      scrolled: (scrolled, settling) => this.split.scrolled(scrolled, settling),
+      appeared: (shown) => this.split.appeared(shown),
     });
     this.screen.adopt(view);
     this.stage.append(view.root);
     return view;
   }
 
-  /** Põe a aba à frente. Sem `focus`, o teclado continua onde está. */
+  /** Põe a aba em uso, na tela. Sem `focus`, o teclado continua onde está. */
   private activate(view: DocumentView | null, focus = true): void {
-    this.active = view;
-    for (const v of this.views) v.setShown(v === view);
+    this.split.use(view);
+    this.split.render();
     this.toolbar.bind(view);
     this.screen.activated(view);
     if (focus) view?.focus();
     void this.refresh();
-    if (view) void this.show(view);
+    void this.loadShown();
   }
 
-  private async show(view: DocumentView): Promise<void> {
-    this.loaded.show(view);
-    await view.load();
+  /** Mudou quem está na tela, e não quem está em uso. */
+  private arranged(): void {
+    this.split.render();
+    void this.refresh();
+    void this.loadShown();
+  }
+
+  private async loadShown(): Promise<void> {
+    const { active, beside } = this.split;
+    // A em uso por último: é ela a mais recente.
+    const shown = [beside, active].filter((view) => view !== null);
+    for (const view of shown) this.loaded.show(view);
+    await Promise.all(shown.map((view) => view.load()));
     this.restOthers();
     void this.reloads.check();
   }
@@ -429,8 +462,9 @@ export class App {
     const focused = document.activeElement;
     const inside = old.root.contains(focused) || focused === document.body;
     void this.release(old, null);
-    if (this.active === old) this.activate(next, inside);
-    else void this.refresh();
+    this.split.replace(old, next);
+    if (this.active === next) this.activate(next, inside);
+    else this.arranged();
     void old.destroy();
   }
 
@@ -451,19 +485,22 @@ export class App {
   /** Fecha a aba; `false` se a pessoa preferiu mantê-la, com o que há nela por salvar. */
   private async close(view: DocumentView): Promise<boolean> {
     if (!this.views.includes(view)) return true;
+    // De fora da tela dividida, a aba ocupa um lado dela só enquanto se pergunta.
+    const guest = this.split.beside !== null && !this.split.includes(view);
+    const { active: displaced } = this;
     // A pergunta é sobre o que está na tela.
     if (view.state.modified && view !== this.active) this.activate(view);
     if (!(await view.saver.confirmClose())) return false;
     const index = this.views.indexOf(view);
     if (index < 0) return true;
+    if (guest && displaced && this.active === view) this.activate(displaced);
     this.views.splice(index, 1);
     const released = this.release(view, { place: index, view: view.currentReading() });
-    if (this.active === view) {
-      const next = indexAfterClose(index, this.views.length + 1);
-      this.activate(next === null ? null : (this.views[next] ?? null));
-    } else {
-      void this.refresh();
-    }
+    const next = indexAfterClose(index, this.views.length + 1);
+    const inUse = this.active === view;
+    this.split.close(view, next === null ? null : (this.views[next] ?? null));
+    if (inUse) this.activate(this.active);
+    else this.arranged();
     await view.destroy();
     await released;
     return true;
@@ -486,7 +523,7 @@ export class App {
   private tabEntries(id: number): MenuEntry[] {
     const view = this.views.find((open) => open.info.id === id);
     if (!view) return [];
-    return tabEntries(view, { views: this.views, active: this.active }, this.tabActions);
+    return tabEntries(view, this.tabSet, this.tabActions);
   }
 
   /** Leva a aba à posição `index`, ou à ponta mais perto dela. */
@@ -580,7 +617,7 @@ export class App {
     this.toolbar.root.hidden = empty;
     // Sem documento, os recentes estão na tela.
     this.recentButton.hidden = empty;
-    this.tabs.sync(this.views, this.active);
+    this.tabs.sync(this.views, this.active, this.split.beside);
     this.renderTitle();
     rememberTabs({
       order: this.views.map((view) => view.info.id),
@@ -656,6 +693,8 @@ export class App {
       fitWidth: (view) => view.setScale("page-width"),
       rotateRight: (view) => view.rotate(90),
       rotateLeft: (view) => view.rotate(-90),
+      split: () => this.split.toggle(),
+      scrollTogether: () => this.split.toggleLink(),
       sidebar: (view) => view.setSidebar(!view.state.sidebarShown),
       attachments: (view) => view.setDrawer(!view.state.drawerOpen),
       copyRegion: (view) => void view.copyRegion(),

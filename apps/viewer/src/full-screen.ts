@@ -16,6 +16,8 @@ import { button, commandEntry, hasLayer, type MenuEntry, toast } from "./ui";
 export interface ScreenHost {
   views(): readonly DocumentView[];
   active(): DocumentView | null;
+  /** A tela ficou cheia, e é de um documento só, ou deixou de estar. */
+  turned(): void;
 }
 
 type Mode = "full" | "presentation" | "window";
@@ -235,6 +237,7 @@ export class FullScreen {
     this.button.classList.toggle("active", active);
     this.button.ariaPressed = String(active);
     this.button.replaceChildren(icon(active ? "minimize" : "maximize"));
+    this.host.turned();
     for (const view of this.host.views()) view.setImmersive(active);
     if (before === "presentation") this.presented?.setPresenting(false);
     this.presented = presenting ? this.host.active() : null;

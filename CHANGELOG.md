@@ -27,6 +27,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - O sumário marca a seção em leitura, abre e fecha todos os níveis de uma vez e se percorre pelo teclado. A barra lateral muda de largura e a lembra.
 - Tela cheia de verdade, com `F11`: só o documento. A barra volta com o mouse no alto da tela ou pelo teclado, a página e o zoom aparecem por um instante quando mudam, e o `Esc` sai.
 - Apresentação, com `Ctrl+L`: uma página por vez no fundo preto, que passa com o clique, as setas ou o espaço.
+- Tela dividida, com `Ctrl+Shift+D` ou "Abrir ao lado", no menu da aba: dois documentos à vista, para comparar, cada um com a página, o zoom e os painéis dele. Com "Rolar juntos", um acompanha o outro.
 - A mão, que arrasta a página; o zoom por área; e o zoom digitado na barra.
 - Copiar uma região da página como imagem, com as anotações, e exportar o texto do documento para um arquivo.
 - Links mostram para onde levam antes de abrir.

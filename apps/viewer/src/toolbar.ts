@@ -28,6 +28,8 @@ export interface ToolbarActions {
   joinFiles(): void;
   /** Mostra o documento uma página por vez, na tela inteira. */
   present(): void;
+  /** Os itens da divisão da tela. */
+  splitEntries(): MenuEntry[];
 }
 
 /** O que a barra usa da aba: o estado e os gestos, não quem os executa. */
@@ -874,6 +876,8 @@ export class Toolbar {
         disabled,
         run: () => void view.exportText(),
       }),
+      { separator: true },
+      ...this.actions.splitEntries(),
       { separator: true },
       commandEntry("bookmark", {
         icon: "bookmark",

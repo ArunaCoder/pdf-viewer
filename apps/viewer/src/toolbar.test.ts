@@ -100,6 +100,7 @@ const ACTIONS: ToolbarActions = {
   extractPages: vi.fn(),
   joinFiles: vi.fn(),
   present: vi.fn(),
+  splitEntries: () => [],
 };
 
 function mount(view: ToolbarView, actions: ToolbarActions = ACTIONS) {

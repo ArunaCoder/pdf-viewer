@@ -41,6 +41,7 @@ import {
 } from "./ipc";
 import { attachmentLinks, linkService, UNFOLLOWED } from "./link-service";
 import { linkText } from "./link-text";
+import type { ScrollPane } from "./linked-scroll";
 import { MarkSpotlight } from "./mark-spotlight";
 import { linkEventBus, Navigation } from "./navigation";
 import { NightPhotos } from "./night-photos";
@@ -68,6 +69,7 @@ import { showProperties } from "./properties";
 import { ReadingMemory } from "./reading-memory";
 import { copyRegion } from "./region-copy";
 import { DocumentSaver, type SignedState } from "./saving";
+import { ScrollPlace } from "./scroll-place";
 import { selectionEdge } from "./select-all";
 import { settings } from "./settings";
 import { Sidebar, type SidebarHost } from "./sidebar";
@@ -134,10 +136,20 @@ export interface DocumentHost {
   activate(view: DocumentView): void;
   /** Mostra o arquivo como ele está agora no disco. */
   reload(view: DocumentView): void;
+  /** O documento rolou; com `settling`, foi ele se acomodando, e não a pessoa. */
+  scrolled(view: DocumentView, settling: boolean): void;
+  /** O documento apareceu na tela, no ponto em que estava. */
+  appeared(view: DocumentView): void;
 }
+
+/** Em uso, ao lado do que está em uso, ou fora da tela. */
+export type Place = "active" | "beside" | "hidden";
 
 /** Até esta largura da aba, em pixels, a barra lateral e a gaveta não cabem juntas. */
 const ONE_PANEL = 1100;
+
+/** Abaixo desta, o painel aberto cobre um pedaço da página: ao lado dele, ela não se leria. */
+const PANELS_OVER = 800;
 
 export class DocumentView {
   readonly root: HTMLElement;
@@ -208,8 +220,11 @@ export class DocumentView {
   private readonly foreground = new Foreground();
   private readonly hand: HandTool;
   private readonly presented: PresentedPages;
-  /** Como os painéis voltam a ficar depois da tela cheia, que os tira da frente. */
+  /** Como os painéis voltam a ficar depois da tela cheia e da dividida, que os tiram da frente. */
   private readonly aside = new PanelsAside();
+  private place: Place = "hidden";
+  /** Onde a rolagem está, para quem a leva junto com a de outro documento. */
+  readonly scroll: ScrollPane;
   /** A área que a pessoa está marcando na página, enquanto a marca. */
   private picking: AbortController | null = null;
   /** A aba é estreita demais para a barra lateral e a gaveta ao mesmo tempo. */
@@ -380,9 +395,10 @@ export class DocumentView {
       this.viewer,
       () => this.state.scaleValue,
       () => this.annotator.isBusy,
-      (visible) => (visible ? this.memory.resume() : this.leftScreen()),
+      (visible) => (visible ? this.reachedScreen() : this.leftScreen()),
       () => this.viewChanged(),
     );
+    this.scroll = new ScrollPlace(this.container, this.viewer);
     this.gestures = new Gestures(this.container, this.viewer);
     this.hand = new HandTool(this.container, this.lifetime.signal);
     this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
@@ -770,6 +786,11 @@ export class DocumentView {
     void documentShown(this.info.id).catch(() => undefined);
   }
 
+  private reachedScreen(): void {
+    this.memory.resume();
+    this.host.appeared(this);
+  }
+
   /** A aba saiu da tela. O documento já lido não trava mais nada, mesmo sem ter sido desenhado. */
   private leftScreen(): void {
     if (this.state.loaded) this.announce();
@@ -810,7 +831,10 @@ export class DocumentView {
       this.memory.resume();
     });
     // Rolagem, zoom e giro.
-    bus.on("updateviewarea", () => this.memory.changed());
+    bus.on("updateviewarea", () => {
+      this.memory.changed();
+      this.host.scrolled(this, this.fit.adjusting || this.memory.arriving);
+    });
     bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => {
       this.state.page = pageNumber;
       this.state.pageLabel = labelOf(this.pageLabels, pageNumber);
@@ -924,12 +948,17 @@ export class DocumentView {
     }
   }
 
-  /** A aba veio para a frente ou saiu dela. */
-  setShown(shown: boolean): void {
-    this.root.classList.toggle("active", shown);
-    this.annotator.setActive(shown);
-    this.foreground.set(shown);
-    if (shown) this.search.resume();
+  /** A aba veio para a tela, saiu dela, ou passou o uso à do lado. */
+  setPlace(place: Place): void {
+    if (place === this.place) return;
+    this.place = place;
+    const active = place === "active";
+    this.root.classList.toggle("active", active);
+    this.root.classList.toggle("beside", place === "beside");
+    if (!active) this.picking?.abort();
+    this.annotator.setActive(active);
+    this.foreground.set(place !== "hidden");
+    if (place !== "hidden") this.search.resume();
   }
 
   // ── Comandos da barra ─────────────────────────────────────────────────────
@@ -1179,9 +1208,15 @@ export class DocumentView {
     this.setAside("immersive", on);
   }
 
+  /** A aba é uma das duas da tela dividida, ou deixou de ser. */
+  setDivided(on: boolean): void {
+    this.root.classList.toggle("divided", on);
+    this.setAside("divided", on);
+  }
+
   /**
-   * Na tela cheia os painéis saem da frente, e depois dela voltam como estavam — a menos que a
-   * pessoa os tenha aberto ou fechado durante: aí ficam como ela deixou.
+   * Na tela cheia e na dividida os painéis saem da frente, e depois voltam como estavam — a menos
+   * que a pessoa os tenha aberto ou fechado durante: aí ficam como ela deixou.
    */
   private setAside(occasion: Occasion, on: boolean): void {
     if (on === this.aside.during(occasion)) return;
@@ -1246,9 +1281,11 @@ export class DocumentView {
     this.applyLayout();
   }
 
-  /** Acompanha a largura da aba. */
+  /** Acompanha a largura da aba, que com a tela dividida é só uma parte da janela. */
   private fitPanels(): void {
     const width = this.root.clientWidth || window.innerWidth;
+    this.root.style.setProperty("--pane-w", `${width}px`);
+    this.root.classList.toggle("panels-over", width < PANELS_OVER);
     const onePanel = width <= ONE_PANEL;
     if (onePanel === this.onePanel) return;
     this.onePanel = onePanel;

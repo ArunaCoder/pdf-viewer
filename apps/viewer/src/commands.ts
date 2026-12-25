@@ -84,6 +84,8 @@ export const COMMANDS = {
   rotateRight: { label: "Girar à direita", scope: "document", keys: ["ctrl+r"] },
   rotateLeft: { label: "Girar à esquerda", scope: "document", keys: ["ctrl+shift+r"] },
 
+  split: { label: "Dividir a tela", scope: "document", keys: ["ctrl+shift+d"] },
+  scrollTogether: { label: "Rolar juntos", scope: "document", keys: ["ctrl+shift+l"] },
   sidebar: { label: "Painel lateral", scope: "document", keys: ["f4"] },
   attachments: { label: "Anexos do documento", scope: "document", keys: ["ctrl+shift+a"] },
   nextArea: { label: "Próxima área da janela", scope: "app", keys: ["f6"] },

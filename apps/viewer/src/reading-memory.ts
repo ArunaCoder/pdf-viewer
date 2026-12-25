@@ -76,6 +76,11 @@ export class ReadingMemory {
     this.changed();
   }
 
+  /** O documento ainda vai ao ponto em que a leitura parou. */
+  get arriving(): boolean {
+    return this.target !== null;
+  }
+
   /** Algo na aba mudou. */
   changed(): void {
     window.clearTimeout(this.timer);

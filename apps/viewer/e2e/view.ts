@@ -52,10 +52,10 @@ export async function expectFittedWidth(app: ViewerApp, page = 1): Promise<void>
   await expect.poll(() => widthMismatch(app, page), "a página acompanha a área").toBeLessThan(2);
 }
 
-/** Espera a rolagem e o zoom assentarem. */
-export async function settle(app: ViewerApp): Promise<void> {
+/** Espera a rolagem e o zoom assentarem, na aba ativa ou em `within`. */
+export async function settle(app: ViewerApp, within = area(app)): Promise<void> {
   const read = (): Promise<string> =>
-    area(app).evaluate(
+    within.evaluate(
       (element) => `${element.scrollLeft} ${element.scrollTop} ${element.scrollHeight}`,
     );
   let before = "";
@@ -69,9 +69,13 @@ export async function settle(app: ViewerApp): Promise<void> {
     .toBe(true);
 }
 
-/** A página que ocupa o alto da área de leitura e a fração dela que já passou. */
-export async function readingPoint(app: ViewerApp): Promise<{ page: number; down: number }> {
-  return area(app).evaluate((element) => {
+/** A página que ocupa o alto da área de leitura, a da aba ativa ou `within`, e a fração dela que
+ * já passou. */
+export async function readingPoint(
+  app: ViewerApp,
+  within = area(app),
+): Promise<{ page: number; down: number }> {
+  return within.evaluate((element) => {
     const top = element.getBoundingClientRect().top;
     for (const page of element.querySelectorAll<HTMLElement>(".page")) {
       const box = page.getBoundingClientRect();

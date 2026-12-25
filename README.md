@@ -6,6 +6,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 
 - **Leitura completa**: rolagem contínua, horizontal, em grade ou página a página; páginas lado a lado; zoom digitado, por área, pela roda com `Ctrl` ou ajustado à largura e à página; rotação; a mão, que arrasta a página; seleção e cópia de texto; links internos.
 - **Tela cheia**, só com o documento: a barra volta com o mouse no alto da tela ou pelo teclado. **Apresentação**, uma página por vez no fundo preto. Só a pessoa liga as duas, nunca o PDF.
+- **Tela dividida**: dois documentos abertos lado a lado, para comparar, ou um em cima do outro na janela estreita, com o espaço de cada um à escolha. A barra, os atalhos e a busca são do que está em uso, marcado na tela: o último em que se clicou ou se pôs o foco. Os dois podem **rolar juntos**, guardando a diferença que havia entre eles.
 - **Levar o conteúdo**: qualquer região da página vai como imagem para a área de transferência, com as anotações, e o texto do documento inteiro, para um arquivo `.txt`. Se o autor pediu que o conteúdo não seja copiado, o app diz.
 - **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) em árvore que marca a seção em leitura, campo de página, voltar e avançar. A barra lateral muda de largura, pelo mouse e pelo teclado, e a lembra.
 - **Anotações**: realçar, escrever, desenhar e inserir imagem, com cor e espessura, comentário, desfazer e refazer; vão para o PDF e qualquer leitor as mostra. O documento cujo autor não permite anotar continua como está, com o motivo.
@@ -55,9 +56,11 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 | Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior (também na prévia do anexo achado pela busca) |
 | Zoom | `Ctrl +` aumentar · `Ctrl −` diminuir · `Ctrl+0` página inteira · `Ctrl+1` tamanho real · `Ctrl+2` ajustar à largura |
 | Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
-| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+L` apresentação · `Ctrl+,` configurações · `F1` lista de atalhos |
+| Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `Ctrl+Shift+D` dividir a tela, ou desfazer a divisão · `Ctrl+Shift+L` rolar juntos os dois documentos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+L` apresentação · `Ctrl+,` configurações · `F1` lista de atalhos |
 
 O `Esc` desfaz uma coisa por vez: fecha o menu ou o diálogo, larga a ferramenta em uso, encerra a busca e, por último, sai da apresentação ou da tela cheia. Na apresentação, clique, setas, `Espaço`, `PageDown` e `Enter` passam a página, e `PageUp` e `Backspace` voltam.
+
+Na tela dividida, o `F6` passa de um documento ao outro. Na divisória entre eles, que o `Tab` alcança, as setas mudam o espaço de cada um, `Home` e `End` vão ao mínimo e `Enter`, ou dois cliques, iguala os dois.
 
 Nas listas da barra lateral — miniaturas, sumário, ocorrências da busca e comentários —, as setas, `PageUp`, `PageDown`, `Home` e `End` andam pelos itens e `Enter` vai ao escolhido. Nas miniaturas, `Ctrl` e `Shift` com o clique, `Shift` com as setas, `Ctrl+Espaço` e `Ctrl+A` selecionam páginas para extrair. No sumário, `→` abre um nível, `←` o fecha, e digitar o começo do título o acha. No campo de busca, `↓` desce para a lista. Na lista de anexos, `←` e `→` passam pelos botões da linha, `Shift+Espaço` marca o anexo, `Ctrl+A` marca todos os que aparecem, e digitar o começo do nome o acha.
 

@@ -19,6 +19,7 @@ export class ViewportFit {
   private readonly observer: ResizeObserver;
   private timer = 0;
   private hidden = true;
+  private changing = false;
 
   /**
    * `scaleValue` é o zoom escolhido na aba, aplicado ou à espera de ela aparecer. `busy` diz se
@@ -50,6 +51,12 @@ export class ViewportFit {
     if (isFit(value)) this.center();
   }
 
+  /** A área mudou de tamanho, e o documento ainda se acomoda nela: o que ele rola agora não é a
+   * pessoa rolando. */
+  get adjusting(): boolean {
+    return this.changing;
+  }
+
   /** Se a página já vai de um lado ao outro da área, seja qual for o zoom que a deixou assim. */
   get fillsWidth(): boolean {
     const { spreadMode, currentPageNumber } = this.viewer;
@@ -76,6 +83,7 @@ export class ViewportFit {
   }
 
   private refitSoon(): void {
+    this.changing = true;
     this.timer ||= window.setTimeout(() => {
       this.timer = 0;
       this.refit();
@@ -83,15 +91,20 @@ export class ViewportFit {
   }
 
   private refit(): void {
-    if (this.container.clientWidth === 0 || this.viewer.pagesCount === 0) return;
+    if (this.container.clientWidth === 0 || this.viewer.pagesCount === 0) {
+      this.changing = false;
+      return;
+    }
     if (this.busy()) {
       this.refitSoon();
       return;
     }
+    this.changing = true;
     const value = this.scaleValue();
     if (isFit(value) || this.viewer.currentScaleValue !== value) this.apply();
     // Com zoom fixo nada muda de tamanho, mas podem ter entrado páginas na área visível.
     this.viewer.update();
+    this.changing = false;
     this.refitted();
   }
 
