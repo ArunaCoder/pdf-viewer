@@ -1185,7 +1185,7 @@ export class DocumentView {
   }
 
   /** O número que o documento dá à página ou, na falta dele, o da posição. */
-  private pageName(page: number): string {
+  pageName(page: number): string {
     return labelOf(this.pageLabels, page) ?? String(page);
   }
 

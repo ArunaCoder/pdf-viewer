@@ -10,6 +10,7 @@ import type { AnnotationTarget } from "./annotation-target";
 import { COMMANDS } from "./commands";
 import type { DocumentView } from "./document-view";
 import { isInternalLink } from "./page-link";
+import { quotation, quotedPages } from "./quotation";
 import { commandEntry, type MenuEntry, type MenuPoint, showMenu, toast } from "./ui";
 
 /** O que o menu pede à casca. */
@@ -66,7 +67,13 @@ function menuFor(target: Element, pointer: MenuPoint | null, host: ContextHost):
   }
   const inPages = view?.state.loaded && target.closest(".viewer-container");
   if (selected !== "") {
-    const more = inPages ? [...searchEntries(selected, host), ...highlightEntries(view)] : [];
+    const more = inPages
+      ? [
+          ...quoteEntries(selected, view),
+          ...searchEntries(selected, host),
+          ...highlightEntries(view),
+        ]
+      : [];
     return { name: "Opções do trecho selecionado", entries: [copyEntry(true), ...more] };
   }
   if (!inPages) return { name: "", entries: [] };
@@ -95,6 +102,21 @@ function copyEntry(enabled: boolean): MenuEntry {
     disabled: !enabled,
     run: () => runEditing("copy"),
   };
+}
+
+/** O trecho com o arquivo e a página, para colar num parecer ou numa mensagem. */
+function quoteEntries(selected: string, view: DocumentView): MenuEntry[] {
+  const range = document.getSelection()?.getRangeAt(0);
+  const pages = range ? quotedPages(range, view.root) : [];
+  if (pages.length === 0) return [];
+  const names = pages.map((page) => view.pageName(page));
+  const text = quotation(selected, view.info.name, names);
+  return [
+    {
+      label: "Copiar com referência",
+      run: () => void copyText(text, "Trecho copiado com a referência."),
+    },
+  ];
 }
 
 function searchEntries(selected: string, host: ContextHost): MenuEntry[] {

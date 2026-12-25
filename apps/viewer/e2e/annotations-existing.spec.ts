@@ -207,7 +207,7 @@ test("documento cujo autor não deixa anotar: explica e não oferece", async ({ 
 
   await selectBetween(app, TITLE, TITLE);
   await pageAt(app, 1).click({ button: "right", position: await titlePoint(app) });
-  await expect(app.page.getByRole("menuitem", { name: "Copiar" })).toBeVisible();
+  await expect(app.page.getByRole("menuitem", { name: "Copiar", exact: true })).toBeVisible();
   await expect(app.page.getByRole("menuitem", { name: "Amarelo" })).toHaveCount(0);
   await app.page.keyboard.press("Escape");
   await app.page.keyboard.press("Control+h");
