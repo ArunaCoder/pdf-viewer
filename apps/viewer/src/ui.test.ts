@@ -34,8 +34,8 @@ describe("menu", () => {
     const anchor = document.createElement("button");
     document.body.replaceChildren(anchor);
     const entries: MenuEntry[] = [{ label: "Copiar", run }];
-    showMenu(anchor, entries, { x: 10, y: 10 });
-    showMenu(anchor, entries, { x: 40, y: 40 });
+    showMenu(anchor, entries, { x: 10, y: 10, name: "Opções da página" });
+    showMenu(anchor, entries, { x: 40, y: 40, name: "Opções da página" });
     expect(document.querySelectorAll(".menu")).toHaveLength(1);
     anchor.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(document.querySelectorAll(".menu"), "o clique em quem tinha o foco fecha").toHaveLength(
@@ -51,7 +51,8 @@ describe("menu", () => {
     const act = (): void => {
       focused = document.activeElement;
     };
-    showMenu(field, [{ label: "Colar", run: act }], { x: 10, y: 10 });
+    const at = { x: 10, y: 10, name: "Opções do campo" };
+    showMenu(field, [{ label: "Colar", run: act }], at);
     document
       .querySelector(".menu-item")
       ?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));

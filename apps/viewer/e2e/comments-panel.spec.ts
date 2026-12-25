@@ -98,7 +98,7 @@ test("a lista mostra tipo, autor, data, trecho, texto e respostas, na ordem de l
 }) => {
   await app.launch({ documents: [reviewed(REVIEW)] });
   await openComments(app);
-  await expect(status(app)).toHaveText("3 anotações");
+  await expect(status(app)).toHaveText("3 comentários");
   await expect(panel(app).getByRole("heading")).toHaveText(["Página 2", "Página 9"]);
   await expect(items(app).locator(".comment-name")).toHaveText(["Realce", "Nota", "Forma"]);
   const highlight = panel(app).locator(".comment-row").first();
@@ -200,11 +200,11 @@ test("o filtro acha pelo texto, pelo trecho e pela resposta, sem acento, e por t
   for (const query of ["uniao", "OPERACAO", "conferido em"]) {
     await filterField(app).fill(query);
     await expect(items(app).locator(".comment-name")).toHaveText(["Realce"]);
-    await expect(status(app)).toHaveText("1 de 3 anotações");
+    await expect(status(app)).toHaveText("1 de 3 comentários");
   }
   await filterField(app).fill("não existe");
-  await expect(panel(app)).toContainText("Nenhuma anotação com este filtro.");
-  await panel(app).getByRole("button", { name: "Limpar o filtro" }).click();
+  await expect(panel(app)).toContainText("Nenhum comentário com este filtro.");
+  await panel(app).getByRole("button", { name: "Limpar filtro" }).click();
   await expect(filterField(app)).toBeFocused();
   await expect(items(app)).toHaveCount(3);
 
@@ -230,7 +230,7 @@ test("o que se anota agora entra na lista, sai ao desfazer e volta ao refazer", 
   await expect(items(app)).toHaveCount(1);
   await expect(items(app)).toContainText("Dora");
   await expect(panel(app).locator(".comment-quote")).toHaveText("Parecer, página 1");
-  await expect(status(app)).toHaveText("1 anotação");
+  await expect(status(app)).toHaveText("1 comentário");
 
   // Um comentário posto pelo menu aparece no mesmo item.
   await pageAt(app, 1).click({ button: "right", position: await titlePoint(app) });
@@ -268,7 +268,7 @@ test("a anotação do arquivo que se apaga ou muda acompanha, com as outras no l
   await expect(items(app).first().locator(".comment-text")).toHaveText("Já conferido");
   await expect(items(app).first(), "autor e trecho continuam os do arquivo").toContainText("Ana");
   await expect(panel(app).locator(".comment-quote").first()).toHaveText("operação de crédito");
-  await expect(status(app)).toHaveText("3 anotações");
+  await expect(status(app)).toHaveText("3 comentários");
 
   await pageAt(app, 2).click({ button: "right", position: point });
   await app.page.getByRole("menuitem", { name: "Apagar" }).click();
@@ -310,7 +310,7 @@ test("num documento com centenas de comentários, eles entram por partes", async
   }));
   await app.launch({ documents: [reviewed({ 1: many })] });
   await openComments(app);
-  await expect(status(app)).toHaveText("450 anotações");
+  await expect(status(app)).toHaveText("450 comentários");
   await expect(items(app)).toHaveCount(200);
   const more = panel(app).getByRole("button", { name: "Mostrar mais" });
   await more.click();

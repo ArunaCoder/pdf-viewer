@@ -33,6 +33,13 @@
   grid-template-columns: var(--sidebar-fit) 1fr var(--drawer-w);
 }
 
+/* Do documento que não abriu não há miniatura nem sumário, e a mensagem fica com o meio. */
+.workspace:has(.load-error) {
+  --sidebar-fit: 0px;
+
+  transition: none;
+}
+
 /* `clip`, e não `hidden`: o foco posto num painel que ainda desliza rolaria a coluna para mostrar
  * o que ela corta, e o conteúdo andaria para o lado até o fim do movimento. Como quem corta assim
  * não rola, a altura também precisa do mínimo zero, ou a coluna cresceria com a lista. */
@@ -274,6 +281,7 @@
   margin: 0;
   color: var(--text-2);
 }
+
 .load-error-actions {
   display: flex;
   gap: var(--space-2);

@@ -1,7 +1,15 @@
 // Os componentes de interface compartilhados: botão, aviso, menu e diálogo modal — e o que os
 // une: para onde vai o foco quando um deles sai da tela.
 
-import { ariaShortcut, COMMANDS, type CommandId, commandName, shortcutText } from "./commands";
+import {
+  ariaCombo,
+  ariaShortcut,
+  COMMANDS,
+  type CommandId,
+  comboText,
+  commandName,
+  shortcutText,
+} from "./commands";
 import { el, type Props } from "./dom";
 import { type IconName, icon } from "./icons";
 import { isLetter, Typeahead } from "./typeahead";
@@ -347,7 +355,8 @@ export type MenuEntry =
       icon?: IconName;
       /** Uma cor no lugar do ícone, quando o item é escolhê-la. */
       swatch?: string;
-      shortcut?: string;
+      /** O atalho do item, na forma da tabela de comandos (`ctrl+c`). */
+      combo?: string;
       checked?: boolean;
       /** `choice`: uma entre várias; `toggle`: liga e desliga sozinha. */
       kind?: "choice" | "toggle";
@@ -362,15 +371,21 @@ export type MenuAction = Extract<MenuEntry, { run: () => void }>;
 /** A linha de menu de um comando: o nome e o atalho vêm da tabela. */
 export function commandEntry(
   command: CommandId,
-  options: Omit<MenuAction, "label" | "shortcut"> & { label?: string },
+  options: Omit<MenuAction, "label" | "combo"> & { label?: string },
 ): MenuAction {
-  return { label: COMMANDS[command].label, shortcut: shortcutText(command), ...options };
+  const { label, keys } = COMMANDS[command];
+  return { label, combo: keys[0], ...options };
 }
 
 /** Um ponto da janela, em pixels. */
 export interface MenuPoint {
   x: number;
   y: number;
+}
+
+/** O menu aberto num ponto não tem botão que lhe dê o nome. */
+export interface MenuSpot extends MenuPoint {
+  name: string;
 }
 
 interface OpenMenu {
@@ -396,14 +411,16 @@ export function closeMenu(): void {
  * Com `at`, o menu abre nesse ponto, sempre, e `anchor` é só quem tinha o foco: ele o recebe
  * de volta antes de o item agir, porque copiar e colar valem para quem está com o foco.
  */
-export function showMenu(anchor: HTMLElement, entries: MenuEntry[], at?: MenuPoint): void {
+export function showMenu(anchor: HTMLElement, entries: MenuEntry[], at?: MenuSpot): void {
   const reopened = !at && openMenu?.owner === anchor;
   closeMenu();
   if (reopened) return;
-  const name = at ? "Opções" : (anchor.getAttribute("aria-label") ?? anchor.textContent ?? "");
+  const name = at?.name ?? anchor.getAttribute("aria-label") ?? anchor.textContent ?? "";
+  // Um `popover`: os avisos estão na camada de cima do navegador, e na janela estreita
+  // cobririam os itens do menu que não estivesse nela.
   const menu = el("div", {
     class: "menu",
-    attrs: { role: "menu", tabindex: "-1", "aria-label": name },
+    attrs: { role: "menu", tabindex: "-1", "aria-label": name, popover: "manual" },
   });
   const close = (): void => {
     menu.remove();
@@ -443,6 +460,7 @@ export function showMenu(anchor: HTMLElement, entries: MenuEntry[], at?: MenuPoi
   menu.append(...menuGroups(entries, choose));
   // Dentro de um diálogo modal, o que está fora dele não aparece nem recebe clique.
   (anchor.closest("dialog") ?? document.body).append(menu);
+  menu.showPopover();
   if (at) {
     placeAt(menu, at);
   } else {
@@ -543,6 +561,7 @@ function menuItem(entry: MenuAction, choose: Choose): HTMLButtonElement {
     attrs["aria-checked"] = String(entry.checked);
   }
   if (entry.disabled) attrs.disabled = "";
+  if (entry.combo) attrs["aria-keyshortcuts"] = ariaCombo(entry.combo);
   return el(
     "button",
     {
@@ -555,7 +574,13 @@ function menuItem(entry: MenuAction, choose: Choose): HTMLButtonElement {
       el("span", { class: "menu-check" }, [entry.checked ? icon("check", 15) : null]),
       menuMark(entry),
       el("span", { class: "menu-label", text: entry.label }),
-      entry.shortcut ? el("kbd", { class: "menu-shortcut", text: entry.shortcut }) : null,
+      entry.combo
+        ? el("kbd", {
+            class: "menu-shortcut",
+            text: comboText(entry.combo),
+            attrs: { "aria-hidden": "true" },
+          })
+        : null,
     ],
   );
 }
@@ -618,7 +643,7 @@ export function modal(options: {
   });
   const close = (): void => dialog.close();
   dialog.append(
-    el("header", { class: "modal-header" }, [
+    el("div", { class: "modal-header" }, [
       options.icon ? el("span", { class: "modal-icon" }, [icon(options.icon, 20)]) : null,
       el("div", { class: "modal-titles" }, [
         el("h2", {

@@ -49,7 +49,7 @@ test("sem preferência mudada, o documento abre como sempre abriu", async ({ app
   await expect(app.workspace).toHaveClass(/sidebar-open/);
   await expect(app.workspace).not.toHaveClass(/night/);
   await expect(app.workspace.locator(".spread")).toHaveCount(0);
-  await expectZoom(app, "Automático");
+  await expectZoom(app, "Automático (até 125%)");
 });
 
 test("a mudança nas Configurações vale na hora e vai para o Rust", async ({ app }) => {
@@ -81,7 +81,7 @@ test("a preferência que não pôde ser guardada vale mesmo assim, e a pessoa é
   await app.launch({ failures: { update_settings: "disk_full" } });
   await chooseAppearance(app, "Claro");
   await expect(app.page.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect(app.page.locator(".toast-warning")).toContainText("vale só até o app fechar");
+  await expect(app.page.locator(".toast-warning")).toContainText("vale só até o Violeta fechar");
 });
 
 test("a página já nasce no tema escolhido, sem esperar o Rust responder", async ({ app }) => {

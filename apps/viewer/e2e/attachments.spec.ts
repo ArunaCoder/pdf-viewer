@@ -44,7 +44,7 @@ test("o tipo que pede cuidado só abre depois da confirmação, com o nome e o t
     open: { verdict: "confirm", risk: "archive" },
   });
   const preview = await openPreview(app, item);
-  const openOutside = preview.getByRole("button", { name: "Abrir no app padrão" });
+  const openOutside = preview.getByRole("button", { name: "Abrir com o aplicativo padrão" });
   const question = app.page.getByRole("alertdialog", { name: "Abrir este anexo?" });
 
   await openOutside.click();
@@ -70,7 +70,7 @@ test("o tipo comum abre direto, sem dizer que houve confirmação", async ({ app
   const preview = await openPreview(app, attachment(), {
     responses: { open_attachment_externally: { status: "damaged" } },
   });
-  await preview.getByRole("button", { name: "Abrir no app padrão" }).click();
+  await preview.getByRole("button", { name: "Abrir com o aplicativo padrão" }).click();
   await expect
     .poll(() => openedArgs(app))
     .toEqual([{ documentId: 1, attachmentId: 1, confirmed: false }]);
@@ -80,8 +80,10 @@ test("o tipo comum abre direto, sem dizer que houve confirmação", async ({ app
 test("o que executa código não abre, e a prévia diz por quê", async ({ app }) => {
   const item = attachment({ name: "jogo.exe", kind: "other", open: { verdict: "blocked" } });
   const preview = await openPreview(app, item);
-  await expect(preview.getByRole("button", { name: "Abrir no app padrão" })).toBeDisabled();
-  await expect(preview.locator(".preview-details")).toContainText("o visualizador não o abre");
+  await expect(
+    preview.getByRole("button", { name: "Abrir com o aplicativo padrão" }),
+  ).toBeDisabled();
+  await expect(preview.locator(".preview-details")).toContainText("o Violeta não o abre");
 });
 
 test("conferir com o que o PDF declara não vira selo de seguro", async ({ app }) => {

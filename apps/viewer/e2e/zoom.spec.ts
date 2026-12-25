@@ -62,7 +62,7 @@ test("num documento de larguras variadas, a página ajustada fica no meio", asyn
 
 test("lado a lado, as duas páginas cabem na largura, sem corte", async ({ app }) => {
   await app.launch({ documents: report });
-  await chooseView(app, "Ímpares à esquerda");
+  await chooseView(app, "Em pares");
   await chooseZoom(app, "Ajustar à largura");
   await settle(app);
   const view = await area(app).evaluate((element) => {

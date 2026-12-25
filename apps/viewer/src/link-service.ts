@@ -13,8 +13,7 @@ export interface LinkHost {
 type DownloadManager = InstanceType<typeof viewerLib.DownloadManager>;
 type Destination = Parameters<PDFLinkService["goToDestination"]>[0];
 
-export const UNFOLLOWED =
-  "Este link leva a outro arquivo ou pede uma ação que o visualizador não faz.";
+export const UNFOLLOWED = "Este link leva a outro arquivo ou pede uma ação que o Violeta não faz.";
 
 /** O link para um arquivo anexado: quem abre e salva anexo é a gaveta, com as réguas dela. */
 export function attachmentLinks(show: () => void): DownloadManager {

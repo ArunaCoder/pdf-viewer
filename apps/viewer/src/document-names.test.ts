@@ -1,27 +1,38 @@
 import { describe, expect, it } from "vitest";
 
-import { distinctNames, folderOf, splitName } from "./document-names";
+import { distinctNames, fittedName, folderOf } from "./document-names";
 
-describe("nome dividido para o corte no meio", () => {
-  it("deixa à vista o fim, que é o que distingue os parecidos", () => {
-    expect(splitName("NF-000114.pdf")).toEqual({ start: "NF-00", end: "0114", extension: ".pdf" });
-    expect(splitName("Contrato 2.PDF")).toEqual({
-      start: "Contra",
-      end: "to 2",
-      extension: ".PDF",
-    });
+/** O nome num lugar em que cabem `room` letras, todas da mesma largura. */
+const inside = (room: number, name: string): string =>
+  fittedName(name, (text) => (text.match(/\P{M}/gu) ?? []).length <= room);
+
+describe("nome na largura que ele tem", () => {
+  it("inteiro quando cabe, e a extensão é a primeira a sair", () => {
+    expect(inside(9, "parecer.pdf")).toBe("parecer");
+    expect(inside(11, "parecer.pdf")).toBe("parecer.pdf");
   });
 
-  it("não divide o nome curto", () => {
-    expect(splitName("ata.pdf")).toEqual({ start: "ata", end: "", extension: ".pdf" });
-    expect(splitName(".pdf")).toEqual({ start: "", end: "", extension: ".pdf" });
+  it("o corte no meio deixa no fim palavras inteiras, encostadas nas reticências", () => {
+    expect(inside(18, "relatorio-anual-de-gestao.pdf")).toBe("relatorio-a…gestao");
+    expect(inside(18, "contrato-de-financiamento-interno-2026.pdf")).toBe("contrato-de-f…2026");
+    expect(inside(16, "Contrato de locação (2).PDF")).toBe("Contrato de…(2)");
+    expect(inside(16, "relatorio_anual_final_v2.pdf")).toBe("relator…final_v2");
   });
 
-  it("não separa a letra do acento, nem perde nada do nome", () => {
-    const decomposed = "Declaração".normalize("NFD");
-    const { start, end } = splitName(decomposed);
-    expect(end).toBe("ação".normalize("NFD"));
-    expect(start + end).toBe(decomposed);
+  it("a palavra do fim que é longa demais dá o lugar ao começo do nome", () => {
+    expect(inside(18, "contrato-de-financiamento.pdf")).toBe("contrato-de-finan…");
+  });
+
+  it("o fim de um número comprido fica à vista: é nele que os parecidos diferem", () => {
+    const first = inside(18, "NFe35200114200166000187550010000000114.pdf");
+    const second = inside(18, "NFe35200114200166000187550010000000115.pdf");
+    expect(first).toBe("NFe35200114…000114");
+    expect(second).not.toBe(first);
+  });
+
+  it("não separa a letra do acento dela", () => {
+    const decomposed = "Instruções complementares".normalize("NFD");
+    expect(inside(9, decomposed)).toBe("Instruçõ…".normalize("NFD"));
   });
 });
 

@@ -68,7 +68,7 @@ export function recentSection(
         el("span", { text: "Recentes" }),
       ]),
       button({
-        label: "Limpar",
+        label: "Limpar a lista",
         title: "Limpar a lista de recentes",
         size: "sm",
         onClick: actions.clear,

@@ -4,7 +4,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 
 ## O que ele faz
 
-- **Leitura completa**: rolagem contínua, horizontal, em grade ou página a página; páginas lado a lado; zoom digitado, por área, pela roda com `Ctrl` ou ajustado à largura e à página; rotação; a mão, que arrasta a página; seleção e cópia de texto; links internos.
+- **Leitura completa**: rolagem contínua, horizontal, com várias páginas por linha ou uma página por vez; páginas lado a lado; zoom digitado, por área, pela roda com `Ctrl` ou ajustado à largura e à página; rotação; a mão, que arrasta a página; seleção e cópia de texto; links internos.
 - **Tela cheia**, só com o documento: a barra volta com o mouse no alto da tela ou pelo teclado. **Apresentação**, uma página por vez no fundo preto. Só a pessoa liga as duas, nunca o PDF.
 - **Levar o conteúdo**: qualquer região da página vai como imagem para a área de transferência, com as anotações, e o texto do documento inteiro, para um arquivo `.txt`. Se o autor pediu que o conteúdo não seja copiado, o app diz.
 - **Navegação**: miniaturas desenhadas sob demanda, sumário (outline) em árvore que marca a seção em leitura, campo de página, voltar e avançar. A barra lateral muda de largura, pelo mouse e pelo teclado, e a lembra.
@@ -29,7 +29,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - **pré-visualização** de imagem e texto; anexo PDF abre **em nova aba** (e os anexos dele também);
   - **pré-visualização de leitura** de `.docx` e `.odt` — títulos, numeração das cláusulas, tabelas, caixas de texto, notas, cabeçalho e rodapé, alterações controladas e imagens —, que avisa o que não mostra e o número que não pôde calcular, com o formato decidido pelo conteúdo, macros só avisadas e nada externo buscado;
   - **salvar** um, no lugar escolhido, ou vários numa pasta — os selecionados ou **todos** —, sem sobrescrever arquivo existente;
-  - **abrir no app padrão**: recusado para o que executa código, inclusive Office com macro e imagem de disco; páginas da web, compactados e Office antigo abrem só depois de uma confirmação. A cópia aberta é somente leitura, e a que alguém editou nunca é apagada pelo app;
+  - **abrir com o aplicativo padrão**: recusado para o que executa código, inclusive Office com macro e imagem de disco; páginas da web, compactados e Office antigo abrem só depois de uma confirmação. A cópia aberta é somente leitura, e a que alguém editou nunca é apagada pelo app;
   - **conferência** contra o tamanho e o MD5 que o PDF declara, com aviso quando o anexo está danificado ou incompleto;
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
 - **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.

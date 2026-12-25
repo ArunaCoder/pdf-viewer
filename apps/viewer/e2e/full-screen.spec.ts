@@ -3,7 +3,7 @@
 
 import { bar } from "./annotating";
 import { attachment, expect, listing, test, type ViewerApp } from "./app";
-import { textPdf } from "./pdf";
+import { buildPdf, textPdf } from "./pdf";
 import { area, chooseZoom, goToPage, pageAt, pageField, settle } from "./view";
 
 const documents = [{ name: "relatorio.pdf", bytes: textPdf("Relatório", 6) }];
@@ -42,6 +42,28 @@ test("o F11 deixa só o documento, e o Esc devolve tudo como estava", async ({ a
   await expect(topbar(app)).toBeInViewport({ ratio: 1 });
   await expect(app.workspace.locator(".sidebar")).toBeVisible();
   expect(await asked(app)).toEqual([true, false]);
+});
+
+test("na janela estreita, o aviso não cobre a frase que diz como sair", async ({ app }) => {
+  await app.page.setViewportSize({ width: 720, height: 600 });
+  await app.launch({
+    documents: [
+      {
+        name: "contrato.pdf",
+        bytes: textPdf("Contrato", 3),
+        listing: listing({ attachments: [attachment()] }),
+      },
+    ],
+  });
+  await expect(app.page.locator(".toast")).toBeVisible();
+  await app.page.keyboard.press("F11");
+  await expect(glance(app)).toHaveClass(/shown/);
+  const gap = await app.page.evaluate(() => {
+    const top = (document.querySelector(".glance") as HTMLElement).getBoundingClientRect().top;
+    const toast = document.querySelector(".toast") as HTMLElement;
+    return top - toast.getBoundingClientRect().bottom;
+  });
+  expect(gap).toBeGreaterThanOrEqual(0);
 });
 
 test("a barra volta com o mouse no alto da tela, e a página não se move", async ({ app }) => {
@@ -347,6 +369,58 @@ test.describe("apresentação", () => {
     expect((await onScreen(app)).pages, "o espaço fechou o aviso, e só").toEqual(["1"]);
     await page.keyboard.press("Space");
     await expect.poll(() => onScreen(app)).toMatchObject({ pages: ["2"] });
+  });
+
+  test("a gaveta aberta por um link se usa pelo teclado, e o Esc a fecha antes de encerrar", async ({
+    app,
+  }) => {
+    const box = { x: 72, y: 600, width: 200, height: 14 };
+    const pages = [1, 2, 3].map((number) => ({
+      lines: [`Slide ${number}`],
+      links: [{ rect: box, action: "/S /GoToE /T << /R /C /N (nota.xml) >>" }],
+    }));
+    const others = [..."bcdefgh"].map((letter, index) =>
+      attachment({ id: index + 2, name: `${letter}.xml` }),
+    );
+    await app.launch({
+      documents: [
+        {
+          name: "aula.pdf",
+          bytes: buildPdf({ pages, attachments: ["nota.xml"] }),
+          listing: listing({ attachments: [attachment(), ...others] }),
+        },
+      ],
+    });
+    const { page } = app;
+    const drawer = page.locator(".drawer");
+    await present(app);
+    await app.workspace.locator(".annotationLayer a").first().click();
+    await expect(drawer).toBeVisible();
+
+    await drawer.getByRole("button", { name: "nota.xml", exact: true }).focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(drawer.getByRole("button", { name: "b.xml", exact: true })).toBeFocused();
+    expect((await onScreen(app)).pages, "a seta é da lista, e não da página").toEqual(["1"]);
+    await page.keyboard.press("Space");
+    const preview = page.getByRole("dialog", { name: "b.xml" });
+    await expect(preview).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
+    const filter = drawer.getByRole("searchbox");
+    await filter.focus();
+    await page.keyboard.type("nk");
+    await expect(filter).toHaveValue("nk");
+    await page.keyboard.press("Escape");
+    await expect(filter).toHaveValue("");
+
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(shell(app)).toHaveClass(/presenting/);
+    await expect(area(app)).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => onScreen(app)).toMatchObject({ pages: ["2"] });
+    await page.keyboard.press("Escape");
+    await expect(shell(app)).not.toHaveClass(/presenting|immersive/);
   });
 
   test("o documento que chega no meio encerra a apresentação", async ({ app }) => {

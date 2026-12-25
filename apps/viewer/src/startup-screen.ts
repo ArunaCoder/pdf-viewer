@@ -52,7 +52,7 @@ export function failedStartScreen(): HTMLElement {
     "O Violeta não conseguiu iniciar",
     [
       el("p", {
-        text: "Tente de novo. Se continuar, feche e abra o programa ou reinstale-o: seus arquivos não são afetados.",
+        text: "Tente de novo. Se continuar, feche-o e abra de novo, ou reinstale-o: seus arquivos não são afetados.",
       }),
     ],
     button({

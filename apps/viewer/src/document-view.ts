@@ -8,6 +8,7 @@ import { error as logError } from "@tauri-apps/plugin-log";
 import { AnnotationBar } from "./annotation-bar";
 import { HIGHLIGHT_COLORS } from "./annotation-style";
 import { Annotator } from "./annotations";
+import { announce } from "./announcer";
 import { type AreaRequest, pickArea } from "./area-picker";
 import type { OpenPdf } from "./assembly";
 import { AttachmentsPanel } from "./attachments";
@@ -25,6 +26,7 @@ import { FileNotice } from "./file-notice";
 import { Foreground } from "./foreground";
 import { FormCalculator } from "./form-calculation";
 import { type FormArea, formArea } from "./form-isolation";
+import { nameFormFields } from "./form-names";
 import { formatBytes } from "./format";
 import { Gestures } from "./gestures";
 import { HandTool } from "./hand-tool";
@@ -48,7 +50,7 @@ import { linkEventBus, Navigation } from "./navigation";
 import { NightPhotos } from "./night-photos";
 import { NO_WISHES, type OpeningWishes, openingWishes } from "./opening-wishes";
 import { watchPageFailures } from "./page-failures";
-import { labelOf, pageFromText, usefulLabels } from "./page-labels";
+import { labelOf, pageFromText, spokenPage, usefulLabels } from "./page-labels";
 import { isInternalLink } from "./page-link";
 import { heightInArea } from "./page-point";
 import {
@@ -167,7 +169,7 @@ export class DocumentView {
   /** Existe a partir da primeira vez em que a seção aparece. */
   private comments: CommentsPanel | null = null;
   /** Onde o pdf.js diz ao leitor de tela o que acabou de entrar na página. */
-  private readonly announcer = el("div", { class: "offscreen", attrs: { role: "status" } });
+  private readonly announcer = el("div", { class: "visually-hidden", attrs: { role: "status" } });
   private readonly signatureNotice = new SignatureNotice(() => void this.showSignatures());
   private signatures: Promise<SignatureReading> = Promise.resolve({
     signatures: [],
@@ -287,7 +289,11 @@ export class DocumentView {
     const viewerElement = el("div", { class: "pdfViewer" });
     this.container = el(
       "div",
-      { class: "viewer-container", attrs: { tabindex: "0", "aria-label": "Documento" } },
+      {
+        class: "viewer-container",
+        // É aqui que o foco chega quando o documento abre: o nome diz qual.
+        attrs: { tabindex: "0", role: "region", "aria-label": `Documento ${info.name}` },
+      },
       [selectionEdge(), viewerElement, selectionEdge()],
     );
     this.loadingNote = el("div", { class: "load-note", attrs: { role: "status" } }, [
@@ -397,6 +403,7 @@ export class DocumentView {
       (value) => this.setScale(value),
     );
     this.nightPhotos = new NightPhotos(this.viewer, this.eventBus);
+    nameFormFields(this.eventBus, async () => (await this.pdf?.getFieldObjects()) ?? null);
     this.spotlight = new MarkSpotlight(this.viewer, this.navigation, this.container);
     this.bookmarks = new Bookmarks({
       documentId: info.id,
@@ -957,6 +964,7 @@ export class DocumentView {
     const clamped = Math.min(Math.max(1, Math.round(page)), this.state.pages);
     if (clamped !== this.state.page) this.navigation.leave();
     this.viewer.currentPageNumber = clamped;
+    this.sayPage();
   }
 
   /**
@@ -982,10 +990,17 @@ export class DocumentView {
 
   nextPage(): void {
     this.viewer.nextPage();
+    this.sayPage();
   }
 
   previousPage(): void {
     this.viewer.previousPage();
+    this.sayPage();
+  }
+
+  /** Só a página que alguém pediu: a que passa enquanto se rola interromperia a leitura. */
+  private sayPage(): void {
+    announce(() => spokenPage(this.pageLabels, this.state.page, this.state.pages));
   }
 
   zoomIn(): void {
