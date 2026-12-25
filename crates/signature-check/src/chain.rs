@@ -30,7 +30,7 @@ use crate::platform::{Chain, ChainRequest, ChainStatus, Message, Platform, Unava
 
 /// Os métodos com que um emissor pode ter assinado: a chave dele, a assinatura e a conta. São os
 /// mesmos que se aceitam na assinatura do documento.
-const METHODS: [(AlgorithmIdentifier, AlgorithmIdentifier, Scheme); 9] = [
+const METHODS: [(AlgorithmIdentifier, AlgorithmIdentifier, Scheme); 6] = [
     (
         alg_id::RSA_ENCRYPTION,
         alg_id::RSA_PKCS1_SHA256,
@@ -45,21 +45,6 @@ const METHODS: [(AlgorithmIdentifier, AlgorithmIdentifier, Scheme); 9] = [
         alg_id::RSA_ENCRYPTION,
         alg_id::RSA_PKCS1_SHA512,
         Scheme::RsaPkcs1(Digest::Sha512),
-    ),
-    (
-        alg_id::RSA_ENCRYPTION,
-        alg_id::RSA_PSS_SHA256,
-        Scheme::RsaPss(Digest::Sha256),
-    ),
-    (
-        alg_id::RSA_ENCRYPTION,
-        alg_id::RSA_PSS_SHA384,
-        Scheme::RsaPss(Digest::Sha384),
-    ),
-    (
-        alg_id::RSA_ENCRYPTION,
-        alg_id::RSA_PSS_SHA512,
-        Scheme::RsaPss(Digest::Sha512),
     ),
     (alg_id::ECDSA_P256, alg_id::ECDSA_SHA256, Scheme::Ecdsa(Curve::P256)),
     (alg_id::ECDSA_P384, alg_id::ECDSA_SHA384, Scheme::Ecdsa(Curve::P384)),

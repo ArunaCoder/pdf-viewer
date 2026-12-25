@@ -300,9 +300,10 @@ const cades = "ETSI.CAdES.detached";
 
 signed({ signers: [ana] }).save("pkcs7-rsa");
 signed({ signers: [ana], format: cades, digest: "sha512" }).save("cades-rsa");
-const pss = ["-keyopt", "rsa_padding_mode:pss", "-keyopt", "rsa_pss_saltlen:digest"];
-signed({ signers: [ana], options: pss }).save("pkcs7-pss");
-signed({ signers: [ana], options: [...pss, "-noattr"] }).save("no-attributes-pss");
+signed({
+  signers: [ana],
+  options: ["-keyopt", "rsa_padding_mode:pss", "-keyopt", "rsa_pss_saltlen:digest"],
+}).save("pkcs7-pss");
 for (const [curve, digest] of [
   ["P-256", "sha256"],
   ["P-384", "sha384"],

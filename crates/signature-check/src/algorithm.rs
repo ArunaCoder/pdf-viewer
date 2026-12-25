@@ -24,7 +24,6 @@ mod oid {
     pub const RSA_SHA256: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0B];
     pub const RSA_SHA384: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0C];
     pub const RSA_SHA512: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0D];
-    pub const MGF1: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x08];
     pub const DSA_SHA1: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x38, 0x04, 0x03];
     pub const ECDSA_SHA1: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x01];
     pub const ECDSA_SHA256: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02];
@@ -237,8 +236,6 @@ fn bits(number: &[u8]) -> usize {
 pub enum Scheme {
     /// RSA com o preenchimento PKCS #1 v1.5.
     RsaPkcs1(Digest),
-    /// RSA com o preenchimento PSS, e o tempero do tamanho do resumo.
-    RsaPss(Digest),
     /// ECDSA, com a curva e o resumo do mesmo porte.
     Ecdsa(Curve),
 }
@@ -255,19 +252,18 @@ impl Scheme {
             (oid::RSA_SHA256, Key::Rsa { .. }) => (Self::RsaPkcs1(digest), Digest::Sha256),
             (oid::RSA_SHA384, Key::Rsa { .. }) => (Self::RsaPkcs1(digest), Digest::Sha384),
             (oid::RSA_SHA512, Key::Rsa { .. }) => (Self::RsaPkcs1(digest), Digest::Sha512),
-            (oid::RSA_PSS, Key::Rsa { .. }) => (Self::RsaPss(digest), Digest::of(pss_digest(algorithm)?)?),
             (oid::ECDSA_SHA256, Key::Ec(curve)) => (Self::Ecdsa(curve), Digest::Sha256),
             (oid::ECDSA_SHA384, Key::Ec(curve)) => (Self::Ecdsa(curve), Digest::Sha384),
             (oid::ECDSA_SHA512, Key::Ec(curve)) => (Self::Ecdsa(curve), Digest::Sha512),
+            // Entre eles o RSA com o preenchimento PSS: a conta que o Windows faz dele diz "não bate"
+            // de assinatura boa.
             _ => return Err(Reason::UnsupportedAlgorithm),
         };
         if declared != digest {
             return Err(Reason::Malformed);
         }
         match scheme {
-            Self::RsaPss(_) if !has_plain_pss_parameters(algorithm, digest) => Err(Reason::UnsupportedAlgorithm),
             Self::Ecdsa(curve) if curve.size().min(64) != digest.size() => Err(Reason::UnsupportedAlgorithm),
-            Self::RsaPss(_) => Ok(scheme),
             _ if algorithm.has_no_parameters() => Ok(scheme),
             _ => Err(Reason::Malformed),
         }
@@ -326,34 +322,6 @@ fn pss_digest(algorithm: Algorithm<'_>) -> Result<Algorithm<'_>, Malformed> {
     Ok(digest)
 }
 
-/// Se os parâmetros do PSS são os que todo programa grava e a conta do sistema aceita: o mesmo
-/// resumo nas duas metades, o tempero do tamanho dele e o fim padrão (RFC 4055 §3.1).
-fn has_plain_pss_parameters(algorithm: Algorithm<'_>, digest: Digest) -> bool {
-    let read = || {
-        let mut inside = algorithm.parameters.ok_or(Malformed)?.inside();
-        inside.read(context(0))?;
-        let mut mask = inside.read(context(1))?.inside();
-        let mask = Algorithm::read(&mut mask)?;
-        let salt = inside.read(context(2))?.inside().read(INTEGER)?.content;
-        let trailer = inside.optional(context(3))?;
-        inside.end()?;
-        let mask_digest = match mask {
-            Algorithm {
-                id: oid::MGF1,
-                parameters: Some(parameters),
-            } => Algorithm::read(&mut Reader::new(parameters.raw))?,
-            _ => return Err(Malformed),
-        };
-        let has_plain_trailer = trailer.is_none_or(|trailer| trailer.content == [INTEGER, 1, 1]);
-        Ok((mask_digest, salt, has_plain_trailer))
-    };
-    read().is_ok_and(|(mask_digest, salt, has_plain_trailer)| {
-        Digest::of(mask_digest) == Ok(digest)
-            && matches!(salt, &[length] if usize::from(length) == digest.size())
-            && has_plain_trailer
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Algorithm, Curve, Digest, Key, Scheme, bits, oid};
@@ -385,17 +353,9 @@ mod tests {
         Scheme::of(read(bytes)?, digest, key)
     }
 
-    /// Os parâmetros do PSS: o resumo, o da máscara, o tempero e o fim.
-    fn pss(digest: &[u8], mask: &[u8], salt: u8, trailer: &[u8]) -> Vec<u8> {
-        let parameters = element(
-            SEQUENCE,
-            &[
-                &element(context(0), &[&method(digest, NOTHING)]),
-                &element(context(1), &[&method(oid::MGF1, &method(mask, NOTHING))]),
-                &element(context(2), &[&[INTEGER, 1, salt]]),
-                trailer,
-            ],
-        );
+    /// O PSS com o resumo `digest`.
+    fn pss(digest: &[u8]) -> Vec<u8> {
+        let parameters = element(SEQUENCE, &[&element(context(0), &[&method(digest, NOTHING)])]);
         method(oid::RSA_PSS, &parameters)
     }
 
@@ -489,51 +449,24 @@ mod tests {
         }
     }
 
+    /// Nem por isso o que ele tem de fraco deixa de se ver: um elo da cadeia pode usá-lo.
     #[test]
-    fn only_the_plain_pss_is_accepted() {
-        let plain = Ok(Scheme::RsaPss(Digest::Sha256));
-        for (case, bytes, expected) in [
-            ("comum", pss(oid::SHA256, oid::SHA256, 32, &[]), plain),
-            (
-                "com o fim escrito",
-                pss(oid::SHA256, oid::SHA256, 32, &[0xA3, 3, INTEGER, 1, 1]),
-                plain,
-            ),
-            (
-                "com outro fim",
-                pss(oid::SHA256, oid::SHA256, 32, &[0xA3, 3, INTEGER, 1, 2]),
-                Err(Reason::UnsupportedAlgorithm),
-            ),
-            (
-                "com outro tempero",
-                pss(oid::SHA256, oid::SHA256, 20, &[]),
-                Err(Reason::UnsupportedAlgorithm),
-            ),
-            (
-                "com a máscara fraca",
-                pss(oid::SHA256, oid::SHA1, 32, &[]),
-                Err(Reason::UnsupportedAlgorithm),
-            ),
-            (
-                "com outro resumo",
-                pss(oid::SHA512, oid::SHA512, 64, &[]),
-                Err(Reason::Malformed),
-            ),
-            (
-                "com o resumo fraco",
-                pss(oid::SHA1, oid::SHA1, 20, &[]),
-                Err(Reason::WeakAlgorithm),
-            ),
+    fn the_pss_is_not_checked() -> Result<(), Malformed> {
+        for (case, bytes, reason) in [
+            ("comum", pss(oid::SHA256), Reason::UnsupportedAlgorithm),
+            ("com o resumo fraco", pss(oid::SHA1), Reason::WeakAlgorithm),
             // Sem nada escrito, vale o SHA-1.
-            ("sem parâmetros", method(oid::RSA_PSS, &[]), Err(Reason::WeakAlgorithm)),
+            ("sem parâmetros", method(oid::RSA_PSS, &[]), Reason::WeakAlgorithm),
             (
                 "com eles vazios",
                 method(oid::RSA_PSS, &[SEQUENCE, 0]),
-                Err(Reason::WeakAlgorithm),
+                Reason::WeakAlgorithm,
             ),
         ] {
-            assert_eq!(scheme(&bytes, Digest::Sha256, RSA), expected, "{case}");
+            assert_eq!(scheme(&bytes, Digest::Sha256, RSA), Err(reason), "{case}");
+            assert_eq!(read(&bytes)?.is_broken(), reason == Reason::WeakAlgorithm, "{case}");
         }
+        Ok(())
     }
 
     #[test]

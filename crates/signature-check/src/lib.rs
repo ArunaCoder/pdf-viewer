@@ -430,11 +430,6 @@ fn compare(
     }
     let key = signed.signer.key()?;
     let scheme = Scheme::of(signed.algorithm, signed.digest, key)?;
-    if matches!((&signed.covered, scheme), (Covered::Content, Scheme::RsaPss(_))) {
-        // A conta do PSS a partir do resumo, que é como o documento chega a ela, dá "não bate" no
-        // Windows até para a assinatura boa. Com os atributos, o que chega são os bytes deles.
-        return Err(Reason::UnsupportedAlgorithm);
-    }
     let signature = scheme.plain_signature(signed.signature, key)?;
     let digest = signed.digest.compute(content, deadline)?;
     let (message, declared_digest) = match &signed.covered {

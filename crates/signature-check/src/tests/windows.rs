@@ -34,7 +34,6 @@ fn every_method_is_checked_and_a_change_is_seen() -> TestResult {
         ("pkcs7-rsa.pdf", "Ana Lima"),
         ("cades-rsa.pdf", "Ana Lima"),
         ("key-id.pdf", "Ana Lima"),
-        ("pkcs7-pss.pdf", "Ana Lima"),
         ("cades-p256.pdf", "Célia Nunes"),
         ("cades-p384.pdf", "Célia Nunes"),
         ("cades-p521.pdf", "Célia Nunes"),
@@ -71,8 +70,7 @@ fn every_method_is_checked_and_a_change_is_seen() -> TestResult {
     Ok(())
 }
 
-/// O documento inteiro chega à conta já resumido, e a resposta tem de ser a mesma. Menos a do PSS,
-/// que o Windows erra e por isso não se pede.
+/// O documento inteiro chega à conta já resumido, e a resposta tem de ser a mesma.
 #[test]
 fn the_digest_of_the_message_gives_the_same_answer_as_the_message() -> TestResult {
     let (mut found, mut expected) = (Vec::new(), Vec::new());

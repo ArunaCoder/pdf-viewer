@@ -6,7 +6,7 @@ use pdf_attachments::signatures;
 
 use super::book::Book;
 use super::{NOW, TestResult, check_one, checks, clock, find, replace, sample, summary, with_addition};
-use crate::algorithm::{Curve, Digest, Scheme};
+use crate::algorithm::{Curve, Scheme};
 use crate::platform::ChainStatus;
 use crate::{Changes, Clock, Content, DeclaredDate, Moment, Period, Reason, Trust, Verdict, check_with};
 
@@ -97,8 +97,7 @@ fn what_cannot_be_checked_says_why() -> TestResult {
         ("two-signers.pdf", Reason::Malformed),
         ("embedded.pdf", Reason::Malformed),
         ("no-certificate.pdf", Reason::NoCertificate),
-        // O Windows diria que ela não bate.
-        ("no-attributes-pss.pdf", Reason::UnsupportedAlgorithm),
+        ("pkcs7-pss.pdf", Reason::UnsupportedAlgorithm),
     ] {
         let check = check_one(&sample(name)?, &Book::trusting()?)?;
         let expected = (Verdict::Unchecked, Content::Unchecked(reason), None);
@@ -124,7 +123,6 @@ fn what_cannot_be_checked_says_why() -> TestResult {
 #[test]
 fn a_system_that_does_not_answer_leaves_the_question_open() -> TestResult {
     for (name, scheme, size) in [
-        ("pkcs7-pss.pdf", Scheme::RsaPss(Digest::Sha256), 256),
         ("cades-p256.pdf", Scheme::Ecdsa(Curve::P256), 64),
         ("cades-p384.pdf", Scheme::Ecdsa(Curve::P384), 96),
         ("cades-p521.pdf", Scheme::Ecdsa(Curve::P521), 132),
