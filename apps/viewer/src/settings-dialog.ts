@@ -55,6 +55,11 @@ export function showSettings(historyErased: () => void, updates: Updates | null)
     section("Anexos", null, [
       toggle("attachments", "notice", "Avisar quando o documento tem anexos"),
     ]),
+    section("Formulários", null, [
+      toggle("forms", "calculate", "Fazer os cálculos do formulário", {
+        hint: "Totais, formato e conferência dos campos, quando o PDF os traz. Correm isolados: não alcançam o computador, a internet nem outros documentos.",
+      }),
+    ]),
     section("Anotações", null, [
       text(
         "annotation",

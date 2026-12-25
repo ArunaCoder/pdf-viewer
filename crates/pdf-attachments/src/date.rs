@@ -75,6 +75,23 @@ impl PdfDate {
         self.to_string()
     }
 
+    /// O instante, em segundos desde 1970 em UTC. A data sem fuso vale como se fosse UTC, o que
+    /// erra por no máximo catorze horas.
+    #[must_use]
+    pub fn unix_seconds(&self) -> i64 {
+        // Os dias do calendário gregoriano, com o ano começando em março para o dia bissexto
+        // cair no fim (Howard Hinnant, `days_from_civil`).
+        let month = i64::from(self.month);
+        let year = i64::from(self.year) - i64::from(month <= 2);
+        let era = year.div_euclid(400);
+        let year_of_era = year.rem_euclid(400);
+        let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(self.day) - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        let days = era * 146_097 + day_of_era - 719_468;
+        let minutes = (days * 24 + i64::from(self.hour)) * 60 + i64::from(self.minute);
+        (minutes - i64::from(self.offset_minutes.unwrap_or(0))) * 60 + i64::from(self.second)
+    }
+
     fn is_valid(&self) -> bool {
         (1..=12).contains(&self.month)
             && (1..=days_in_month(self.year, self.month)).contains(&self.day)
@@ -223,6 +240,21 @@ mod tests {
         );
         assert_eq!(iso("D:20240309140500Z").as_deref(), Some("2024-03-09T14:05:00Z"));
         assert_eq!(iso("D:20240309140500Z00'00'").as_deref(), Some("2024-03-09T14:05:00Z"));
+    }
+
+    #[test]
+    fn the_instant_counts_the_offset_and_the_leap_days() {
+        let seconds = |text| PdfDate::parse(text).map(|date| date.unix_seconds());
+        assert_eq!(seconds("D:19700101000000Z"), Some(0));
+        assert_eq!(seconds("D:20000301000000Z"), Some(951_868_800));
+        assert_eq!(seconds("D:20240229235959Z"), Some(1_709_251_199));
+        assert_eq!(seconds("D:20260302101500-03'00'"), Some(1_772_457_300));
+        assert_eq!(
+            seconds("D:20260302131500"),
+            Some(1_772_457_300),
+            "sem fuso, vale como UTC"
+        );
+        assert_eq!(seconds("D:19691231235959Z"), Some(-1));
     }
 
     #[test]

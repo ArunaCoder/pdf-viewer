@@ -24,6 +24,14 @@ export interface DocumentInfo {
   view: ReadingView | null;
 }
 
+/** O documento que se lê por faixas, em vez de receber inteiro. */
+export interface RangedDocument {
+  /** Em bytes. */
+  size: number;
+  /** O máximo que se pede de uma vez. */
+  maxRange: number;
+}
+
 /** O ponto de leitura e o modo de exibição de um documento. */
 export interface ReadingView {
   page: number;
@@ -333,6 +341,13 @@ export interface SavedBatch {
   failed: OpenFailure[];
 }
 
+/** As assinaturas digitais do documento, da mais antiga para a mais nova. */
+export interface SignatureListing {
+  signatures: Signature[];
+  /** Se pode haver outras, que não se conseguiu ler. */
+  incomplete: boolean;
+}
+
 /**
  * Uma assinatura digital do documento. Nome, data, motivo e local são o que o arquivo
  * **declara**; `coverage` é o que o Rust conferiu: que parte do arquivo ela abrange.
@@ -344,6 +359,74 @@ export interface Signature {
   reason: string | null;
   location: string | null;
   coverage: "whole_document" | "before_later_signature" | "changed_after" | "incomplete";
+}
+
+/** As assinaturas conferidas pelo Rust, lidas do mesmo arquivo que ele conferiu. */
+export interface VerifiedListing {
+  signatures: VerifiedSignature[];
+  incomplete: boolean;
+}
+
+export interface VerifiedSignature extends Signature {
+  check: SignatureCheck;
+}
+
+/** O que o Rust apurou de uma assinatura. O webview só o mostra. */
+export interface SignatureCheck {
+  /** O resumo das três respostas abaixo: a do problema mais grave. */
+  verdict:
+    | "valid"
+    | "later_additions"
+    | "changed_after"
+    | "unconfirmed_signer"
+    | "out_of_date"
+    | "altered"
+    | "mismatched"
+    | "unchecked";
+  /** O peso do veredito. */
+  level: "good" | "caution" | "bad" | "unknown";
+  /** Se o conteúdo é o que foi assinado. */
+  content: "intact" | "altered" | "mismatched" | "unchecked";
+  /** Por que o conteúdo não se conferiu, quando não se conferiu. */
+  reason:
+    | "other_format"
+    | "unsound_range"
+    | "malformed"
+    | "no_certificate"
+    | "weak_algorithm"
+    | "unsupported_algorithm"
+    | "timed_out"
+    | "unavailable"
+    | null;
+  /** O que há no arquivo além do que ela abrange. */
+  changes: "none" | "covered_by_later" | "covered_by_unchecked" | "uncovered" | "inside";
+  /** `null` quando não se provou que a assinatura foi feita com ele. */
+  certificate: SignerCertificate | null;
+}
+
+/** O certificado de quem assinou. O nome só está confirmado com `trust` em `trusted` ou `recognized`. */
+export interface SignerCertificate {
+  subject: string | null;
+  issuer: string | null;
+  notBefore: string;
+  notAfter: string;
+  /** Onde o dia de hoje cai no prazo. */
+  period: "current" | "expired" | "not_yet_valid";
+  /** Onde a data que o arquivo declara cai no prazo; `null` se ele não declara uma. */
+  declaredDate: "in_period" | "out_of_period" | "in_future" | null;
+  /** Quem conhece o emissor: o Windows (`trusted`), ou só o app (`recognized`), pelas raízes dele. */
+  trust:
+    | "trusted"
+    | "recognized"
+    | "unknown_issuer"
+    | "self_signed"
+    | "not_for_signing"
+    | "weak_algorithm"
+    | "blocked"
+    | "rejected"
+    | "unchecked";
+  /** A cadeia brasileira de que ele faz parte, se está confirmado e é de uma delas. */
+  authority: "icp_brasil" | "gov_br" | null;
 }
 
 /** A falha de um comando, com o código que decide o que mostrar. */
@@ -437,6 +520,8 @@ export function errorMessage(code: IpcErrorCode): string {
       return "A estrutura do PDF está danificada; os anexos não puderam ser lidos.";
     case "attachment_too_large":
       return "O anexo é grande demais para esta operação.";
+    case "search_budget_spent":
+      return "A busca já leu tudo o que uma só pode ler.";
     case "attachment_undecodable":
       return "O conteúdo do anexo está danificado ou usa uma compressão que o Violeta não lê.";
     case "unsupported_document":
@@ -521,8 +606,16 @@ export const removeRecent = (recentId: number): Promise<void> =>
 
 export const clearRecent = (): Promise<void> => call("clear_recent");
 
-export const documentBytes = (documentId: number): Promise<ArrayBuffer> =>
+/** Os bytes do documento; o que é grande demais para vir inteiro se pede com `documentRange`. */
+export const documentBytes = (documentId: number): Promise<ArrayBuffer | RangedDocument> =>
   call("document_bytes", { documentId });
+
+/** Os bytes do documento de `begin` até antes de `end`, no máximo `maxRange` deles. */
+export const documentRange = (
+  documentId: number,
+  begin: number,
+  end: number,
+): Promise<ArrayBuffer> => call("document_range", { documentId, begin, end });
 
 /** O documento apareceu, ou a tela disse por que não: ele não travou o app. */
 export const documentShown = (documentId: number): Promise<void> =>
@@ -593,8 +686,15 @@ export const exportText = (documentId: number, bytes: Uint8Array): Promise<strin
 export const setUnsaved = (documentId: number, unsaved: boolean): Promise<void> =>
   call("set_unsaved", { documentId, unsaved });
 
-export const listSignatures = (documentId: number, password: string | null): Promise<Signature[]> =>
-  call("list_signatures", { documentId, password });
+export const listSignatures = (
+  documentId: number,
+  password: string | null,
+): Promise<SignatureListing> => call("list_signatures", { documentId, password });
+
+export const verifySignatures = (
+  documentId: number,
+  password: string | null,
+): Promise<VerifiedListing> => call("verify_signatures", { documentId, password });
 
 export const acknowledgeClose = (): Promise<void> => call("acknowledge_close");
 
@@ -657,6 +757,23 @@ export const attachmentDocumentPreview = (
   documentId: number,
   attachmentId: number,
 ): Promise<DocumentPreview> => call("attachment_document_preview", { documentId, attachmentId });
+
+/**
+ * Os bytes de um anexo PDF ou de texto, inteiros, para a busca de número `search`: o Rust soma
+ * o que cada uma extrai, e um número novo é uma busca nova.
+ */
+export const searchableBytes = (
+  documentId: number,
+  attachmentId: number,
+  search: number,
+): Promise<ArrayBuffer> => call("searchable_bytes", { documentId, attachmentId, search });
+
+/** O texto de um anexo `.docx` ou `.odt`, nos blocos da prévia e sem as imagens. */
+export const searchableDocument = (
+  documentId: number,
+  attachmentId: number,
+  search: number,
+): Promise<DocumentPreview> => call("searchable_document", { documentId, attachmentId, search });
 
 export const verifyAttachment = (documentId: number, attachmentId: number): Promise<Integrity> =>
   call("verify_attachment", { documentId, attachmentId });

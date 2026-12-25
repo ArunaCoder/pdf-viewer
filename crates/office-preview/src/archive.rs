@@ -45,6 +45,11 @@ impl<'a> Archive<'a> {
         })
     }
 
+    /// Quantos bytes já saíram da descompressão, até o teto da soma.
+    pub const fn inflated(&self) -> u64 {
+        self.max_total_bytes.saturating_sub(self.budget)
+    }
+
     /// Os nomes das entradas, em minúsculas.
     pub fn lowercase_names(&self) -> impl Iterator<Item = &str> {
         self.names.keys().map(String::as_str)

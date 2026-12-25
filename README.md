@@ -19,10 +19,12 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Acompanha o arquivo**: quando outro programa grava de novo o arquivo aberto, a aba passa para a versão nova na mesma página. Se há alteração por salvar, ela só avisa, e nada se perde. O app não prende o arquivo.
 - **Links de fora** mostram o destino e só abrem depois de uma pergunta, que avisa quando o texto do link mostra outro endereço. Um site pode ser liberado, e a liberação, desfeita nas Configurações.
 - **Formulários**: preencher e **salvar no próprio arquivo** ou numa cópia. O original só é trocado depois de o novo estar inteiro no disco, e nunca por cima do que outro programa gravou no meio-tempo; fechar a aba ou a janela com alterações pergunta antes.
-- **Assinaturas digitais**: aviso de documento assinado e lista com nome, data, motivo, local e o que cada assinatura abrange — se o documento foi alterado depois dela. A **validade não é conferida**, e o app diz isso.
+- **Formulários que calculam**: totais, formato e conferência dos campos, com número e data à brasileira (`1.234,56`), quando o PDF os traz. O código que faz isso veio do PDF, e por isso corre num interpretador isolado: só alcança os campos do formulário, não a internet, o computador nem os outros documentos, e é interrompido se demorar. Só começa quando a pessoa muda um campo; não corre em documento assinado, e pode ser desligado nas Configurações. Quando um total não pôde ser feito, uma faixa pede para conferir. O botão que calcula ou limpa com código próprio fica sem efeito.
+- **Assinaturas digitais**: aviso de documento assinado e, a pedido, a **conferência** de cada assinatura, em três respostas separadas: se o conteúdo é o que foi assinado, de quem é o certificado e se quem o emitiu é reconhecido, e o que entrou no arquivo depois dela. O que não dá para conferir se diz assim, com o motivo. A conferência não usa a rede, e por isso não diz se o certificado foi cancelado; carimbos de tempo não são conferidos, e a data é a que o arquivo declara. Quem responde pelo emissor é o Windows; quando ele não o conhece, o app o procura nas raízes da **ICP-Brasil** e do **gov.br**, que traz consigo, e diz que foi ele quem reconheceu. A assinatura da ICP-Brasil que não traz no arquivo os certificados entre a pessoa e a raiz ainda pode aparecer com o emissor não reconhecido.
 - **PDF protegido** por senha (a mesma senha libera a leitura dos anexos).
 - **Anexos**, pelos três caminhos do formato — árvore `EmbeddedFiles`, arquivos associados `/AF` (PDF/A-3, PDF 2.0) e anotações de clipe nas páginas:
   - lista com tipo, tamanho, descrição e página de origem, que aguenta milhares de arquivos, com filtro, ordem e seleção de vários; o que pode executar código já aparece marcado nela;
+  - **busca no conteúdo**, a partir de três anexos: PDF, `.docx`, `.odt`, texto, HTML e XML, com as mesmas regras da busca no documento. Mostra em quais arquivos o termo aparece, quantas vezes e um trecho, e abre cada um na primeira ocorrência. Imagem, planilha, arquivo com senha, digitalizado, danificado ou grande demais fica numa lista de não buscados, com o motivo, e "não aparece em nenhum" só é dito quando todos foram lidos por inteiro;
   - **portfólio PDF** abre direto nos arquivos, com as pastas e o arquivo inicial em destaque;
   - **pré-visualização** de imagem e texto; anexo PDF abre **em nova aba** (e os anexos dele também);
   - **pré-visualização de leitura** de `.docx` e `.odt` — títulos, numeração das cláusulas, tabelas, caixas de texto, notas, cabeçalho e rodapé, alterações controladas e imagens —, que avisa o que não mostra e o número que não pôde calcular, com o formato decidido pelo conteúdo, macros só avisadas e nada externo buscado;
@@ -36,7 +38,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 - **Abre como o documento pede** na primeira vez — sumário, anexos, páginas lado a lado, página inicial — e, depois, como foi deixado. Imprimir, tela cheia, link e script ao abrir ficam sem efeito.
 - **Propriedades**: metadados, idioma, senha, restrições do autor e os padrões que o arquivo diz seguir (PDF/A, PDF/UA, PDF/X), sempre como declaração dele: o app não os confere.
 - Leitura noturna; tema claro, escuro ou o do Windows.
-- Configurações: tema; zoom, rolagem, páginas lado a lado, painel e leitura noturna com que os documentos abrem; aviso de anexos; o nome que vai nas anotações; sites liberados; leitor padrão; e o que o app guarda sobre a leitura.
+- Configurações: tema; zoom, rolagem, páginas lado a lado, painel e leitura noturna com que os documentos abrem; aviso de anexos; cálculos dos formulários; o nome que vai nas anotações; sites liberados; leitor padrão; e o que o app guarda sobre a leitura.
 - **Quando algo dá errado**, a tela Sobre copia um diagnóstico — as versões e o fim do log, sem nomes nem caminhos de arquivo — para a pessoa mandar a quem ajuda. Nada sai do computador sozinho.
 - **Rede**: o app não a usa, com uma exceção, a **atualização automática**, que está pronta e ainda desligada. Quando for ligada, ele pergunta ao GitHub, no máximo uma vez por dia, qual é a versão mais nova, sem mandar nada sobre a pessoa ou os documentos. A versão nova só é instalada com o sim dela, depois de conferida a assinatura e resolvido o que estava por salvar. As abas voltam, menos as dos documentos que o app não pode guardar — todos, com "Lembrar os documentos abertos" desligado —, e a pergunta avisa antes. A procura pode ser desligada nas Configurações.
 
@@ -50,7 +52,7 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
 | Leitura | `PageDown` ou `Espaço` desce uma tela · `PageUp` ou `Shift+Espaço` sobe · `↓` `↑` `→` `←` rolam |
 | Mouse na página | `V` selecionar texto · `H` mão, que arrasta a página · `Z` zoom por área · `Ctrl+Shift+C` copiar região · `Ctrl+A` selecionar tudo |
 | Anotação | `Ctrl+E` abrir ou fechar a barra · `Ctrl+H` realçar o texto selecionado · `Ctrl+Z` desfazer · `Ctrl+Y` ou `Ctrl+Shift+Z` refazer · setas e `Delete` movem e apagam o que está selecionado · `Esc` volta à leitura |
-| Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior |
+| Busca | `Ctrl+F` buscar · `F3` próxima ocorrência · `Shift+F3` anterior (também na prévia do anexo achado pela busca) |
 | Zoom | `Ctrl +` aumentar · `Ctrl −` diminuir · `Ctrl+0` página inteira · `Ctrl+1` tamanho real · `Ctrl+2` ajustar à largura |
 | Página | `Ctrl+R` girar à direita · `Ctrl+Shift+R` girar à esquerda |
 | Janela | `F4` painel lateral · `Ctrl+Shift+A` anexos · `F6` e `Shift+F6` próxima área e anterior · `F11` tela cheia · `Ctrl+L` apresentação · `Ctrl+,` configurações · `F1` lista de atalhos |
@@ -69,10 +71,13 @@ crates/pdf-attachments/   núcleo puro (sem Tauri, sem disco): lê, classifica e
   tests/                  PDFs montados em memória para cada caso, mais um acervo de outros produtores em corpus/
   examples/sample_pdf.rs  gera um PDF de amostra com anexos de todos os tipos
 crates/office-preview/    núcleo puro: lê .docx e .odt como entrada hostil e devolve blocos com tipo
+crates/signature-check/   confere as assinaturas: as regras são daqui, e a conta e a cadeia de certificados, do Windows
+  roots/                  raízes da ICP-Brasil e do gov.br; como atualizá-las está em docs/raizes.md
+  samples/                PDFs assinados com certificados de teste, gerados por apps/viewer/scripts/signed-samples.ts
 apps/viewer/              o app
   src/                    webview TypeScript (pdf.js, que também monta os PDFs novos), design system em styles/
   e2e/                    testes de interface: o webview compilado no navegador, com o Rust simulado
-  scripts/                licenças de terceiros, prova do instalador e notas de lançamento
+  scripts/                licenças de terceiros, prova do instalador, notas de lançamento e PDFs assinados de teste
   src-tauri/              casca Rust: comandos IPC, documentos, preferências, recentes, escrita segura
     installer/            textos e registro no Windows do instalador NSIS
 ```

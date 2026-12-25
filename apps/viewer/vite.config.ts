@@ -4,18 +4,20 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig, type Plugin } from "vite";
 
+import { fixedSandbox } from "./scripts/pdfjs-sandbox.ts";
+import { formattedNumber } from "./src/form-numbers.ts";
+
 // A porta é fixa (strictPort) porque o tauri.conf.json aponta para ela no devUrl.
 const host = process.env.TAURI_DEV_HOST;
 
 /// Os recursos que o pdf.js busca em runtime, por URL, e que o bundler não enxerga: os
 /// CMaps das fontes CJK, as 14 fontes padrão, os decodificadores WebAssembly (JPEG 2000,
-/// JBIG2, perfis de cor), o perfil ICC e os ícones das anotações sem aparência própria.
+/// JBIG2, perfis de cor) e o interpretador dos cálculos de formulário, o perfil ICC e os ícones
+/// das anotações sem aparência própria.
 /// Copiados para `public/pdfjs/` a cada build — a pasta é derivada e ignorada pelo git —, saem
 /// no `dist/` servidos pela própria origem do app, que é o que a CSP permite.
 const PDFJS_ASSETS: Array<{ from: string; to: string; only?: RegExp }> = [
-  ...["cmaps", "standard_fonts", "iccs"].map((dir) => ({ from: dir, to: dir })),
-  // Menos o QuickJS, que roda o JavaScript de um PDF: o app não o roda.
-  { from: "wasm", to: "wasm", only: /^(?!quickjs)/ },
+  ...["cmaps", "standard_fonts", "wasm", "iccs"].map((dir) => ({ from: dir, to: dir })),
   // O resto da pasta são os botões do visualizador do pdf.js, que o app não usa.
   { from: "web/images", to: "images", only: /^annotation-.*\.svg$/ },
 ];
@@ -108,23 +110,67 @@ const COUNTING_FIX: Change[] = [
   { from: "posInKids:0});e.posInKids++}return r}", to: "posInKids:0})}return r}" },
 ];
 
+/// Quando o PDF manda refazer o desenho dos campos, o pdf.js mostra e imprime o número cru
+/// (`1234.56`) no campo que tem formato. Aqui ele sai como o formato manda.
+const NUMBER_FIX: Change[] = [
+  {
+    from: '"string"!=typeof this.data.fieldValue&&(this.data.fieldValue="");',
+    to: `"string"!=typeof this.data.fieldValue&&(this.data.fieldValue="");if(this._needAppearances){const text=(${formattedNumber.toString()})(this.data.fieldValue,this.data.actions?.get("Format"));if(text!==null){this._formattedValue=text;this.data.textContent=[text]}}`,
+  },
+  {
+    from: "if(void 0===i){i=this.data.fieldValue;if(!i)return",
+    to: "if(void 0===i){i=this._formattedValue??this.data.fieldValue;if(!i)return",
+  },
+];
+
+/// Ao fechar o documento que se lê por faixas, o pdf.js cala a falha das que ainda não vieram, e
+/// quem precisava delas as pede de novo e espera para sempre: o worker ficaria vivo, com tudo o
+/// que leu. Aqui a falha chega a quem as pediu, que para ali; se era a própria abertura, sem um
+/// erro que ninguém trata.
+const CLOSING_FIX: Change[] = [
+  {
+    from: "return n.promise.catch(e=>{if(!this.#D)throw e})}getStream()",
+    to: "return n.promise}getStream()",
+  },
+  {
+    from: "then(onSuccess,function(e){ensureNotTerminated();e instanceof XRefParseException",
+    to: "then(onSuccess,function(e){e instanceof XRefParseException",
+  },
+];
+
 /// A Apache-2.0 pede que o arquivo modificado diga que o foi.
 const WORKER_NOTICE = `/* This file was modified by Violeta PDF: when counting the pages of a damaged document,
- * pdf.js goes on after a page it cannot read, instead of stopping there. The change is in
- * apps/viewer/vite.config.ts, at https://github.com/ArunaCoder/pdf-viewer. */
+ * pdf.js goes on after a page it cannot read, instead of stopping there; a number is shown in the
+ * format of its field when the file has no drawing of it; and a document closed while it was being
+ * read no longer waits for what it had asked for. The changes are in apps/viewer/vite.config.ts,
+ * at https://github.com/ArunaCoder/pdf-viewer. */
 `;
 
 function writePdfjsWorker(): void {
   const name = "pdf.worker.min.mjs";
   const source = new URL(`node_modules/pdfjs-dist/build/${name}`, import.meta.url);
-  const code = changed(readFileSync(source, "utf8"), COUNTING_FIX);
+  const changes = [...COUNTING_FIX, ...NUMBER_FIX, ...CLOSING_FIX];
+  const code = changed(readFileSync(source, "utf8"), changes);
   writeFileSync(new URL(`public/pdfjs/${name}`, import.meta.url), WORKER_NOTICE + code);
+}
+
+const SANDBOX_NOTICE = `/* This file was modified by Violeta PDF: form calculations read, check and write numbers and
+ * dates the Brazilian way, and never return a total they could not compute. The changes are in
+ * apps/viewer/scripts/pdfjs-sandbox.ts, at https://github.com/ArunaCoder/pdf-viewer. */
+`;
+
+function writePdfjsSandbox(): void {
+  const name = "pdf.sandbox.mjs";
+  const source = new URL(`node_modules/pdfjs-dist/build/${name}`, import.meta.url);
+  const code = fixedSandbox(readFileSync(source, "utf8"));
+  writeFileSync(new URL(`public/pdfjs/${name}`, import.meta.url), SANDBOX_NOTICE + code);
 }
 
 // Do zero: o que uma versão anterior copiou e esta não copia não fica para trás.
 rmSync(fileURLToPath(new URL("public/pdfjs", import.meta.url)), { recursive: true, force: true });
 copyPdfjsAssets();
 writePdfjsWorker();
+writePdfjsSandbox();
 
 /// A CSP de produção, lida de onde o Tauri a lê: o `vite preview`, que serve o build aos
 /// testes de interface, roda sob a mesma régua do app instalado.
@@ -151,6 +197,7 @@ export default defineConfig({
     watch: { ignored: ["**/src-tauri/**"] },
   },
   preview: { headers: { "Content-Security-Policy": productionCsp() } },
+  worker: { format: "es" },
   build: {
     // WebView2 é Chromium atual: o `await` de topo de módulo que carrega o pdf.js
     // (`src/pdfjs.ts`) não precisa de transpilação.

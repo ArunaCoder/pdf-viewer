@@ -13,7 +13,6 @@ import {
 import { el } from "./dom";
 import { formatBytes, formatDate } from "./format";
 import { type PDFDocumentProxy, pdfjsLib } from "./pdfjs";
-import { noticeText, type SignatureReading } from "./signatures";
 import { button, modal } from "./ui";
 
 export interface PropertiesSource {
@@ -24,7 +23,8 @@ export interface PropertiesSource {
   size: number;
   /** Se o documento só abriu depois de uma senha. */
   password: boolean;
-  signatures: Promise<SignatureReading>;
+  /** O que se sabe das assinaturas; `null` se não há nenhuma. */
+  signatures: Promise<string | null>;
 }
 
 interface InfoDictionary {
@@ -117,12 +117,12 @@ function securitySection(
   password: boolean,
   dictionary: InfoDictionary,
   permissions: ReadonlySet<number> | null,
-  signatures: SignatureReading,
+  signatures: string | null,
 ): HTMLElement {
   const flags = pdfjsLib.PermissionFlag;
   const facts: Fact[] = [
     ["Pede senha para abrir", yesNo(password)],
-    ["Assinaturas digitais", noticeText(signatures) ?? "Nenhuma"],
+    ["Assinaturas digitais", signatures ?? "Nenhuma"],
   ];
   if (permissions === null || !restricts(permissions, flags)) {
     // A cifra que não diz as permissões de um jeito legível não vira "nenhuma restrição".

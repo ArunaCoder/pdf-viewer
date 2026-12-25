@@ -34,6 +34,14 @@ export function formatIsoDate(iso: string | null): string | null {
   return Number.isNaN(date.getTime()) ? null : dateTime.format(date);
 }
 
+const day = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short" });
+
+/** O dia de uma data ISO 8601 do núcleo, no fuso local; travessão se ela não se lê. */
+export function formatIsoDay(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "—" : day.format(date);
+}
+
 /** Uma data já em `Date`, em data e hora locais. */
 export function formatDate(date: Date | null): string | null {
   return date === null || Number.isNaN(date.getTime()) ? null : dateTime.format(date);

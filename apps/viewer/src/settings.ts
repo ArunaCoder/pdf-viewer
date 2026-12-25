@@ -32,6 +32,10 @@ export interface Settings {
     /** Se um aviso conta que o documento que abriu tem anexos. */
     notice: boolean;
   };
+  forms: {
+    /** Se os formulários fazem as contas que trazem prontas. */
+    calculate: boolean;
+  };
   /** Com que se anota: o escolhido por último em cada ferramenta. */
   annotation: {
     /** O nome gravado nas anotações novas; vazio, nenhum. */
@@ -110,6 +114,7 @@ export function merged(settings: Settings, change: SettingsChange): Settings {
     reading: { ...settings.reading, ...change.reading },
     attachments: { ...settings.attachments, ...change.attachments },
     annotation: { ...settings.annotation, ...change.annotation },
+    forms: { ...settings.forms, ...change.forms },
     privacy: { ...settings.privacy, ...change.privacy },
     links: { ...settings.links, ...change.links },
     updates: { ...settings.updates, ...change.updates },

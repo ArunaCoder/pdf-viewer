@@ -132,7 +132,9 @@ test("o foco do teclado se vê em cada parada da janela", async ({ app }) => {
     const seen = await page.evaluate(() => {
       const node = document.activeElement;
       if (!node || node === document.body) return { what: "nada", visible: true };
-      const marks = [node, node.closest(".search-box, .zoom-box")].filter((one) => one !== null);
+      // Estes campos mostram o foco na caixa em volta deles.
+      const field = node.closest(".search-box, .zoom-box, .attachment-filter");
+      const marks = [node, field].filter((one) => one !== null);
       const visible = marks.some((one) => {
         const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(one);
         return (outlineStyle !== "none" && outlineWidth !== "0px") || boxShadow !== "none";

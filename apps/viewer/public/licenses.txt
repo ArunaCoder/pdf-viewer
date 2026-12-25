@@ -13,13 +13,18 @@ está no programa instalado; depois, os textos das licenças.
 O pdf.js traz dentro dele o Fluent (Apache-2.0, https://github.com/projectfluent/fluent.js) e os
 recursos das pastas cmaps, standard_fonts, wasm e iccs, com as licenças impressas adiante. As
 fontes Liberation estão sob a GPL-2.0, com exceção para os documentos que as usam, e o
-código-fonte delas está em https://github.com/liberationfonts/liberation-1.7-fonts.
+código-fonte delas está em https://github.com/liberationfonts/liberation-1.7-fonts. O
+interpretador dos cálculos de formulário é o QuickJS (MIT, https://github.com/bellard/quickjs),
+na forma que a Mozilla lhe dá (MIT, https://github.com/mozilla/pdf.js.quickjs).
 
-O Violeta PDF altera dois arquivos do pdf.js. Em pdf.worker.min.mjs, a contagem das páginas de um
-PDF danificado segue adiante depois da página que não se lê, em vez de parar nela. Em pdf.mjs, que
-vai dentro de um dos arquivos da pasta assets, o lugar de cada imagem é anotado também dentro de
-um grupo de transparência, e com mais precisão. Os dois dizem que foram alterados, e as mudanças
-estão em apps/viewer/vite.config.ts, no repositório do Violeta PDF
+O Violeta PDF altera três arquivos do pdf.js. Em pdf.worker.min.mjs, a contagem das páginas de um
+PDF danificado segue adiante depois da página que não se lê, em vez de parar nela; o número de um
+campo sem desenho sai no formato do campo; e o documento fechado no meio da leitura não espera
+pelo que já tinha pedido. Em pdf.sandbox.mjs, os cálculos de formulário leem, conferem e escrevem
+número e data à brasileira. Em pdf.mjs, que vai dentro de um dos arquivos da pasta assets, o lugar
+de cada imagem é anotado também dentro de um grupo de transparência, e com mais precisão. Os três
+dizem que foram alterados, e as mudanças estão em apps/viewer/vite.config.ts e
+apps/viewer/scripts/pdfjs-sandbox.ts, no repositório do Violeta PDF
 (https://github.com/ArunaCoder/pdf-viewer).
 
 O programa que monta estes arquivos, o Vite, deixa neles um trecho seu.
@@ -1346,6 +1351,59 @@ Affirmer's express Statement of Purpose.
 
 For more information, please see
 http://creativecommons.org/publicdomain/zero/1.0/
+
+================================================================================
+QuickJS
+================================================================================
+
+QuickJS Javascript Engine
+
+Copyright (c) 2017-2021 Fabrice Bellard
+Copyright (c) 2017-2021 Charlie Gordon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+================================================================================
+pdf.js.quickjs
+================================================================================
+
+MIT License
+
+Copyright (c) 2026 Mozilla Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ================================================================================
 Vite 8.3.8

@@ -2889,6 +2889,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "signature-check",
  "strum",
  "tauri",
  "tauri-build",
@@ -3690,6 +3691,18 @@ checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
 dependencies = [
  "errno",
  "libc",
+]
+
+[[package]]
+name = "signature-check"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "pdf-attachments",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "windows",
+ "windows-collections",
 ]
 
 [[package]]

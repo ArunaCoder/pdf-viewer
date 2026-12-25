@@ -1,6 +1,7 @@
 // A lista de anexos como dado: o filtro, a ordem, as pastas e a seleção. Funções puras: a
 // suíte do Vitest as cobre.
 
+import type { Excerpt } from "./find-results";
 import { typeLabel } from "./format";
 import type { Attachment } from "./ipc";
 import { plain } from "./typeahead";
@@ -15,23 +16,37 @@ export const SORT_NAMES = {
 
 export type Sort = keyof typeof SORT_NAMES;
 
+/** O que a busca no conteúdo diz do anexo, na linha dele. */
+export interface RowHit {
+  text: string;
+  /** A página da primeira ocorrência, em PDF. */
+  page: number | null;
+  /** O trecho dela; `null` quando o termo não apareceu no conteúdo. */
+  excerpt: Excerpt | null;
+}
+
+/** O que a busca no conteúdo diz de cada anexo, pelo id. */
+export type ContentHits = ReadonlyMap<number, RowHit>;
+
 export type ListRow =
   | { kind: "folder"; path: string[]; count: number }
-  | { kind: "attachment"; attachment: Attachment };
+  /** `hit` só enquanto se busca também no conteúdo. */
+  | { kind: "attachment"; attachment: Attachment; hit: RowHit | null };
 
 const collator = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
 
 /**
  * As linhas da lista: os anexos que têm no nome, na descrição, no tipo ou na pasta todas as
  * palavras de `query`, na ordem pedida, e cada pasta com os dela embaixo. Os que não estão em
- * pasta nenhuma vêm primeiro.
+ * pasta nenhuma vêm primeiro. Com `hits`, entram também os que têm o termo no conteúdo.
  */
 export function listRows(
   attachments: readonly Attachment[],
-  { query, sort }: { query: string; sort: Sort },
+  { query, sort, hits = null }: { query: string; sort: Sort; hits?: ContentHits | null },
 ): ListRow[] {
   const words = plain(query).split(/\s+/).filter(Boolean);
   const found = attachments.filter((attachment) => {
+    if (hits?.get(attachment.id)?.excerpt) return true;
     const text = searchable(attachment);
     return words.every((word) => text.includes(word));
   });
@@ -44,7 +59,7 @@ export function listRows(
   }
   return [...folders.values()]
     .sort((a, b) => comparePaths(a[0]?.folder ?? [], b[0]?.folder ?? []))
-    .flatMap((inside) => folderRows(sorted(inside, sort)));
+    .flatMap((inside) => folderRows(sorted(inside, sort), hits));
 }
 
 function searchable(attachment: Attachment): string {
@@ -52,8 +67,14 @@ function searchable(attachment: Attachment): string {
   return plain([name, description ?? "", typeLabel(attachment), ...folder].join("\n"));
 }
 
-function folderRows(attachments: Attachment[]): ListRow[] {
-  const rows = attachments.map((attachment): ListRow => ({ kind: "attachment", attachment }));
+function folderRows(attachments: Attachment[], hits: ContentHits | null): ListRow[] {
+  const rows = attachments.map(
+    (attachment): ListRow => ({
+      kind: "attachment",
+      attachment,
+      hit: hits?.get(attachment.id) ?? null,
+    }),
+  );
   const path = attachments[0]?.folder ?? [];
   if (path.length === 0) return rows;
   return [{ kind: "folder", path, count: attachments.length }, ...rows];

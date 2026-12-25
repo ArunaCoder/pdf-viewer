@@ -3,7 +3,7 @@
 import type { Locator } from "@playwright/test";
 
 import type { Signature } from "../src/ipc";
-import { expect, test, type ViewerApp } from "./app";
+import { expect, goodCheck, test, type ViewerApp } from "./app";
 import { type PdfSpec, textPdf } from "./pdf";
 
 async function openProperties(app: ViewerApp, spec: Partial<PdfSpec>): Promise<Locator> {
@@ -122,7 +122,7 @@ test("o documento que só abriu com senha diz isso", async ({ app }) => {
   await expect(factOf(dialog, "Pede senha para abrir")).toHaveText("Sim");
 });
 
-test("a assinatura aparece como presente, e não como válida", async ({ app }) => {
+test("a assinatura só aparece como conferida depois de conferida", async ({ app }) => {
   const signature: Signature = {
     kind: "signature",
     signer: "Ana Lima",
@@ -132,11 +132,21 @@ test("a assinatura aparece como presente, e não como válida", async ({ app }) 
     coverage: "whole_document",
   };
   await app.launch({
-    documents: [{ name: "a.pdf", bytes: textPdf("A", 1), signatures: [signature] }],
+    documents: [
+      { name: "a.pdf", bytes: textPdf("A", 1), signatures: [signature], checks: [goodCheck()] },
+    ],
   });
   const dialog = await showProperties(app);
   await expect(factOf(dialog, "Assinaturas digitais")).toHaveText(
-    "Este documento tem 1 assinatura digital. A validade não foi conferida.",
+    "Este documento tem 1 assinatura digital. A validade ainda não foi conferida.",
+  );
+  await app.page.keyboard.press("Escape");
+
+  await app.workspace.getByRole("button", { name: "Conferir assinaturas" }).click();
+  await expect(app.page.getByRole("dialog").getByRole("listitem")).toContainText("Ana Lima");
+  await app.page.keyboard.press("Escape");
+  await expect(factOf(await showProperties(app), "Assinaturas digitais")).toContainText(
+    "Assinatura conferida",
   );
 });
 

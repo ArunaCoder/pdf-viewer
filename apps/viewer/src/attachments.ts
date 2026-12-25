@@ -21,6 +21,7 @@ import {
   savedNotice,
 } from "./attachment-notes";
 import { AttachmentPreview, warningNote } from "./attachment-preview";
+import { ContentSearch } from "./attachment-search-view";
 import { append, clear, el } from "./dom";
 import { countLabel, originLabel } from "./format";
 import { type IconName, icon } from "./icons";
@@ -38,16 +39,16 @@ import {
   type Unreadable,
   verifyAttachment,
 } from "./ipc";
+import type { Term } from "./text-search";
 import { button, type MenuEntry, showMenu, toast, withProgress } from "./ui";
 
-/** De quantos anexos em diante a seleção poupa trabalho, e de quantos em diante o filtro. */
-const MIN_TO_SELECT = 3;
-const MIN_TO_FILTER = 8;
+/** De quantos anexos em diante procurar entre eles e marcar vários poupa trabalho. */
+const MIN_TO_CHOOSE = 3;
 
 export interface AttachmentHost {
   documentId: number;
-  /** Abre o documento que saiu de um anexo numa aba nova. */
-  openDocument(info: DocumentInfo): void;
+  /** Abre o documento que saiu de um anexo numa aba nova, com a busca por `found` já feita. */
+  openDocument(info: DocumentInfo, found: Term | null): void;
 }
 
 /** Um clipe desenhado na página: o nome que o pdf.js leu e a página em que ele está. */
@@ -96,8 +97,9 @@ export class AttachmentsPanel {
       autocomplete: "off",
       spellcheck: "false",
     },
-    on: { input: () => this.arrange(), keydown: (event) => this.onFilterKey(event) },
+    on: { input: () => this.typed(), keydown: (event) => this.onFilterKey(event) },
   });
+  private readonly content: ContentSearch;
   private readonly clearFilter = button({
     icon: "x",
     title: "Limpar filtro",
@@ -120,16 +122,19 @@ export class AttachmentsPanel {
     on: { change: () => this.selectShown(this.allBox.checked) },
   });
   private readonly status = el("span", { class: "attachment-status", attrs: { role: "status" } });
-  private readonly tools = el("div", { class: "attachment-tools" }, [
-    this.finding,
-    el("div", { class: "attachment-selection" }, [
-      el("label", {}, [this.allBox, "Selecionar todos"]),
-      this.status,
-    ]),
-  ]);
+  private readonly tools: HTMLElement;
   private readonly noneFound = el("div", { class: "empty-note" }, [
     icon("search", 22),
     el("p", { text: "Nenhum anexo com esse filtro." }),
+    button({
+      label: "Buscar também no conteúdo",
+      variant: "soft",
+      size: "sm",
+      onClick: () => {
+        this.filter.focus();
+        this.content.setOn(true);
+      },
+    }),
   ]);
   private readonly grid = new AttachmentGrid(this.body, {
     activate: (attachment) => void this.activate(attachment),
@@ -155,6 +160,32 @@ export class AttachmentsPanel {
     private readonly host: AttachmentHost,
     onClose: () => void,
   ) {
+    this.content = new ContentSearch({
+      documentId: host.documentId,
+      inOrder: () =>
+        listRows(this.attachments, { query: "", sort: this.sort }).flatMap((row) =>
+          row.kind === "attachment" ? [row.attachment] : [],
+        ),
+      changed: (restarted) => this.arrange(restarted),
+      switched: () => {
+        const name = this.content.on ? "Buscar nos anexos" : "Filtrar anexos";
+        this.filter.placeholder = name;
+        this.filter.setAttribute("aria-label", name);
+        this.arrange();
+      },
+      announce: (text) => this.announce(text),
+      open: (attachment) => void this.activate(attachment),
+      focusField: () => this.filter.focus(),
+    });
+    this.tools = el("div", { class: "attachment-tools" }, [
+      this.finding,
+      this.content.controls,
+      this.content.progress,
+      el("div", { class: "attachment-selection" }, [
+        el("label", {}, [this.allBox, "Selecionar todos"]),
+        this.status,
+      ]),
+    ]);
     this.root = el("aside", { class: "drawer", attrs: { "aria-label": "Anexos" } }, [
       el("header", { class: "drawer-header" }, [
         el("div", { class: "drawer-title" }, [
@@ -174,6 +205,7 @@ export class AttachmentsPanel {
   }
 
   destroy(): void {
+    this.content.destroy();
     this.grid.destroy();
   }
 
@@ -195,6 +227,8 @@ export class AttachmentsPanel {
     this.state = { kind: "ready", listing };
     const ids = new Set(listing.attachments.map(({ id }) => id));
     this.selected = new Set([...this.selected].filter((id) => ids.has(id)));
+    // Antes de desenhar: os resultados que há são dos anexos da lista anterior.
+    this.content.setListing(listing);
     this.render();
     // O clipe pode ter sido clicado antes de a lista chegar.
     if (this.clip) this.reveal(this.clip);
@@ -204,7 +238,11 @@ export class AttachmentsPanel {
   /** Conta a quem não vê a tela que o painel se abriu a pedido do documento. */
   announceOpening(): void {
     const files = countLabel(this.attachments.length, "arquivo", "arquivos");
-    this.announcement.textContent = `O documento abriu o painel de anexos, com ${files}.`;
+    this.announce(`O documento abriu o painel de anexos, com ${files}.`);
+  }
+
+  private announce(text: string): void {
+    this.announcement.textContent = text;
   }
 
   setFailure(failure: IpcFailure): void {
@@ -240,8 +278,7 @@ export class AttachmentsPanel {
     const count = this.attachments.length;
     this.count.textContent = count > 0 ? count.toLocaleString("pt-BR") : "";
     this.saveMany.hidden = count < 2;
-    this.tools.hidden = count < MIN_TO_SELECT;
-    this.finding.hidden = count < MIN_TO_FILTER;
+    this.tools.hidden = count < MIN_TO_CHOOSE;
     switch (this.state.kind) {
       case "loading":
         this.body.append(
@@ -276,7 +313,9 @@ export class AttachmentsPanel {
       this.body.append(warningNote(missing));
     }
     if (listing.portfolio && attachments.length > 0) this.body.append(portfolioNote());
-    if (attachments.length > 0) this.body.append(this.grid.root, this.noneFound);
+    if (attachments.length > 0) {
+      this.body.append(this.grid.root, this.noneFound, this.content.leftovers);
+    }
     append(this.body, [
       unreadableSection(
         unreadable.filter((item) => item.reason === "missing_stream"),
@@ -291,16 +330,18 @@ export class AttachmentsPanel {
     ]);
   }
 
-  /** Refaz a lista com o filtro e a ordem que valem. */
-  private arrange(): void {
+  /** Refaz a lista com o filtro e a ordem que valem; do alto, a não ser que ela só cresça. */
+  private arrange(fromTop = true): void {
     const { attachments } = this;
+    const { hits } = this.content;
     const query = this.filter.value;
-    const rows = listRows(attachments, { query, sort: this.sort });
+    const rows = listRows(attachments, { query, sort: this.sort, hits });
     this.clearFilter.hidden = query === "";
     this.sortButton.classList.toggle("active", this.sort !== "document");
-    this.noneFound.hidden = rows.length > 0;
-    this.body.scrollTop = 0;
-    this.grid.show(rows, attachments.length >= MIN_TO_SELECT);
+    // Da busca no conteúdo, quem diz que não achou é ela, com o que ficou por buscar.
+    this.noneFound.hidden = rows.length > 0 || hits !== null;
+    if (fromTop) this.body.scrollTop = 0;
+    this.grid.show(rows, attachments.length >= MIN_TO_CHOOSE);
     this.setSelected(this.selected);
   }
 
@@ -315,7 +356,8 @@ export class AttachmentsPanel {
     if (label) label.textContent = selected.size > 0 ? "Salvar seleção" : "Salvar todos";
     const status = listStatus({
       total: this.attachments.length,
-      shown: shown.length,
+      // A busca no conteúdo conta por si, e a cada anexo que termina este número mudaria.
+      shown: this.content.hits === null ? shown.length : this.attachments.length,
       selected: selected.size,
       hidden: selected.size - visible,
     });
@@ -333,7 +375,15 @@ export class AttachmentsPanel {
 
   private setFilter(query: string): void {
     this.filter.value = query;
-    this.arrange();
+    this.typed();
+  }
+
+  private typed(): void {
+    const query = this.filter.value;
+    this.content.type(query);
+    this.clearFilter.hidden = query === "";
+    // A busca no conteúdo refaz a lista quando tiver o que mostrar.
+    if (!this.content.on || query.trim() === "") this.arrange();
   }
 
   private resetFilter(): void {
@@ -343,6 +393,7 @@ export class AttachmentsPanel {
 
   private onFilterKey(event: KeyboardEvent): void {
     if (event.key === "Escape" && this.filter.value !== "") this.resetFilter();
+    else if (event.key === "Enter") this.content.type(this.filter.value, true);
     else if (event.key !== "ArrowDown" || !this.grid.focus()) return;
     event.preventDefault();
     event.stopPropagation();
@@ -409,12 +460,13 @@ export class AttachmentsPanel {
     // O segundo clique de um duplo clique não abre a segunda aba.
     if (this.opening.has(attachment.id)) return;
     this.opening.add(attachment.id);
+    const found = this.content.foundIn(attachment)?.term ?? null;
     try {
       const info = await withProgress(
         `Abrindo ${attachment.name}…`,
         openAttachmentAsDocument(this.host.documentId, attachment.id),
       );
-      this.host.openDocument(info);
+      this.host.openDocument(info, found);
       warnIfSuspect(attachment, await verifyAttachment(this.host.documentId, attachment.id));
     } catch (error) {
       toast("error", toFailure(error).message);
@@ -476,6 +528,7 @@ export class AttachmentsPanel {
         save: (one) => this.save(one),
       },
       attachment,
+      this.content.foundIn(attachment),
     ).open();
   }
 }

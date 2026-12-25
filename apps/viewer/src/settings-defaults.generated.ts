@@ -22,6 +22,9 @@ export const DEFAULT_SETTINGS: Settings = {
   attachments: {
     notice: true,
   },
+  forms: {
+    calculate: true,
+  },
   links: {
     trustedSites: [],
   },

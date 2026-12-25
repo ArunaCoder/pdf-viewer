@@ -67,8 +67,15 @@
   .attachment-note.neutral svg,
   .feature-chips .icon,
   .recent-state .icon,
-  .signature-coverage.attention .icon {
+  [data-level] > :is(.icon, .notice-icon) {
     color: inherit;
+  }
+
+  /* O andamento é só fundo, que o sistema apaga. */
+  .print-progress::-webkit-progress-value,
+  .attachment-progress progress::-webkit-progress-value {
+    forced-color-adjust: none;
+    background: Highlight;
   }
 
   .btn.active,
@@ -145,6 +152,16 @@
     forced-color-adjust: none;
     background: Mark;
     color: MarkText;
+  }
+
+  ::highlight(preview-match) {
+    background-color: Mark;
+    color: MarkText;
+  }
+
+  ::highlight(preview-match-current) {
+    background-color: Highlight;
+    color: HighlightText;
   }
 
   .thumb.current .thumb-frame,

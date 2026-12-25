@@ -27,6 +27,12 @@ window.addEventListener("error", (event) => {
   reportFailure();
 });
 window.addEventListener("unhandledrejection", (event) => {
+  // O que o pdf.js interrompe porque o documento se fechou no meio da leitura também não é: não
+  // há mais quem espere a resposta.
+  if (event.reason instanceof Error && event.reason.name === "AbortException") {
+    event.preventDefault();
+    return;
+  }
   void logError(`webview unhandled rejection: ${String(event.reason)}`);
   reportFailure();
 });

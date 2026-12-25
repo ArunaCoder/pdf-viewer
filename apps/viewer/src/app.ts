@@ -53,6 +53,7 @@ import { showShortcuts } from "./shortcuts-dialog";
 import { type TabActions, tabEntries, tabListEntries } from "./tab-menus";
 import { cycleIndex, indexAfterClose, insertionIndex, moveItem, restoredOrder } from "./tab-order";
 import { TabStrip } from "./tab-strip";
+import type { Term } from "./text-search";
 import { Toolbar, type ToolbarActions } from "./toolbar";
 import { isTypingTarget } from "./typing-target";
 import {
@@ -306,8 +307,12 @@ export class App {
   }
 
   /** A aba do documento: a que já existe, se ele já está aberto, ou uma nova. A que volta de
-   * ser fechada tem o lugar dela, `place`. */
-  private add(info: DocumentInfo, activate: boolean, place?: number): void {
+   * ser fechada tem o lugar dela, `place`; a que vem de uma busca nos anexos, o termo dela. */
+  private add(
+    info: DocumentInfo,
+    activate: boolean,
+    { place, found = null }: { place?: number; found?: Term | null } = {},
+  ): void {
     this.countDelivery(info);
     const open = this.views.find((view) => view.info.id === info.id);
     const older = open ? undefined : this.olderVersionOf(info);
@@ -318,9 +323,11 @@ export class App {
     }
     const tabs = this.views.map((view) => view.info);
     const view = open ?? this.insert(info, place ?? insertionIndex(info, tabs));
+    // Antes de a aba vir à frente, que é quando a barra lê dela o termo.
+    if (found) view.findFromStart(found);
     if (activate || !this.active) this.activate(view);
     else void this.refresh();
-    if (!open && activate && place === undefined) void this.tellResumed(view);
+    if (!open && activate && place === undefined && !found) void this.tellResumed(view);
   }
 
   /** A aba do mesmo arquivo de antes de ele mudar, se nela não há nada por salvar: o arquivo
@@ -366,7 +373,7 @@ export class App {
   /** A aba do documento `info`, escondida e ainda fora da faixa. */
   private create(info: DocumentInfo): DocumentView {
     const view = new DocumentView(info, {
-      openDocument: (opened) => this.add(opened, true),
+      openDocument: (opened, found) => this.add(opened, true, { found }),
       changed: (changed) => this.changed(changed),
       close: (closing) => void this.close(closing),
       activate: (chosen) => this.activate(chosen),
@@ -522,7 +529,7 @@ export class App {
       await this.closing;
       try {
         const tab = await reopenClosedTab();
-        if (tab.state === "opened") this.add(tab.document, true, tab.place);
+        if (tab.state === "opened") this.add(tab.document, true, { place: tab.place });
         else if (tab.state === "failed") reportFailures([tab]);
         else toast("info", "Não há aba fechada para reabrir.");
       } catch (error) {
