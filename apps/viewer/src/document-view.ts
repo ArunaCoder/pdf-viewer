@@ -28,6 +28,7 @@ import { FormCalculator } from "./form-calculation";
 import { type FormArea, formArea } from "./form-isolation";
 import { nameFormFields } from "./form-names";
 import { formatBytes } from "./format";
+import { foundPlace, landOn } from "./found-place";
 import { Gestures } from "./gestures";
 import { HandTool } from "./hand-tool";
 import { icon } from "./icons";
@@ -1138,7 +1139,14 @@ export class DocumentView {
     this.withSearch(() => this.search.runFromStart(term));
   }
 
-  clearFind(): void {
+  /** Encerra a busca, e a leitura segue da ocorrência em destaque. */
+  leaveFind(): void {
+    // Com uma ferramenta de anotar, o texto selecionado é o que ela vai marcar.
+    const place = this.state.annotating ? null : foundPlace(this.container);
+    // O campo some em seguida, e o foco não pode sumir com ele.
+    this.focus();
+    // O pdf.js tira o destaque um instante depois, e refaz o texto ao tirá-lo.
+    if (place) this.eventBus.on("updatetextlayermatches", () => landOn(place), { once: true });
     this.withSearch(() => this.search.clear());
   }
 
