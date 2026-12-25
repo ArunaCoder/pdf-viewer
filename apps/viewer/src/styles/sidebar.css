@@ -1,6 +1,7 @@
 /* ── Barra lateral ───────────────────────────────────────────────────────── */
 
-.sidebar {
+/* Não é `sidebar`: o CSS do pdf.js tem uma com esse nome, com cantos, sombra e folga dele. */
+.sidebar-root {
   position: relative;
   display: flex;
   flex-direction: column;

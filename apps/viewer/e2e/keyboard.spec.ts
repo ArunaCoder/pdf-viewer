@@ -292,7 +292,7 @@ test.describe("atalhos", () => {
     await app.launch({ documents });
     const area = () =>
       app.page.evaluate(() =>
-        [".tabs", ".toolbar", ".sidebar", ".viewer-container"].find((selector) =>
+        [".tabs", ".toolbar", ".sidebar-root", ".viewer-container"].find((selector) =>
           document.activeElement?.closest(selector),
         ),
       );
@@ -302,9 +302,9 @@ test.describe("atalhos", () => {
       await app.page.keyboard.press("F6");
       seen.push(await area());
     }
-    expect(seen).toEqual([".tabs", ".toolbar", ".sidebar", ".viewer-container"]);
+    expect(seen).toEqual([".tabs", ".toolbar", ".sidebar-root", ".viewer-container"]);
     await app.page.keyboard.press("Shift+F6");
-    expect(await area()).toBe(".sidebar");
+    expect(await area()).toBe(".sidebar-root");
   });
 
   test("Alt+← volta de um link, e Alt+→ avança", async ({ app }) => {

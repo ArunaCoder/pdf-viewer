@@ -14,7 +14,7 @@ function widths(app: ViewerApp): Promise<{ bar: number; column: number }> {
   return app.workspace.evaluate((root) => {
     const width = (selector: string): number =>
       root.querySelector(selector)?.getBoundingClientRect().width ?? 0;
-    return { bar: width(".sidebar"), column: width(".sidebar-slot") };
+    return { bar: width(".sidebar-root"), column: width(".sidebar-slot") };
   });
 }
 

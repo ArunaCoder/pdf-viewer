@@ -156,3 +156,23 @@ test("voltar às miniaturas mostra a página em que se está", async ({ app }) =
   await app.page.getByRole("tab", { name: "Páginas" }).click();
   await expect(thumb(app, 60)).toBeInViewport();
 });
+
+test("a barra lateral é uma coluna reta, sem os cantos, a sombra nem a folga do pdf.js", async ({
+  app,
+}) => {
+  await app.launch({ documents: [{ name: "longo.pdf", bytes: textPdf("Longo", 3) }] });
+  const panel = app.workspace.getByRole("complementary", { name: "Navegação" });
+  const looks = await panel.evaluate((node) => {
+    const { borderRadius, borderWidth, boxShadow, maxWidth, minWidth, padding } =
+      getComputedStyle(node);
+    return { borderRadius, borderWidth, boxShadow, maxWidth, minWidth, padding };
+  });
+  expect(looks).toEqual({
+    borderRadius: "0px",
+    borderWidth: "0px 1px 0px 0px",
+    boxShadow: "none",
+    maxWidth: "none",
+    minWidth: "0px",
+    padding: "0px",
+  });
+});

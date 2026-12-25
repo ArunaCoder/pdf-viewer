@@ -34,7 +34,7 @@ export class Sidebar {
     aboveOutline: HTMLElement,
   ) {
     this.sections = new SidebarSections(() => host.sectionChanged(this.sections.current));
-    this.root = el("aside", { class: "sidebar", attrs: { "aria-label": "Navegação" } }, [
+    this.root = el("aside", { class: "sidebar-root", attrs: { "aria-label": "Navegação" } }, [
       this.sections.strip,
       this.sections.panels,
     ]);

@@ -339,7 +339,7 @@ test("em 720 px a faixa das seções e a lista cabem na barra lateral", async ({
   await openComments(app);
   await expect(items(app)).toHaveCount(3);
   const overflow = await app.workspace
-    .locator(".sidebar")
+    .locator(".sidebar-root")
     .evaluate((sidebar) =>
       [
         ...sidebar.querySelectorAll<HTMLElement>(

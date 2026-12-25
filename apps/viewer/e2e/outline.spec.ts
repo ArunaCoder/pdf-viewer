@@ -157,7 +157,7 @@ test("o título longo quebra em linhas, sem passar da barra", async ({ app }) =>
   await openOutline(app);
   const [box, bar] = await Promise.all([
     item(app, LONG).boundingBox(),
-    app.workspace.locator(".sidebar").boundingBox(),
+    app.workspace.locator(".sidebar-root").boundingBox(),
   ]);
   expect(box?.height).toBeGreaterThan(50);
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThan((bar?.x ?? 0) + (bar?.width ?? 0));
