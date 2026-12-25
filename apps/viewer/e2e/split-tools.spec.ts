@@ -227,3 +227,19 @@ test("as páginas escolhidas são de cada lado, e “Extrair…” tira as do do
   expect(await firstLines(pdf)).toEqual(["Parecer, página 2", "Parecer, página 3"]);
   await expect(count("minuta.pdf")).toHaveText("1 selecionada");
 });
+
+test("à espera da região, o Enter num botão da divisão é do botão", async ({ app }) => {
+  await app.launch({ documents });
+  await divide(app);
+  await app.page.keyboard.press("Control+Shift+C");
+  await expect(hint(app, "parecer.pdf")).toBeVisible();
+  await app.page.keyboard.press("F6");
+  const together = app.page.getByRole("button", { name: "Rolar juntos" });
+  await expect(together).toBeFocused();
+  await app.page.keyboard.press("Enter");
+  await expect(together).toHaveAttribute("aria-pressed", "true");
+  await expect(app.page.locator(".toast-success")).toHaveCount(0);
+  await expect(hint(app, "parecer.pdf"), "a escolha continua à espera").toBeVisible();
+  await app.page.keyboard.press("Escape");
+  await expectDropped(app);
+});
