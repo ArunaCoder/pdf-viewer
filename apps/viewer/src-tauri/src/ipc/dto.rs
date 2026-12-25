@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::assembly::FileId;
 use crate::bookmarks::BookmarkList;
-use crate::documents::{DocumentId, Entry, OpenDocument, Source, display_name};
+use crate::documents::{DocumentId, Entry, MAX_RANGE_BYTES, OpenDocument, Source, display_name};
 use crate::error::IpcError;
 use crate::reading::ReadingView;
 use crate::recent::{RecentId, RecentItem};
@@ -68,6 +68,25 @@ impl From<(DocumentId, Entry)> for DocumentInfo {
                 parent_id: None,
                 view: None,
             },
+        }
+    }
+}
+
+/// O documento que a página lê por faixas, em vez de receber inteiro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RangedDocument {
+    /// O tamanho em bytes.
+    pub size: u64,
+    /// O máximo que se pede de uma vez.
+    pub max_range: u64,
+}
+
+impl From<&OpenDocument> for RangedDocument {
+    fn from(document: &OpenDocument) -> Self {
+        Self {
+            size: document.size(),
+            max_range: MAX_RANGE_BYTES,
         }
     }
 }
@@ -903,9 +922,9 @@ mod tests {
     use super::{
         AboutDto, AttachmentDto, AttachmentListing, ChosenFile, CloseOutcome, DocumentBookmarks, DocumentInfo,
         DocumentPreviewDto, FileOnDisk, FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, NewFileDto,
-        OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto, RecentDto, RecentStateDto,
-        Reopened, ReopenedTab, RiskDto, SavedAttachment, SavedBatch, SavedFile, Session, TabsAfterUpdate,
-        UnreadableDto, UnreadableReasonDto, UpdateDto,
+        OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto, RangedDocument, RecentDto,
+        RecentStateDto, Reopened, ReopenedTab, RiskDto, SavedAttachment, SavedBatch, SavedFile, Session,
+        TabsAfterUpdate, UnreadableDto, UnreadableReasonDto, UpdateDto,
     };
     use crate::documents::Entry;
     use crate::error::{IpcError, IpcErrorCode};
@@ -932,6 +951,13 @@ mod tests {
             serde_json::to_value(&info)?,
             json(r#"{"id":3,"name":"a.pdf","size":10,"path":null,"parentId":1,"view":null}"#)?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn ranged_document_wire_form() -> TestResult {
+        let ranged = RangedDocument { size: 10, max_range: 4 };
+        assert_eq!(serde_json::to_value(ranged)?, json(r#"{"size":10,"maxRange":4}"#)?);
         Ok(())
     }
 

@@ -49,6 +49,8 @@ export interface FakeDocument {
   waiting?: boolean;
   /** Como ele foi deixado da última vez. */
   view?: ReadingView;
+  /** Tão grande que o app o lê por faixas. */
+  ranged?: boolean;
 }
 
 /** O que há dentro de um anexo, e como o Rust simulado o entrega. */
@@ -120,6 +122,8 @@ interface MockSetup {
   settingsChange: SettingsChange;
   listings: Record<number, AttachmentListing>;
   signatures: Record<number, VerifiedListing>;
+  /** Os arquivos que se leem por faixas. */
+  ranged: number[];
   emptyListing: AttachmentListing;
   /** Os bytes vêm de `/__content/<id>`; aqui fica o resto. */
   contents: Record<number, Omit<FakeContent, "bytes"> & { size: number }>;
@@ -151,6 +155,8 @@ declare global {
     emitFromRust: (event: string, payload: unknown) => void;
     /** Só existe nos testes: o comando que falhava passa a responder. */
     recoverRust: (command: string) => void;
+    /** Só existe nos testes: o comando que respondia passa a falhar, com este código. */
+    breakRust: (command: string, code: string) => void;
     /** Só existe nos testes: o andamento da página, para explicar uma demora. */
     pace: Pace;
     /** Só existe nos testes: o arquivo `file` passa a ter outra versão, ou some com `null`. */
@@ -210,6 +216,9 @@ function installFakeRust(setup: MockSetup): void {
     views?: Record<string, ReadingView>;
   };
   const keep = (): void => sessionStorage.setItem("fake-rust", JSON.stringify(kept));
+  window.breakRust = (command, code) => {
+    setup.failures[command] = code;
+  };
   window.recoverRust = (command) => {
     delete setup.failures[command];
   };
@@ -239,6 +248,9 @@ function installFakeRust(setup: MockSetup): void {
     opened.set(id, onDisk.get(info.id) ?? "");
     return { ...info, id, view };
   };
+  // Como no Rust, o documento é o da abertura, mude o arquivo ou suma.
+  const held = new Map<number, ArrayBuffer>();
+  const MAX_RANGE = 256 * 1024;
   let closedTabs: Array<LeftTab & { info: DocumentInfo }> = [];
   // Os documentos abertos quando se apagou o histórico: só voltam a ser lembrados reabertos.
   const forgotten = new Set<number>();
@@ -295,6 +307,7 @@ function installFakeRust(setup: MockSetup): void {
       return null;
     },
     close_document: ({ documentId, tab }) => {
+      held.delete(Number(documentId));
       const info = setup.files.find(({ id }) => id === fileOf(documentId));
       if (info && tab && settings.privacy.rememberDocuments) {
         closedTabs.push({ ...(tab as LeftTab), info });
@@ -347,8 +360,21 @@ function installFakeRust(setup: MockSetup): void {
       return null;
     },
     document_bytes: async ({ documentId }) => {
-      const response = await fetch(`/__document/${fileOf(documentId)}`);
-      return response.arrayBuffer();
+      const id = Number(documentId);
+      const bytes =
+        held.get(id) ?? (await (await fetch(`/__document/${fileOf(id)}`)).arrayBuffer());
+      if (!setup.ranged.includes(fileOf(id))) return bytes;
+      held.set(id, bytes);
+      return { size: bytes.byteLength, maxRange: MAX_RANGE };
+    },
+    document_range: ({ documentId, begin, end }) => {
+      const bytes = held.get(Number(documentId));
+      if (!bytes) throw { code: "unknown_document", message: "simulated failure" };
+      const [from, to] = [Number(begin), Number(end)];
+      if (from < 0 || from > to || to > bytes.byteLength || to - from > MAX_RANGE) {
+        throw { code: "internal", message: `bytes ${from} to ${to} were refused` };
+      }
+      return bytes.slice(from, to);
     },
     list_attachments: ({ documentId }) => setup.listings[fileOf(documentId)] ?? setup.emptyListing,
     attachment_bytes: async ({ attachmentId }) =>
@@ -651,6 +677,9 @@ export class ViewerApp {
       settingsChange: settings,
       listings,
       signatures,
+      ranged: this.infos
+        .filter((_, index) => documents[index]?.ranged === true)
+        .map(({ id }) => id),
       emptyListing: listing(),
       contents: Object.fromEntries(
         Object.entries(contents).map(([id, { bytes, ...rest }]) => [

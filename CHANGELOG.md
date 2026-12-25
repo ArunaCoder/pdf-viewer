@@ -36,6 +36,7 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 
 ### Mudou
 
+- Um PDF de mais de 200 MB já não precisa chegar inteiro à tela para abrir. Conforme o arquivo, a primeira página aparece bem antes e a memória ocupada é menor.
 - A barra ficou mais baixa e mais curta. O modo de página tem um botão só, com desenhos, que também gira as páginas; um botão alterna a largura e a página inteira; o tema e a leitura noturna estão em "Aparência"; e "Mais opções" ficou com o que se faz com o arquivo.
 - Com muitas abas, só os cinco documentos mais recentes ficam carregados. Os outros soltam a memória e, escolhidos, voltam à mesma página; o que tem alteração nunca é solto.
 - O programa se chama Violeta PDF também na lista de aplicativos do Windows, e o instalador fala português.

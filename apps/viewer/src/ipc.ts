@@ -24,6 +24,14 @@ export interface DocumentInfo {
   view: ReadingView | null;
 }
 
+/** O documento que se lê por faixas, em vez de receber inteiro. */
+export interface RangedDocument {
+  /** Em bytes. */
+  size: number;
+  /** O máximo que se pede de uma vez. */
+  maxRange: number;
+}
+
 /** O ponto de leitura e o modo de exibição de um documento. */
 export interface ReadingView {
   page: number;
@@ -598,8 +606,16 @@ export const removeRecent = (recentId: number): Promise<void> =>
 
 export const clearRecent = (): Promise<void> => call("clear_recent");
 
-export const documentBytes = (documentId: number): Promise<ArrayBuffer> =>
+/** Os bytes do documento; o que é grande demais para vir inteiro se pede com `documentRange`. */
+export const documentBytes = (documentId: number): Promise<ArrayBuffer | RangedDocument> =>
   call("document_bytes", { documentId });
+
+/** Os bytes do documento de `begin` até antes de `end`, no máximo `maxRange` deles. */
+export const documentRange = (
+  documentId: number,
+  begin: number,
+  end: number,
+): Promise<ArrayBuffer> => call("document_range", { documentId, begin, end });
 
 /** O documento apareceu, ou a tela disse por que não: ele não travou o app. */
 export const documentShown = (documentId: number): Promise<void> =>

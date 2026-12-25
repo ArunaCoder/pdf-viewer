@@ -3,6 +3,8 @@
 // O pdf.js desenha e busca; o Rust lê os anexos. Os dois leem os mesmos bytes, e por isso
 // a senha que o usuário dá ao pdf.js é repassada ao Rust quando o painel pede a lista.
 
+import { error as logError } from "@tauri-apps/plugin-log";
+
 import { AnnotationBar } from "./annotation-bar";
 import { HIGHLIGHT_COLORS } from "./annotation-style";
 import { Annotator } from "./annotations";
@@ -15,6 +17,7 @@ import { CommentsPanel } from "./comments-panel";
 import { copyDocumentText } from "./copy";
 import { askPassword } from "./dialogs";
 import { DocumentFind, type FindOptions, type FindState } from "./document-find";
+import { type DocumentSource, openSource } from "./document-source";
 import { hasText } from "./document-text";
 import { el } from "./dom";
 import { showExtraction } from "./extract-dialog";
@@ -28,7 +31,6 @@ import { HandTool } from "./hand-tool";
 import { icon } from "./icons";
 import {
   type DocumentInfo,
-  documentBytes,
   documentShown,
   type IpcFailure,
   listAttachments,
@@ -44,7 +46,7 @@ import { linkText } from "./link-text";
 import { MarkSpotlight } from "./mark-spotlight";
 import { linkEventBus, Navigation } from "./navigation";
 import { NightPhotos } from "./night-photos";
-import { NO_WISHES, openingWishes } from "./opening-wishes";
+import { NO_WISHES, type OpeningWishes, openingWishes } from "./opening-wishes";
 import { watchPageFailures } from "./page-failures";
 import { labelOf, pageFromText, usefulLabels } from "./page-labels";
 import { isInternalLink } from "./page-link";
@@ -173,6 +175,7 @@ export class DocumentView {
   });
   /** A conferência pedida, para o arquivo como está gravado; `null` se ninguém a pediu. */
   private verification: Promise<VerifiedListing> | null = null;
+  private source: DocumentSource | null = null;
   private loadingTask: PDFDocumentLoadingTask | null = null;
   private pdf: PDFDocumentProxy | null = null;
   private sidebar: Sidebar | null = null;
@@ -472,11 +475,12 @@ export class DocumentView {
   private async fetchAndShow(): Promise<void> {
     this.unannounced = true;
     try {
-      const bytes = await documentBytes(this.info.id);
+      const source = await openSource(this.info.id);
       if (this.destroyed) return;
-      this.info.size ??= bytes.byteLength;
+      this.source = source;
+      this.info.size ??= source.size;
       const task = pdfjsLib.getDocument({
-        data: new Uint8Array(bytes),
+        ...source.parameters,
         // A senha que a pessoa já deu abre o documento de novo sem perguntar.
         ...(this.password === null ? {} : { password: this.password }),
         ...OPEN_OPTIONS,
@@ -497,8 +501,7 @@ export class DocumentView {
           update(password);
         });
       };
-      const pdf = await task.promise;
-      const wishes = this.info.view ? NO_WISHES : await openingWishes(pdf);
+      const { pdf, wishes } = await Promise.race([this.loaded(task), source.lost]);
       if (this.destroyed) {
         void pdf.loadingTask.destroy();
         return;
@@ -563,6 +566,7 @@ export class DocumentView {
       if (this.search.state.status !== "idle") this.sidebar.searchStarted();
       this.sidebar.setOpen(this.state.sidebarShown);
       this.host.changed(this);
+      source.lost.catch((error: unknown) => this.tellLost(error));
       void this.bookmarks.load();
       if (this.container.clientWidth === 0) this.announce();
       else void this.viewer.onePageRendered.then(() => this.announce());
@@ -572,9 +576,32 @@ export class DocumentView {
       this.loadSignatures();
     } catch (error) {
       if (this.destroyed) return;
+      // Sem a faixa que não veio, o pdf.js continuaria à espera dela.
+      if (!this.pdf) void this.loadingTask?.destroy();
       this.panel.setFailure(toFailure(isIpcFailure(error) ? error : UNREADABLE));
       this.showLoadError(error);
     }
+  }
+
+  /** O documento que a tarefa carrega, e o que ele pede ao abrir pela primeira vez. */
+  private async loaded(
+    task: PDFDocumentLoadingTask,
+  ): Promise<{ pdf: PDFDocumentProxy; wishes: OpeningWishes }> {
+    const pdf = await task.promise;
+    // Lido por faixas ou não, o visualizador mede todas as páginas: se as supusesse do tamanho
+    // da primeira, a rolagem andaria sozinha a cada uma que se revelasse de outro.
+    pdf.loadingParams.disableAutoFetch = false;
+    return { pdf, wishes: this.info.view ? NO_WISHES : await openingWishes(pdf) };
+  }
+
+  /** As páginas que faltavam ler não vão aparecer; as que já se leram continuam. */
+  private tellLost(error: unknown): void {
+    if (this.destroyed) return;
+    void logError(`could not read part of a document: ${String(error)}`);
+    toast(
+      "error",
+      `Uma parte de ${this.info.name} não pôde ser lida. Feche o documento e abra-o de novo.`,
+    );
   }
 
   /**
@@ -1356,8 +1383,10 @@ export class DocumentView {
     this.viewer.setDocument(null);
     this.linkService.setDocument(null);
     // Recém-carregado, o documento ainda espera a primeira página, e soltá-lo antes dela deixa
-    // no pdf.js um erro que ninguém trata.
-    await this.pdf?.getPage(1).catch(() => undefined);
+    // no pdf.js um erro que ninguém trata. O que se lê por faixas pode já não ter de onde vir.
+    if (this.pdf && this.source) {
+      await Promise.race([this.pdf.getPage(1), this.source.lost]).catch(() => undefined);
+    }
     // No pdf.js 6 o documento é liberado pela tarefa que o carregou: worker, páginas e
     // fontes vão juntos.
     await this.loadingTask?.destroy();
