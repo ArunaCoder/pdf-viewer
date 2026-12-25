@@ -166,7 +166,7 @@ export class TabStrip {
       size: "sm",
       class: "tab-close",
       // Fora da ordem do Tab: a aba em foco já fecha com Delete.
-      attrs: { tabindex: "-1" },
+      attrs: { tabindex: "-1", "aria-label": `Fechar ${view.info.name}` },
       onClick: (event) => {
         event.stopPropagation();
         this.host.close(view);

@@ -13,6 +13,9 @@ vi.mock("./pdfjs", () => ({
   },
 }));
 
+// O happy-dom não tem a Popover API, que é onde o menu aparece.
+HTMLElement.prototype.showPopover = () => undefined;
+
 const NO_SEARCH: FindState = {
   query: "",
   status: "idle",
@@ -231,7 +234,7 @@ describe("modo de página", () => {
     const view = viewWith({ scrollMode: 2, spreadMode: 1 });
     const { named } = mount(view);
     named("Modo de página").click();
-    expect(checkedLabels()).toEqual(["Em grade", "Ímpares à esquerda"]);
+    expect(checkedLabels()).toEqual(["Várias por linha", "Em pares"]);
     menuItem("Uma página por vez")?.click();
     expect(view.setScrollMode).toHaveBeenCalledWith(3);
   });

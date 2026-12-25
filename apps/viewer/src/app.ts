@@ -6,6 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { showAbout } from "./about-dialog";
+import { mountAnnouncer } from "./announcer";
 import { appearanceEntries } from "./appearance-menu";
 import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf } from "./commands";
 import { installContextMenu } from "./context-menu";
@@ -203,6 +204,7 @@ export class App {
     this.mount.append(this.shell, this.dropOverlay);
     this.stage.append(this.home.root);
     mountToasts();
+    mountAnnouncer();
     installLinkHint();
     setFocusHome(() => (this.active ?? this.home).focus());
     window.addEventListener("keydown", (event) => this.onKey(event));

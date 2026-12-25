@@ -672,8 +672,10 @@ export class Toolbar {
     this.zoomField.render();
     this.renderView(view);
     this.renderPointer();
-    this.sidebarButton.classList.toggle("active", state.sidebarShown);
-    this.sidebarButton.setAttribute("aria-expanded", String(state.sidebarShown));
+    // Antes de o documento abrir, e no que não abriu, o painel ainda não tem o que mostrar.
+    const sidebarShown = loaded && state.sidebarShown;
+    this.sidebarButton.classList.toggle("active", sidebarShown);
+    this.sidebarButton.setAttribute("aria-expanded", String(sidebarShown));
     this.renderSave();
     this.renderSearch(view);
     this.renderAttachments(view);
@@ -909,9 +911,9 @@ function isDisabled(entry: MenuEntry): boolean {
 
 /** O filtro ligado e esquecido é o motivo mais comum de não achar o que está na página. */
 function missingText(narrowing: string[]): string {
-  if (narrowing.length > 1) return "Nenhum resultado com as opções ligadas.";
+  if (narrowing.length > 1) return "Nenhuma ocorrência com as opções ligadas.";
   const [only] = narrowing;
-  return only ? `Nenhum resultado com “${only}”.` : "Nenhum resultado.";
+  return only ? `Nenhuma ocorrência com “${only}”.` : "Nenhuma ocorrência.";
 }
 
 function countText(status: string, current: number, total: number): string {

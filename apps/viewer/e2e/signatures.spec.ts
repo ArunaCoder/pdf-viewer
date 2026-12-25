@@ -32,7 +32,7 @@ test("o documento assinado avisa, sem dizer que a assinatura vale, e lista as as
   // A faixa empurra a página para baixo em vez de cobri-la.
   const [band, viewer] = await Promise.all([
     notice.boundingBox(),
-    app.workspace.getByLabel("Documento", { exact: true }).boundingBox(),
+    app.workspace.locator(".viewer-container").boundingBox(),
   ]);
   expect(viewer?.y).toBeGreaterThanOrEqual((band?.y ?? 0) + (band?.height ?? 0));
 
