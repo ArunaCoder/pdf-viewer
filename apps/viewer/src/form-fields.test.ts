@@ -164,6 +164,15 @@ describe("o plano dos cálculos", () => {
   });
 });
 
+it("o código grande demais para se examinar pode tratar texto", () => {
+  const Calculate = "event.value = 1;";
+  const read = (code: string) =>
+    plan({ a: text("a", "", { Calculate }) }, ["a1"], { f: code }).readsText;
+  expect(read("function f() {}")).toBe(false);
+  expect(read('function f(t) { return t.replace(",", "."); }')).toBe(true);
+  expect(read(" ".repeat(2_000_001))).toBe(true);
+});
+
 describe("os avisos ao motor", () => {
   it("o campo que confere vírgula recebe vírgula", () => {
     const form = plan({ a: text("a", "", MONEY), b: text("b") });
@@ -196,9 +205,27 @@ describe("o motivo da recusa", () => {
     [range("true, 0, true, 1000.5"), "-1", "Este campo aceita valores de 0 a 1.000,5."],
     [range("true, 1, false, 0"), "0", "Este campo aceita valores a partir de 1."],
     [range("false, 0, true, 9"), "10", "Este campo aceita valores até 9."],
+    [range('false, "", true, 9'), "10", "Este campo aceita valores até 9."],
+    [range("false, , true, 9"), "10", "Este campo aceita valores até 9."],
+    [range('true, "1", false, ""'), "0", "Este campo aceita valores a partir de 1."],
     [{ Validate: "event.rc = false;" }, "x", "Este campo não aceita esse valor."],
   ])("%j", (actions, typed, expected) => {
     expect(reason(actions, typed)).toBe(expected);
+  });
+
+  it("só se procura no começo do código do campo", () => {
+    const Validate = "AFRange_Validate(true, 1, true, 9);";
+    const generic = "Este campo não aceita esse valor.";
+    expect(reason({ Validate }, "0")).not.toBe(generic);
+    expect(reason({ Validate: " ".repeat(10_000) + Validate }, "0")).toBe(generic);
+  });
+
+  it("o tempo do exame cresce com o tamanho do código, e não com o quadrado dele", () => {
+    const Validate = `AFRange_Validate(true,${" ".repeat(9900)}x`;
+    const one = field(plan({ a: text("a", "", { Validate }) }), "a");
+    const start = performance.now();
+    for (let time = 0; time < 100; time += 1) refusal(one, "0");
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 
   it("não repete texto que veio do PDF", () => {

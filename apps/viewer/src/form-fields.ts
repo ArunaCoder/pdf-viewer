@@ -60,13 +60,33 @@ const DOCUMENT_EVENTS = new Set([
   "DidPrint",
 ]);
 
+/**
+ * Quanto se examina, na página, do código de um campo e do documento inteiro: aqui não há prazo,
+ * como há no motor. As funções do PDF que se procuram vêm logo no começo do código do campo.
+ */
+const MAX_FIELD_CODE = 10_000;
+const MAX_CODE = 2_000_000;
+
+/** O código que `field` roda nesses momentos, até onde se examina. */
+function codeOf(scripts: ReadonlyMap<string, string[]>, ...moments: string[]): string {
+  return moments
+    .flatMap((moment) => scripts.get(moment) ?? [])
+    .join("\n")
+    .slice(0, MAX_FIELD_CODE);
+}
+
 const NUMBER_CALL = /AF(Number|Percent)_(?:Keystroke|Format)\(\s*"?(\d+)"?\s*,\s*"?(\d)"?/;
 
 const TREATS_TEXT = /\.\s*(?:replace|replaceAll|split)\s*\(/;
 
+/** Se algum código troca ou corta texto; o que é grande demais para se examinar, talvez. */
+function treatsText(scripts: readonly string[]): boolean {
+  const size = scripts.reduce((total, code) => total + code.length, 0);
+  return size > MAX_CODE || scripts.some((code) => TREATS_TEXT.test(code));
+}
+
 function numberFormat(scripts: ReadonlyMap<string, string[]>): NumberFormat | null {
-  const code = [...(scripts.get("Format") ?? []), ...(scripts.get("Keystroke") ?? [])].join("\n");
-  const [, kind, decimals, style] = NUMBER_CALL.exec(code) ?? [];
+  const [, kind, decimals, style] = NUMBER_CALL.exec(codeOf(scripts, "Format", "Keystroke")) ?? [];
   if (kind === undefined) return null;
   return {
     comma: style === "2" || style === "3",
@@ -82,20 +102,18 @@ function kindOf(type: string | undefined): FormField["kind"] | null {
 }
 
 /** O código que confere uma data ou hora: o pdf.js o entrega junto do que a formata. */
-const DATE_CHECK = /AF(?:Date|Time)_Keystroke/;
+const isDateCheck = (code: string): boolean =>
+  /AF(?:Date|Time)_Keystroke/.test(code.slice(0, MAX_FIELD_CODE));
 
 /** O código do campo que é cálculo, por momento. */
 function fieldScripts({ actions }: FieldObject): Map<string, string[]> {
   const scripts = new Map([...(actions ?? [])].filter(([on]) => FIELD_SCRIPTS.includes(on)));
   const format = scripts.get("Format") ?? [];
-  if (scripts.has("Keystroke") || !format.some((code) => DATE_CHECK.test(code))) return scripts;
-  scripts.set(
-    "Keystroke",
-    format.filter((code) => DATE_CHECK.test(code)),
-  );
+  if (scripts.has("Keystroke") || !format.some(isDateCheck)) return scripts;
+  scripts.set("Keystroke", format.filter(isDateCheck));
   scripts.set(
     "Format",
-    format.filter((code) => !DATE_CHECK.test(code)),
+    format.filter((code) => !isDateCheck(code)),
   );
   return scripts;
 }
@@ -154,9 +172,9 @@ export function formPlan(
     calculates: calculated.length > 0,
     skipsSome: calculated.some((field) => !listed.has(field)),
     comma,
-    readsText: [scripts, ...read.map((field) => field.scripts)]
-      .flatMap((code) => [...code.values()].flat())
-      .some((code) => TREATS_TEXT.test(code)),
+    readsText: treatsText(
+      [scripts, ...read.map((field) => field.scripts)].flatMap((code) => [...code.values()].flat()),
+    ),
     start: {
       objects: new Map(
         [...objects].map(([name, own]) => [
@@ -238,7 +256,7 @@ export function changeEvents(
     const byComma =
       field.number?.comma === true &&
       isPlainNumber(text) &&
-      /AF(?:Number|Percent)_/.test((field.scripts.get("Keystroke") ?? []).join("\n"));
+      /AF(?:Number|Percent)_/.test(codeOf(field.scripts, "Keystroke"));
     const typed = byComma ? text.replace(".", ",") : text;
     return [{ id, name: "Keystroke", value: typed, willCommit: true }];
   }
@@ -270,12 +288,14 @@ export function presented(
   return { stored: /^-?[1-9]\d{0,2}\.\d{3}$/.test(text) ? `${text}0` : text, shown: formatted };
 }
 
+// Os espaços em volta de um valor que falta contam uma vez só: com duas repetições vizinhas deles,
+// o exame cresceria com o quadrado do tamanho do código.
 const RANGE =
-  /AFRange_Validate\(\s*(true|false)\s*,\s*"?(-?[\d.]+)?"?\s*,\s*(true|false)\s*,\s*"?(-?[\d.]+)?"?/;
+  /AFRange_Validate\(\s*(true|false)\s*,\s*(?:(?:"?(-?[\d.]+)"?|"")\s*)?,\s*(true|false)\s*,\s*(?:"?(-?[\d.]+))?/;
 
 /** Por que o campo recusou `text`. As palavras são do app; do PDF, só o número e o formato. */
 export function refusal(field: FormField, text: string): string {
-  const code = [...field.scripts.values()].flat().join("\n");
+  const code = codeOf(field.scripts, "Keystroke", "Validate", "Format");
   if (field.number && !isPlainNumber(text)) return "Este campo só aceita números.";
   const [, format] = /AF(?:Date|Time)_KeystrokeEx\(\s*["']([^"']{1,30})["']/.exec(code) ?? [];
   if (format !== undefined && /^[dmyhMHst\s/.:,-]+$/.test(format)) {
