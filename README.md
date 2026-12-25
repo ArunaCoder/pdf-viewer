@@ -2,6 +2,8 @@
 
 Leitor de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arquivos que vêm dentro do PDF: documentos de texto, imagens, outros PDFs.
 
+O instalador está na [página de versões](https://github.com/ArunaCoder/pdf-viewer/releases/latest). Ele ainda não tem certificado, e o Windows avisa antes de abrir: clique em **Mais informações** e em **Executar assim mesmo**.
+
 ## O que ele faz
 
 - **Leitura completa**: rolagem contínua, horizontal, com várias páginas por linha ou uma página por vez; páginas lado a lado; zoom digitado, por área, pela roda com `Ctrl` ou ajustado à largura e à página; rotação; a mão, que arrasta a página; seleção e cópia de texto; links internos.

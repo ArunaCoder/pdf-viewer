@@ -2,11 +2,11 @@
 
 Está tudo preparado para publicar o Violeta PDF na página de versões do GitHub, com atualização automática. Falta o que só o dono do repositório pode fazer, porque envolve senha, chave ou dinheiro. Os passos 1 e 2 se fazem uma vez; o 3, a cada versão; o 4, só se um dia houver certificado.
 
-## 1. Criar a chave da atualização (uma vez, antes do primeiro lançamento)
+## 1. Criar a chave da atualização (uma vez)
 
 A chave é o que prova ao programa instalado que a versão nova é mesmo sua. São duas partes: a **privada**, que assina e é segredo, e a **pública**, que só confere e pode ser vista por qualquer um.
 
-Faça isto **antes de instalar o Violeta em outros computadores**: a versão montada sem a chave não se atualiza sozinha, e a próxima teria de ser instalada à mão.
+A 0.2.0 saiu **sem a chave**, e por isso não se atualiza sozinha: quem a instalou precisa instalar à mão a primeira versão que tiver a chave. Dali em diante, as atualizações chegam sozinhas. Quanto antes a chave existir, menos computadores passam por isso.
 
 1. No seu computador, na pasta do projeto, rode o que segue. O `npm install` vem antes porque é ele que traz o `tauri` do projeto; sem isso, o `npx` buscaria na internet um pacote que tem o mesmo nome e não é ele:
 
@@ -38,8 +38,8 @@ Com a chave pública na configuração e sem o segredo, ou o contrário, o lanç
 
 ## 3. Lançar uma versão
 
-1. Peça ao assistente: "prepare a versão 0.2.0". Ele muda o número no `Cargo.toml`, passa as novidades do `CHANGELOG.md` para a versão, com a data, e leva isso para a `main`.
-2. Peça: "crie a etiqueta `v0.2.0`". É ela que dispara a montagem.
+1. Peça ao assistente: "prepare a versão 0.3.0", com o número que for o próximo. Ele muda o número no `Cargo.toml`, passa as novidades do `CHANGELOG.md` para a versão, com a data, e leva isso para a `main`.
+2. Peça: "crie a etiqueta `v0.3.0`". É ela que dispara a montagem.
 3. Em **Actions**, abra a execução de `release` e aprove-a, se você marcou a revisão no passo 2. Ela demora, e desiste sozinha em duas horas: roda todos os testes, monta o instalador, instala e desinstala num Windows limpo e assina.
 4. Em **Releases** aparece um **rascunho**, que só você vê. Baixe o instalador, instale no seu computador e veja se está tudo certo.
 5. Se estiver, abra o rascunho, clique no lápis e em **Publish release**. Só então a versão fica pública. Quem já usa o Violeta recebe o aviso ao abrir o programa, que procura versões novas uma vez por dia.
