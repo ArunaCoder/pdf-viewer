@@ -1,24 +1,25 @@
-// A largura da barra lateral: os limites na janela e a alça que a muda, por arraste e pelo
-// teclado. É uma preferência, e vale para todas as abas.
+// A largura da barra lateral: os limites na área do documento, que com a tela dividida é só uma
+// parte da janela, e a alça que a muda, por arraste e pelo teclado. É uma preferência, e vale para
+// todas as abas.
 
 import { el } from "./dom";
 import { changeSettings, settings, watchSettings } from "./settings";
 import { DEFAULT_SETTINGS, SIDEBAR_WIDTH } from "./settings-defaults.generated";
 
-/** Quanto da janela a barra pode tomar, igual ao de `--sidebar-fit`: o documento fica com mais. */
+/** Quanto da área a barra pode tomar, igual ao de `--sidebar-fit`: o documento fica com mais. */
 const SHARE = 0.4;
 /** Quanto a seta muda a largura, em pixels. */
 const STEP = 16;
 
-/** A maior largura que a barra pode ter numa janela de `windowWidth`. */
-export function maxWidth(windowWidth: number): number {
+/** A maior largura que a barra pode ter numa área de `areaWidth`. */
+export function maxWidth(areaWidth: number): number {
   const { min, max } = SIDEBAR_WIDTH;
-  return Math.max(min, Math.min(max, Math.floor(windowWidth * SHARE)));
+  return Math.max(min, Math.min(max, Math.floor(areaWidth * SHARE)));
 }
 
-/** `width` dentro dos limites da janela, em pixels inteiros. */
-export function clampWidth(width: number, windowWidth: number): number {
-  return Math.round(Math.min(Math.max(width, SIDEBAR_WIDTH.min), maxWidth(windowWidth)));
+/** `width` dentro dos limites da área, em pixels inteiros. */
+export function clampWidth(width: number, areaWidth: number): number {
+  return Math.round(Math.min(Math.max(width, SIDEBAR_WIDTH.min), maxWidth(areaWidth)));
 }
 
 /** Põe a largura na página e a mantém em dia com as preferências. */
@@ -45,15 +46,16 @@ export function sidebarResizer(sidebar: HTMLElement): HTMLElement {
       "aria-valuemin": String(SIDEBAR_WIDTH.min),
     },
   });
+  const area = (): Element | null => sidebar.closest(".workspace");
+  const areaWidth = (): number => area()?.clientWidth ?? window.innerWidth;
   /** O que mudou a largura foi um gesto na alça, e a coluna tem de acompanhá-lo sem deslizar. */
   const settle = (): void => {
-    const area = sidebar.closest(".workspace");
-    for (const animation of area?.getAnimations() ?? []) animation.finish();
+    for (const animation of area()?.getAnimations() ?? []) animation.finish();
     showValue();
   };
   const showValue = (): void => {
     handle.setAttribute("aria-valuenow", String(sidebar.offsetWidth));
-    handle.setAttribute("aria-valuemax", String(maxWidth(window.innerWidth)));
+    handle.setAttribute("aria-valuemax", String(maxWidth(areaWidth())));
   };
   const choose = (width: number): void => {
     void changeSettings({ appearance: { sidebarWidth: width } });
@@ -70,7 +72,7 @@ export function sidebarResizer(sidebar: HTMLElement): HTMLElement {
   handle.addEventListener("mousedown", (event) => event.preventDefault());
   handle.addEventListener("pointermove", (event) => {
     if (!drag) return;
-    showWidth(clampWidth(drag.width + event.clientX - drag.from, window.innerWidth));
+    showWidth(clampWidth(drag.width + event.clientX - drag.from, areaWidth()));
     settle();
   });
   handle.addEventListener("lostpointercapture", () => {
@@ -93,7 +95,7 @@ export function sidebarResizer(sidebar: HTMLElement): HTMLElement {
     if (target === undefined) return;
     event.preventDefault();
     event.stopPropagation();
-    choose(clampWidth(target, window.innerWidth));
+    choose(clampWidth(target, areaWidth()));
   });
   return handle;
 }

@@ -57,6 +57,8 @@ export const SHORTCUT_GROUPS: ReadonlyArray<readonly [title: string, commands: C
     [
       "sidebar",
       "attachments",
+      "split",
+      "scrollTogether",
       "nextArea",
       "previousArea",
       "fullscreen",

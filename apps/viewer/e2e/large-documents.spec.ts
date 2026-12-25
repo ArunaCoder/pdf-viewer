@@ -291,7 +291,7 @@ test("se uma faixa não vem ao abrir, a aba diz e deixa tentar de novo", async (
     failures: { document_range: "internal" },
     waitForPage: false,
   });
-  await expect(app.workspace.getByRole("alert")).toContainText("Ocorreu um erro interno");
+  await expect(app.workspace.getByRole("alert")).toContainText("Algo falhou no Violeta");
   await expect.poll(() => app.page.workers().length, "nada fica à espera dela").toBe(0);
   await app.page.evaluate(() => window.recoverRust("document_range"));
   await app.workspace.getByRole("button", { name: "Tentar de novo" }).click();

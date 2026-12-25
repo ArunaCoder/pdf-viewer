@@ -86,6 +86,8 @@
   .outline-item[aria-current],
   .find-result[aria-selected="true"],
   .sidebar-resizer:focus-visible,
+  .split-divider:focus-visible,
+  .split-use,
   .thumb.current .thumb-label,
   .attachments-button.active {
     forced-color-adjust: none;
@@ -110,6 +112,7 @@
   }
 
   .tab.active .tab-icon,
+  .tab.active .tab-split,
   .tab.active .tab-close,
   .segment.active > svg {
     border-color: currentcolor;

@@ -1,15 +1,18 @@
-// As áreas da janela, na ordem em que o F6 passa por elas.
+// As áreas da janela, que o F6 percorre na ordem da página: com a tela dividida, passa por tudo o
+// que é de um documento antes de ir ao outro. O painel que ainda desliza para fora não conta: o
+// foco se perderia com ele.
 
 const AREAS = [
   ".tabs",
   ".toolbar",
-  ".sidebar",
+  ".split-pair",
+  ".sidebar-open .sidebar",
   ".notice",
   ".annotation-bar",
   ".viewer-container",
-  ".drawer",
+  ".drawer-open .drawer",
   ".welcome",
-];
+].join(",");
 
 const FOCUSABLE = [
   "a[href]",
@@ -32,7 +35,7 @@ function entryOf(area: HTMLElement): HTMLElement | null {
 /** Leva o foco à próxima área visível da janela, ou à anterior, dando a volta nas pontas. */
 export function focusNextArea(root: HTMLElement, delta: 1 | -1): void {
   const areas = [
-    ...AREAS.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]),
+    ...root.querySelectorAll<HTMLElement>(AREAS),
     // Os avisos ficam fora da raiz, à frente de tudo.
     ...document.querySelectorAll<HTMLElement>(".toast-stack"),
   ].filter((area) => isShown(area) && entryOf(area) !== null);

@@ -32,6 +32,12 @@ export class LoadedTabs<T extends LoadableTab> {
     this.seen.push(tab);
   }
 
+  /** As abas, da vista por último à vista há mais tempo; no fim, as que ninguém viu. */
+  get recent(): T[] {
+    const age = (tab: T): number => this.seen.indexOf(tab);
+    return [...this.tabs()].sort((a, b) => age(b) - age(a));
+  }
+
   /** As que passam da conta: primeiro as que ninguém viu, e depois as vistas há mais tempo. */
   surplus(): T[] {
     const holding = this.holding();
