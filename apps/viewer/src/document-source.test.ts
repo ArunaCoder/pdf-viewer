@@ -108,12 +108,13 @@ describe("o documento que se lê por faixas", () => {
     const contents = new Map<number, Uint8Array>();
     const { range } = await reader();
     range.onDataRange = (begin, bytes) => contents.set(begin / CHUNK, bytes ?? new Uint8Array());
-    rust.documentRange.mockImplementation((_id: number, begin: number, end: number) =>
-      Promise.resolve(
-        Uint8Array.from({ length: end - begin }, (_, at) => Math.floor((begin + at) / CHUNK) % 251)
-          .buffer,
-      ),
-    );
+    // Cada pedaço cheio com o número dele. Byte a byte, seriam milhões de contas.
+    rust.documentRange.mockImplementation((_id: number, begin: number, end: number) => {
+      const bytes = new Uint8Array(end - begin);
+      for (let at = begin; at < end; at += CHUNK)
+        bytes.fill((at / CHUNK) % 251, at - begin, at - begin + CHUNK);
+      return Promise.resolve(bytes.buffer);
+    });
     // A descrição de cada página ao lado da imagem dela, da última para a primeira.
     const places = Array.from({ length: 120 }, (_, index) => 5 * (119 - index));
     for (const place of places) range.requestDataRange(place * CHUNK, (place + 1) * CHUNK);
