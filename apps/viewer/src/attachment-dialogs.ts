@@ -1,5 +1,5 @@
-// As perguntas que se fazem antes de entregar um anexo ao sistema. A resposta padrão — a do
-// botão em destaque, a do foco inicial e a do Esc — é sempre a que não arrisca nada.
+// As perguntas que se fazem antes de entregar um anexo ao sistema, ou de abrir muitos. A resposta
+// padrão — a do botão em destaque, a do foco inicial e a do Esc — é sempre a que não arrisca nada.
 
 import { nameList, riskNote } from "./attachment-notes";
 import { el } from "./dom";
@@ -93,4 +93,22 @@ export function askAboutBlocked(
     ],
     others > 0 ? [include, skip] : [include, { label: "Cancelar", answer: null }],
   );
+}
+
+/** Se a pessoa quer mesmo abrir `count` anexos, cada um numa aba. */
+export async function confirmManyTabs(count: number): Promise<boolean> {
+  const answer = await ask(
+    `Abrir ${count} PDFs em abas?`,
+    [
+      el("p", {
+        class: "modal-text",
+        text: "São muitas abas de uma vez. Para abrir só alguns, marque-os na lista antes.",
+      }),
+    ],
+    [
+      { label: "Abrir todos", answer: true },
+      { label: "Cancelar", answer: false },
+    ],
+  );
+  return answer === true;
 }

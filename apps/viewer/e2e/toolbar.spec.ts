@@ -175,7 +175,7 @@ test("sem lugar na barra, a busca abre abaixo dela e fecha com Esc", async ({ ap
   await expect(page.locator(".search-count")).toHaveText("1 de 4");
   await page.keyboard.press("Escape");
   await expect(field).toBeHidden();
-  await expect(app.workspace.locator(".viewer-container")).toBeFocused();
+  await expect(app.workspace.locator(".viewer-container :focus")).toHaveCount(1);
   await page.locator(".search-toggle").click();
   await expect(field).toBeFocused();
 });

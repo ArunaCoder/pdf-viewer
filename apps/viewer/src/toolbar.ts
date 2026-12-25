@@ -35,7 +35,6 @@ export interface ToolbarActions {
 /** O que a barra usa da aba: o estado e os gestos, não quem os executa. */
 export type ToolbarView = Pick<
   DocumentView,
-  | "clearFind"
   | "copyRegion"
   | "exportText"
   | "find"
@@ -46,6 +45,7 @@ export type ToolbarView = Pick<
   | "goForward"
   | "goToLabel"
   | "info"
+  | "leaveFind"
   | "nextPage"
   | "previousPage"
   | "properties"
@@ -541,9 +541,8 @@ export class Toolbar {
 
   private closeSearch(): void {
     this.searchInput.value = "";
-    this.view?.clearFind();
     // O foco sai antes de o campo sumir: senão ele se perde no caminho.
-    this.view?.focus();
+    this.view?.leaveFind();
     this.searchOpen = false;
     this.renderSearchBox();
     this.render();

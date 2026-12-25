@@ -20,6 +20,7 @@ use crate::documents::{DocumentId, Entry, MAX_RANGE_BYTES, OpenDocument, Source,
 use crate::error::IpcError;
 use crate::reading::ReadingView;
 use crate::recent::{RecentId, RecentItem};
+use crate::saved_places::PlaceId;
 use crate::session::Tabs;
 use crate::settings::Settings;
 
@@ -830,6 +831,8 @@ pub struct AboutDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedFile {
     pub path: String,
+    /// Com que mostrá-lo na pasta, aqui e nos outros que se gravam.
+    pub place: PlaceId,
     /// Se é o arquivo de onde o documento veio. O texto do caminho não o diria: o mesmo
     /// arquivo se escolhe por outra unidade, por outra caixa ou por um atalho.
     pub original: bool,
@@ -880,14 +883,45 @@ pub struct ChosenFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NewFileDto {
     pub path: String,
+    pub place: PlaceId,
     /// Com que abri-lo numa aba.
     pub id: FileId,
+}
+
+/// O texto de um documento, gravado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedText {
+    pub path: String,
+    pub place: PlaceId,
+}
+
+/// A relação dos anexos, gravada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedReport {
+    pub path: String,
+    pub place: PlaceId,
+    /// Quantos anexos estão nela.
+    pub listed: usize,
+    /// Os nomes do que ficou sem SHA-256.
+    pub unread: Vec<String>,
+    /// Se o PDF pode ter anexos que não estão nela.
+    pub incomplete: bool,
+}
+
+/// Quanto da relação dos anexos de um documento já foi feito.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportProgress {
+    pub document_id: DocumentId,
+    pub done: usize,
+    pub total: usize,
 }
 
 /// Um anexo gravado, com o que o usuário precisa saber dele.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedAttachment {
     pub path: String,
+    pub place: PlaceId,
     /// Se o arquivo leva a marca de "veio da internet", que liga as proteções do Windows.
     pub marked: bool,
     pub integrity: IntegrityDto,
@@ -897,6 +931,8 @@ pub struct SavedAttachment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedBatch {
     pub folder: String,
+    /// O do primeiro que se gravou nela; `None` se nenhum foi.
+    pub place: Option<PlaceId>,
     pub saved: usize,
     /// Quantos ficaram de fora por serem de um tipo que o app não abre.
     pub skipped: usize,
@@ -923,8 +959,8 @@ mod tests {
         AboutDto, AttachmentDto, AttachmentListing, ChosenFile, CloseOutcome, DocumentBookmarks, DocumentInfo,
         DocumentPreviewDto, FileOnDisk, FootnoteKindDto, IntegrityDto, KindDto, MarkDto, MarkerGapDto, NewFileDto,
         OmissionDto, OpenFailure, OpenOutcome, OpenVerdictDto, OriginDto, PageScopeDto, RangedDocument, RecentDto,
-        RecentStateDto, Reopened, ReopenedTab, RiskDto, SavedAttachment, SavedBatch, SavedFile, Session,
-        TabsAfterUpdate, UnreadableDto, UnreadableReasonDto, UpdateDto,
+        RecentStateDto, Reopened, ReopenedTab, ReportProgress, RiskDto, SavedAttachment, SavedBatch, SavedFile,
+        SavedReport, SavedText, Session, TabsAfterUpdate, UnreadableDto, UnreadableReasonDto, UpdateDto,
     };
     use crate::documents::Entry;
     use crate::error::{IpcError, IpcErrorCode};
@@ -1058,9 +1094,13 @@ mod tests {
         );
         let new = NewFileDto {
             path: "C:\\a.pdf".to_owned(),
+            place: 2,
             id: 4,
         };
-        assert_eq!(serde_json::to_value(&new)?, json(r#"{"path":"C:\\a.pdf","id":4}"#)?);
+        assert_eq!(
+            serde_json::to_value(&new)?,
+            json(r#"{"path":"C:\\a.pdf","place":2,"id":4}"#)?
+        );
         Ok(())
     }
 
@@ -1068,11 +1108,42 @@ mod tests {
     fn saved_file_wire_form() -> TestResult {
         let saved = SavedFile {
             path: "C:\\a.pdf".to_owned(),
+            place: 5,
             original: true,
         };
         assert_eq!(
             serde_json::to_value(&saved)?,
-            json(r#"{"path":"C:\\a.pdf","original":true}"#)?
+            json(r#"{"path":"C:\\a.pdf","place":5,"original":true}"#)?
+        );
+        let text = SavedText {
+            path: "C:\\a.txt".to_owned(),
+            place: 6,
+        };
+        assert_eq!(serde_json::to_value(&text)?, json(r#"{"path":"C:\\a.txt","place":6}"#)?);
+        Ok(())
+    }
+
+    #[test]
+    fn attachment_report_wire_forms() -> TestResult {
+        let saved = SavedReport {
+            path: "C:\\a.csv".to_owned(),
+            place: 7,
+            listed: 3,
+            unread: vec!["x.zip".to_owned()],
+            incomplete: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&saved)?,
+            json(r#"{"path":"C:\\a.csv","place":7,"listed":3,"unread":["x.zip"],"incomplete":true}"#)?
+        );
+        let progress = ReportProgress {
+            document_id: 1,
+            done: 2,
+            total: 3,
+        };
+        assert_eq!(
+            serde_json::to_value(progress)?,
+            json(r#"{"documentId":1,"done":2,"total":3}"#)?
         );
         Ok(())
     }
@@ -1123,15 +1194,17 @@ mod tests {
     fn saved_attachments_wire_form() -> TestResult {
         let saved = SavedAttachment {
             path: "C:\\x.zip".to_owned(),
+            place: 8,
             marked: false,
             integrity: IntegrityDto::Damaged,
         };
         assert_eq!(
             serde_json::to_value(&saved)?,
-            json(r#"{"path":"C:\\x.zip","marked":false,"integrity":{"status":"damaged"}}"#)?
+            json(r#"{"path":"C:\\x.zip","place":8,"marked":false,"integrity":{"status":"damaged"}}"#)?
         );
         let batch = SavedBatch {
             folder: "C:\\".to_owned(),
+            place: Some(9),
             saved: 2,
             skipped: 1,
             suspect: vec!["x.zip".to_owned()],
@@ -1140,7 +1213,10 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&batch)?,
-            json(r#"{"folder":"C:\\","saved":2,"skipped":1,"suspect":["x.zip"],"unmarked":2,"failed":[]}"#)?
+            json(
+                r#"{"folder":"C:\\","place":9,"saved":2,"skipped":1,"suspect":["x.zip"],"unmarked":2,
+                    "failed":[]}"#
+            )?
         );
         Ok(())
     }

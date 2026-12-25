@@ -5,6 +5,7 @@ import { error as logError } from "@tauri-apps/plugin-log";
 
 import { el } from "./dom";
 import { IpcFailure, type NewFile, openNewFile, type PageOrigin, saveNewFile } from "./ipc";
+import { savedToast } from "./saved-notice";
 import { button, type Modal, toast } from "./ui";
 
 /**
@@ -80,7 +81,7 @@ export async function assembleAndSave(dialog: Modal, assembly: Assembly): Promis
     const saved = await saveNewFile(bytes, assembly.origins, assembly.pages);
     if (saved !== null) {
       dialog.close();
-      toast("success", assembly.done(saved.path), {
+      savedToast("success", assembly.done(saved.path), saved.place, {
         label: "Abrir",
         run: () => void openSaved(saved),
       });

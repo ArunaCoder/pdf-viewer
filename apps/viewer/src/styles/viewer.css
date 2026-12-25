@@ -91,10 +91,10 @@
 }
 
 .pdfViewer .page {
-  --page-bg-color: #fff;
+  --page-bg-color: var(--paper);
   margin: var(--space-4) auto;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-2xs);
   box-shadow: var(--shadow-page);
 }
 
@@ -152,8 +152,8 @@
   user-select: none;
 }
 
-.viewer-container.hand.grabbing,
-.viewer-container.hand.grabbing .textLayer :is(span, br) {
+.viewer-container.grabbing,
+.viewer-container.grabbing .textLayer :is(span, br) {
   cursor: grabbing;
 }
 
@@ -166,6 +166,17 @@
   isolation: isolate;
   pointer-events: none;
   user-select: none;
+}
+
+/* A mão do espaço apertado vem por cima da ferramenta em uso, com o cursor que ela puser. */
+.viewer-container.held,
+.viewer-container.held :is(.annotationEditorLayer, .textLayer, .textLayer *) {
+  cursor: grab;
+}
+
+.viewer-container.held.grabbing,
+.viewer-container.held.grabbing :is(.annotationEditorLayer, .textLayer, .textLayer *) {
+  cursor: grabbing;
 }
 
 .area-mark {
@@ -240,7 +251,7 @@
 }
 
 .viewer-container .textLayer ::selection {
-  background: rgb(124 58 237 / 0.35);
+  background: var(--selection-paper);
 }
 
 /* Só aparece quando a espera existe: o documento comum abre antes disso. */
@@ -254,7 +265,7 @@
   padding: var(--space-5);
   color: var(--text-2);
   pointer-events: none;
-  animation: load-note var(--dur-med) var(--ease-out) 300ms both;
+  animation: load-note var(--dur-med) var(--ease-out) var(--dur-linger) both;
 }
 
 @keyframes load-note {

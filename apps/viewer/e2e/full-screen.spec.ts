@@ -29,7 +29,7 @@ test("o F11 deixa só o documento, e o Esc devolve tudo como estava", async ({ a
   await app.launch({ documents });
   await expect(app.workspace).toHaveClass(/sidebar-open/);
   await enter(app);
-  await expect(app.workspace.locator(".sidebar")).toBeHidden();
+  await expect(app.workspace.locator(".sidebar-root")).toBeHidden();
   await expect
     .poll(() => area(app).evaluate((node) => node.getBoundingClientRect().toJSON()))
     .toMatchObject({ top: 0, left: 0, ...app.page.viewportSize() });
@@ -40,7 +40,7 @@ test("o F11 deixa só o documento, e o Esc devolve tudo como estava", async ({ a
   await app.page.keyboard.press("Escape");
   await expect(shell(app)).not.toHaveClass(/immersive/);
   await expect(topbar(app)).toBeInViewport({ ratio: 1 });
-  await expect(app.workspace.locator(".sidebar")).toBeVisible();
+  await expect(app.workspace.locator(".sidebar-root")).toBeVisible();
   expect(await asked(app)).toEqual([true, false]);
 });
 

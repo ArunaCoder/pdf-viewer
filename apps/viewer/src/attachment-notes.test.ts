@@ -5,11 +5,13 @@ import {
   integrityNote,
   missingNote,
   nameList,
+  openedPdfsNotice,
   relationshipLabel,
+  reportNotice,
   riskNote,
   savedNotice,
 } from "./attachment-notes";
-import type { Attachment, AttachmentListing, Integrity, SavedBatch } from "./ipc";
+import type { Attachment, AttachmentListing, Integrity, SavedBatch, SavedReport } from "./ipc";
 
 function attachment(open: Attachment["open"]): Attachment {
   return {
@@ -65,6 +67,7 @@ describe("integrityNote", () => {
 describe("avisos depois de salvar", () => {
   const saved = {
     path: "D:\\nota.xml",
+    place: 1,
     marked: true,
     integrity: { status: "not_declared" },
   } as const;
@@ -98,6 +101,7 @@ describe("avisos depois de salvar", () => {
   it("resume o lote, com o que ficou de fora, o que falhou e o que está danificado", () => {
     const batch: SavedBatch = {
       folder: "D:\\notas",
+      place: 1,
       saved: 3,
       skipped: 0,
       suspect: [],
@@ -114,6 +118,44 @@ describe("avisos depois de salvar", () => {
     expect(troubled).toEqual({
       kind: "warning",
       text: "Nenhum anexo foi salvo. Não foi possível salvar: a.xml. Danificados ou diferentes do que o PDF declara: b.pdf.",
+    });
+  });
+});
+
+describe("avisos do que se faz com vários", () => {
+  const report: SavedReport = {
+    path: "D:\\relação.csv",
+    place: 1,
+    listed: 12,
+    unread: [],
+    incomplete: false,
+  };
+
+  it("a relação lida inteira é só sucesso", () => {
+    expect(reportNotice(report)).toEqual({
+      kind: "success",
+      text: "Relação de 12 anexos salva em D:\\relação.csv",
+    });
+    expect(reportNotice({ ...report, listed: 1 }).text).toContain("Relação de 1 anexo salva");
+  });
+
+  it("a relação diz o que ficou sem resumo e que pode faltar anexo nela", () => {
+    const notice = reportNotice({ ...report, unread: ["a.zip", "b.xml"], incomplete: true });
+    expect(notice.kind).toBe("warning");
+    expect(notice.text).toContain("Sem SHA-256, com o motivo na relação: a.zip, b.xml.");
+    expect(notice.text).toContain("pode estar incompleta");
+  });
+
+  it("dos PDFs em abas, diz quantos abriram de quantos e quais estão danificados", () => {
+    expect(openedPdfsNotice(1, 1, []).text).toBe("1 PDF aberto em aba");
+    expect(openedPdfsNotice(3, 3, []).text).toBe("3 PDFs abertos em abas");
+    expect(openedPdfsNotice(1, 3, [])).toEqual({
+      kind: "success",
+      text: "1 de 3 PDFs abertos em abas",
+    });
+    expect(openedPdfsNotice(2, 2, ["ata.pdf"])).toEqual({
+      kind: "warning",
+      text: "2 PDFs abertos em abas. Danificados ou diferentes do que o PDF declara: ata.pdf.",
     });
   });
 });

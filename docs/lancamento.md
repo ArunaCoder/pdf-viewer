@@ -8,10 +8,11 @@ A chave é o que prova ao programa instalado que a versão nova é mesmo sua. S�
 
 Faça isto **antes de instalar o Violeta em outros computadores**: a versão montada sem a chave não se atualiza sozinha, e a próxima teria de ser instalada à mão.
 
-1. No seu computador, na pasta do projeto, rode:
+1. No seu computador, na pasta do projeto, rode o que segue. O `npm install` vem antes porque é ele que traz o `tauri` do projeto; sem isso, o `npx` buscaria na internet um pacote que tem o mesmo nome e não é ele:
 
    ```bash
    cd apps/viewer
+   npm install
    npx tauri signer generate -w "$HOME/violeta.key"
    ```
 
@@ -53,7 +54,7 @@ Sem ele, o Windows mostra "O Windows protegeu o computador" a quem baixa o insta
 
 Se um dia for comprar, procure um certificado de **assinatura de código** do tipo OV, com a **chave guardada na nuvem**. Custa de US$ 150 a 300 por ano, pela estimativa da Microsoft em novembro de 2026. Mesmo com ele, o aviso ainda pode aparecer até o programa ser conhecido. Pergunte antes de pagar **como a chave é entregue**:
 
-- **Na nuvem**: é o que se vende hoje para este caso. Mostre a documentação da empresa ao assistente e peça: "ligue a assinatura do `release.yml` a este serviço". Só o passo "Certificado" muda.
+- **Na nuvem**: é o que se vende hoje para este caso. Mostre a documentação da empresa ao assistente e peça: "ligue a assinatura do `release.yml` a este serviço". Mudam os três passos que o segredo `WINDOWS_CERTIFICATE` liga: "Certificado", que prepara a assinatura; "Montar", que a aplica; e "Conferir a assinatura do Windows", que tem de continuar valendo.
 - **Pendrive (token USB)**: não serve, porque a montagem acontece nos computadores do GitHub.
 - **Arquivo `.pfx`**: quase não existe mais, mas já funciona sem mexer em nada. Crie no ambiente `release` os segredos `WINDOWS_CERTIFICATE`, com o arquivo convertido para texto, e `WINDOWS_CERTIFICATE_PASSWORD`, com a senha dele. Para converter, no PowerShell:
 

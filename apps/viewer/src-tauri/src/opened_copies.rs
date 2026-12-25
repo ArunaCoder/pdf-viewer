@@ -236,7 +236,8 @@ fn set_read_only(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, permissions)
 }
 
-fn sha256(bytes: &[u8]) -> String {
+/// O SHA-256 de `bytes`, em hexadecimal.
+pub fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 

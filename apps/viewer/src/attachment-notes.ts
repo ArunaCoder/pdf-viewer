@@ -9,6 +9,7 @@ import type {
   OpenRisk,
   SavedAttachment,
   SavedBatch,
+  SavedReport,
 } from "./ipc";
 
 /** Um aviso pronto para a notificação. */
@@ -160,6 +161,31 @@ export function batchNotice(batch: SavedBatch): Notice {
     "arquivos que podem executar código ficaram de fora",
   );
   return notice(batch.skipped > 0 ? `${saved}; ${skipped}` : saved, warnings);
+}
+
+/** O aviso depois de salvar a relação dos anexos. */
+export function reportNotice(report: SavedReport): Notice {
+  const warnings: string[] = [];
+  if (report.unread.length > 0) {
+    warnings.push(`Sem SHA-256, com o motivo na relação: ${nameList(report.unread)}.`);
+  }
+  if (report.incomplete) {
+    warnings.push(
+      "Ela pode estar incompleta: parte da estrutura do PDF não pôde ser lida, e ele pode ter mais anexos.",
+    );
+  }
+  const listed = countLabel(report.listed, "anexo", "anexos");
+  return notice(`Relação de ${listed} salva em ${report.path}`, warnings);
+}
+
+/** O aviso depois de abrir `total` anexos PDF em abas, dos quais `opened` abriram. */
+export function openedPdfsNotice(opened: number, total: number, suspect: string[]): Notice {
+  const warnings =
+    suspect.length > 0
+      ? [`Danificados ou diferentes do que o PDF declara: ${nameList(suspect)}.`]
+      : [];
+  const count = countLabel(opened, "PDF aberto em aba", "PDFs abertos em abas");
+  return notice(opened === total ? count : `${opened} de ${total} PDFs abertos em abas`, warnings);
 }
 
 function notice(text: string, warnings: string[]): Notice {

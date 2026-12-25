@@ -33,6 +33,17 @@ export function offsetOf(sheets: Sheets, place: number): number {
   return start + ((place - first) / (next - first)) * (end - start);
 }
 
+/**
+ * A rolagem que mostra o começo do documento, com a folga que há antes da primeira folha. A folha
+ * que só cabe inteira em `view` pixels sem a folga fica no meio deles: quem pediu a página inteira
+ * não a perde embaixo.
+ */
+export function startOf(sheets: Sheets, view: number): number {
+  const { start, end } = rowOf(sheets, 0);
+  const room = view - (end - start);
+  return room < 0 || room >= start ? 0 : start - room / 2;
+}
+
 /** A fileira com o espaço até a seguinte, para a conta não saltar entre as duas. */
 function segmentOf(sheets: Sheets, row: Row): Row {
   const end = row.next < sheets.count ? rowOf(sheets, row.next).start : row.end;
