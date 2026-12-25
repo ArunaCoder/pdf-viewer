@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Emitter as _, Runtime};
 
 use crate::assembly::ChosenFiles;
+use crate::attachment_report::StoppedReports;
 use crate::bookmarks::BookmarkFile;
 use crate::closed_tabs::ClosedTabs;
 use crate::closing::Closing;
@@ -73,6 +74,8 @@ pub struct AppState {
     pub chosen_files: Arc<ChosenFiles>,
     /// Onde se gravou por último, para mostrar na pasta.
     pub saved_places: Arc<SavedPlaces>,
+    /// As relações de anexos que a pessoa mandou parar.
+    pub stopped_reports: Arc<StoppedReports>,
     /// O que está por salvar, que segura o fechamento da janela.
     pub closing: Closing,
     recent: Arc<Mutex<RecentFiles>>,
@@ -99,6 +102,7 @@ impl AppState {
             opened_copies: Arc::new(OpenedCopies::new(opened_dir)),
             chosen_files: Arc::default(),
             saved_places: Arc::default(),
+            stopped_reports: Arc::default(),
             recent: Arc::new(Mutex::new(RecentFiles::new(config_dir.join("recent.json")))),
             bookmarks: Arc::new(Mutex::new(BookmarkFile::new(config_dir.join("bookmarks.json")))),
             settings: Arc::new(Mutex::new(SettingsFile::new(config_dir.join("settings.json")))),

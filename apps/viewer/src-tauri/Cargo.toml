@@ -25,7 +25,8 @@ office-preview = { path = "../../../crates/office-preview" }
 # `img-src`). A linha 0.22 já é compilada pelo Tauri, então não acrescenta crate à árvore.
 base64 = "0.22.1"
 # O SHA-256 das cópias de anexo abertas em outro programa: é por ele que a limpeza sabe que
-# a cópia não foi editada. É a versão que o `lopdf` já compila, então não acrescenta crate.
+# a cópia não foi editada. É também o da relação dos anexos. É a versão que o `lopdf` já
+# compila, então não acrescenta crate.
 sha2 = "0.11.1"
 serde = { workspace = true }
 serde_json = { workspace = true }

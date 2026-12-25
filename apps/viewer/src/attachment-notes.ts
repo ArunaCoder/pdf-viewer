@@ -9,6 +9,7 @@ import type {
   OpenRisk,
   SavedAttachment,
   SavedBatch,
+  SavedReport,
 } from "./ipc";
 
 /** Um aviso pronto para a notificação. */
@@ -160,6 +161,21 @@ export function batchNotice(batch: SavedBatch): Notice {
     "arquivos que podem executar código ficaram de fora",
   );
   return notice(batch.skipped > 0 ? `${saved}; ${skipped}` : saved, warnings);
+}
+
+/** O aviso depois de salvar a relação dos anexos. */
+export function reportNotice(report: SavedReport): Notice {
+  const warnings: string[] = [];
+  if (report.unread.length > 0) {
+    warnings.push(`Sem SHA-256, com o motivo na relação: ${nameList(report.unread)}.`);
+  }
+  if (report.incomplete) {
+    warnings.push(
+      "Ela pode estar incompleta: parte da estrutura do PDF não pôde ser lida, e ele pode ter mais anexos.",
+    );
+  }
+  const listed = countLabel(report.listed, "anexo", "anexos");
+  return notice(`Relação de ${listed} salva em ${report.path}`, warnings);
 }
 
 function notice(text: string, warnings: string[]): Notice {

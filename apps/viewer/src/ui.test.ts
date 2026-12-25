@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { button, closeMenu, type MenuEntry, showMenu, toast, withProgress } from "./ui";
+import {
+  button,
+  closeMenu,
+  type MenuEntry,
+  showMenu,
+  showProgress,
+  toast,
+  withProgress,
+} from "./ui";
 
 // O happy-dom não tem a Popover API; a camada em que o aviso aparece é conferida no navegador.
 HTMLElement.prototype.showPopover = () => undefined;
@@ -159,6 +167,22 @@ describe("avisos", () => {
     expect(shown()).toEqual(["Salvando…"]);
     finish();
     await work;
+    expect(shown()).toEqual([]);
+    vi.useRealTimers();
+  });
+
+  it("o trabalho que se pode interromper tem como", () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const progress = showProgress("Calculando…", cancel);
+    vi.advanceTimersByTime(1000);
+    const node = document.querySelector<HTMLButtonElement>(".toast-progress button");
+    expect(node?.textContent).toBe("Cancelar");
+    node?.click();
+    expect(cancel).toHaveBeenCalledOnce();
+    progress.update("Cancelando…");
+    expect(shown()).toEqual(["Cancelando…"]);
+    progress.end();
     expect(shown()).toEqual([]);
     vi.useRealTimers();
   });

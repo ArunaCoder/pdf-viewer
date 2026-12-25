@@ -92,6 +92,24 @@ impl PdfDate {
         (minutes - i64::from(self.offset_minutes.unwrap_or(0))) * 60 + i64::from(self.second)
     }
 
+    /// O ano, o mês e o dia, como o PDF os declara.
+    #[must_use]
+    pub const fn date(&self) -> (u16, u8, u8) {
+        (self.year, self.month, self.day)
+    }
+
+    /// A hora, o minuto e o segundo, como o PDF os declara.
+    #[must_use]
+    pub const fn time(&self) -> (u8, u8, u8) {
+        (self.hour, self.minute, self.second)
+    }
+
+    /// Quantos minutos o fuso está à frente de UTC; `None` quando o PDF não o declara.
+    #[must_use]
+    pub const fn offset_minutes(&self) -> Option<i16> {
+        self.offset_minutes
+    }
+
     fn is_valid(&self) -> bool {
         (1..=12).contains(&self.month)
             && (1..=days_in_month(self.year, self.month)).contains(&self.day)
@@ -240,6 +258,16 @@ mod tests {
         );
         assert_eq!(iso("D:20240309140500Z").as_deref(), Some("2024-03-09T14:05:00Z"));
         assert_eq!(iso("D:20240309140500Z00'00'").as_deref(), Some("2024-03-09T14:05:00Z"));
+    }
+
+    #[test]
+    fn each_part_is_the_declared_one() {
+        let parts = |text| PdfDate::parse(text).map(|date| (date.date(), date.time(), date.offset_minutes()));
+        assert_eq!(
+            parts("D:20240309140500-03'30'"),
+            Some(((2024, 3, 9), (14, 5, 0), Some(-210)))
+        );
+        assert_eq!(parts("D:20240309"), Some(((2024, 3, 9), (0, 0, 0), None)));
     }
 
     #[test]

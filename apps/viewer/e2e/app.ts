@@ -434,6 +434,14 @@ function installFakeRust(setup: MockSetup): void {
       return { signatures: signatures.map(({ check: _, ...signature }) => signature), incomplete };
     },
     verify_signatures: ({ documentId }) => setup.signatures[fileOf(documentId)],
+    save_attachment_report: () => ({
+      path: "C:\\Documentos\\relação.csv",
+      place: 7,
+      listed: 1,
+      unread: [],
+      incomplete: false,
+    }),
+    stop_attachment_report: () => null,
     save_attachment: () => ({
       path: "C:\\Documentos\\anexo.xml",
       place: 6,

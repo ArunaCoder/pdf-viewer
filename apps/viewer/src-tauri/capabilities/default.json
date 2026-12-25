@@ -38,6 +38,8 @@
     "allow-open-attachment-as-document",
     "allow-save-attachment",
     "allow-save-attachments",
+    "allow-save-attachment-report",
+    "allow-stop-attachment-report",
     "allow-open-attachment-externally",
     "allow-searchable-bytes",
     "allow-searchable-document",

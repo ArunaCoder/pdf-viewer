@@ -26,6 +26,7 @@
 
 mod app;
 mod assembly;
+mod attachment_report;
 mod attachment_search;
 mod attachments;
 mod bookmarks;
@@ -37,6 +38,8 @@ mod tabs;
 mod text;
 mod updates;
 
+#[cfg(test)]
+pub use attachments::test_pdf;
 use tauri::{AppHandle, Manager as _, Runtime};
 
 use crate::error::IpcError;
@@ -74,6 +77,8 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         attachments::open_attachment_as_document,
         attachments::save_attachment,
         attachments::save_attachments,
+        attachment_report::save_attachment_report,
+        attachment_report::stop_attachment_report,
         attachments::open_attachment_externally,
         attachment_search::searchable_bytes,
         attachment_search::searchable_document,

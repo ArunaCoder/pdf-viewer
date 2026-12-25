@@ -6,10 +6,11 @@ import {
   missingNote,
   nameList,
   relationshipLabel,
+  reportNotice,
   riskNote,
   savedNotice,
 } from "./attachment-notes";
-import type { Attachment, AttachmentListing, Integrity, SavedBatch } from "./ipc";
+import type { Attachment, AttachmentListing, Integrity, SavedBatch, SavedReport } from "./ipc";
 
 function attachment(open: Attachment["open"]): Attachment {
   return {
@@ -117,6 +118,31 @@ describe("avisos depois de salvar", () => {
       kind: "warning",
       text: "Nenhum anexo foi salvo. Não foi possível salvar: a.xml. Danificados ou diferentes do que o PDF declara: b.pdf.",
     });
+  });
+});
+
+describe("aviso da relação dos anexos", () => {
+  const report: SavedReport = {
+    path: "D:\\relação.csv",
+    place: 1,
+    listed: 12,
+    unread: [],
+    incomplete: false,
+  };
+
+  it("a relação lida inteira é só sucesso", () => {
+    expect(reportNotice(report)).toEqual({
+      kind: "success",
+      text: "Relação de 12 anexos salva em D:\\relação.csv",
+    });
+    expect(reportNotice({ ...report, listed: 1 }).text).toContain("Relação de 1 anexo salva");
+  });
+
+  it("a relação diz o que ficou sem resumo e que pode faltar anexo nela", () => {
+    const notice = reportNotice({ ...report, unread: ["a.zip", "b.xml"], incomplete: true });
+    expect(notice.kind).toBe("warning");
+    expect(notice.text).toContain("Sem SHA-256, com o motivo na relação: a.zip, b.xml.");
+    expect(notice.text).toContain("pode estar incompleta");
   });
 });
 

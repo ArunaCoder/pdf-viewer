@@ -20,6 +20,7 @@
 
 mod about;
 mod assembly;
+mod attachment_report;
 mod bookmarks;
 mod changed_files;
 mod closed_tabs;

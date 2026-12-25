@@ -331,6 +331,25 @@ export interface SavedText {
   place: number;
 }
 
+/** A relação dos anexos, já gravada. */
+export interface SavedReport {
+  path: string;
+  place: number;
+  /** Quantos anexos estão nela. */
+  listed: number;
+  /** Os nomes do que ficou sem SHA-256. */
+  unread: string[];
+  /** Se o PDF pode ter anexos que não estão nela. */
+  incomplete: boolean;
+}
+
+/** Quanto da relação dos anexos de um documento já foi feito. */
+export interface ReportProgress {
+  documentId: number;
+  done: number;
+  total: number;
+}
+
 export interface SavedAttachment {
   path: string;
   place: number;
@@ -816,6 +835,19 @@ export const saveAttachments = (
 ): Promise<SavedBatch | null> =>
   call("save_attachments", { documentId, attachmentIds, includeBlocked });
 
+/**
+ * Grava onde a pessoa escolher a relação dos anexos de `attachmentIds`, ou de todos, com `null`.
+ * Devolve `null` se ela desistir, no seletor ou com `stopAttachmentReport`.
+ */
+export const saveAttachmentReport = (
+  documentId: number,
+  attachmentIds: number[] | null,
+): Promise<SavedReport | null> => call("save_attachment_report", { documentId, attachmentIds });
+
+/** Para a relação em andamento do documento, sem gravar nada. */
+export const stopAttachmentReport = (documentId: number): Promise<void> =>
+  call("stop_attachment_report", { documentId });
+
 /** Abre no programa padrão; o tipo que pede confirmação é recusado sem `confirmed`. */
 export const openAttachmentExternally = (
   documentId: number,
@@ -857,6 +889,12 @@ export const onDocumentsOpened = (handler: (outcome: OpenOutcome) => void): Prom
 /** Os nomes dos arquivos que estão abrindo agora, a cada mudança; vazio quando não há nenhum. */
 export const onDocumentsOpening = (handler: (names: string[]) => void): Promise<UnlistenFn> =>
   listen<string[]>("documents-opening", (event) => handler(event.payload));
+
+/** Quanto da relação dos anexos já foi feito, desde que a pessoa escolheu onde gravá-la. */
+export const onReportProgress = (
+  handler: (progress: ReportProgress) => void,
+): Promise<UnlistenFn> =>
+  listen<ReportProgress>("attachment-report-progress", (event) => handler(event.payload));
 
 /** O Rust mudou uma preferência por conta própria. */
 export const onSettingsChanged = (handler: (settings: Settings) => void): Promise<UnlistenFn> =>

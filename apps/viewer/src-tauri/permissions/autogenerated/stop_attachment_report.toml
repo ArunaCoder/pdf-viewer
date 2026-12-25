@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stop-attachment-report"
+description = "Enables the stop_attachment_report command without any pre-configured scope."
+commands.allow = ["stop_attachment_report"]
+
+[[permission]]
+identifier = "deny-stop-attachment-report"
+description = "Denies the stop_attachment_report command without any pre-configured scope."
+commands.deny = ["stop_attachment_report"]

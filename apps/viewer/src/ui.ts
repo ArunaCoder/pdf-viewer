@@ -318,12 +318,19 @@ export interface Progress {
   end: () => void;
 }
 
-/** Mostra `message` até `end`, se o trabalho passar de um instante. */
-export function showProgress(message: string): Progress {
+/** Mostra `message` até `end`, se o trabalho passar de um instante; `cancel` o interrompe. */
+export function showProgress(message: string, cancel?: () => void): Progress {
   const text = el("span", { class: "toast-text", text: message });
   const note = el("div", { class: "toast toast-progress" }, [
     el("span", { class: "toast-icon" }, [el("span", { class: "spinner" })]),
-    text,
+    el("div", { class: "toast-body" }, [
+      text,
+      cancel
+        ? el("div", { class: "toast-actions" }, [
+            button({ label: "Cancelar", variant: "soft", size: "sm", onClick: () => cancel() }),
+          ])
+        : null,
+    ]),
   ]);
   const timer = window.setTimeout(() => placeToasts().status.append(note), PROGRESS_DELAY_MS);
   return {
@@ -333,7 +340,7 @@ export function showProgress(message: string): Progress {
     },
     end: () => {
       window.clearTimeout(timer);
-      note.remove();
+      removeFocused(note);
     },
   };
 }

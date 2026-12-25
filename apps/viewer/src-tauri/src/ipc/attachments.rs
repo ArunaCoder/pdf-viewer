@@ -230,7 +230,7 @@ pub async fn save_attachments<R: Runtime>(
 
 /// Os anexos `ids` — todos, sem ela —, cada um uma vez e na ordem do documento. Pedir um que
 /// não existe é erro do pedido, e nada é gravado.
-fn choose<'a>(index: &'a AttachmentIndex, ids: Option<&[u32]>) -> Result<Vec<&'a Attachment>, IpcError> {
+pub(super) fn choose<'a>(index: &'a AttachmentIndex, ids: Option<&[u32]>) -> Result<Vec<&'a Attachment>, IpcError> {
     let Some(ids) = ids else {
         return Ok(index.attachments().collect());
     };
@@ -411,7 +411,7 @@ fn warn_on_integrity(attachment: &Attachment, integrity: Integrity) {
 }
 
 #[cfg(test)]
-pub(super) mod test_pdf {
+pub mod test_pdf {
     //! Os PDFs com anexos que os testes dos comandos leem.
 
     use std::error::Error;
@@ -425,17 +425,27 @@ pub(super) mod test_pdf {
     }
 
     pub fn pdf_with_streams(files: Vec<(&str, Stream)>) -> Result<Vec<u8>, Box<dyn Error>> {
+        pdf_with_specs(files.into_iter().map(|(name, stream)| (name, Some(stream))).collect())
+    }
+
+    /// Um PDF que cita os arquivos de nomes dados; o que vem sem stream não está dentro dele.
+    pub fn pdf_with_specs(files: Vec<(&str, Option<Stream>)>) -> Result<Vec<u8>, Box<dyn Error>> {
         let mut doc = Document::with_version("1.7");
-        let pages = doc.add_object(dictionary! { "Type" => "Pages", "Kids" => Vec::<Object>::new(), "Count" => 0 });
+        let pages = doc.new_object_id();
+        let page = doc.add_object(dictionary! { "Type" => "Page", "Parent" => pages });
+        doc.set_object(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 },
+        );
         let mut names = Vec::new();
         for (name, stream) in files {
-            let stream = doc.add_object(stream);
             let text = Object::String(name.as_bytes().to_vec(), StringFormat::Literal);
-            let spec = doc.add_object(
-                dictionary! { "Type" => "Filespec", "F" => text.clone(), "EF" => dictionary! { "F" => stream } },
-            );
+            let mut spec = dictionary! { "Type" => "Filespec", "F" => text.clone() };
+            if let Some(stream) = stream {
+                spec.set("EF", dictionary! { "F" => doc.add_object(stream) });
+            }
             names.push(text);
-            names.push(spec.into());
+            names.push(doc.add_object(spec).into());
         }
         let tree = doc.add_object(dictionary! { "Names" => names });
         let catalog = doc.add_object(
