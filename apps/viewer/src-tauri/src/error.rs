@@ -63,6 +63,8 @@ pub enum IpcErrorCode {
     MalformedPdf,
     /// O anexo passa do tamanho que a operação aceita.
     AttachmentTooLarge,
+    /// A busca nos anexos já extraiu tudo o que uma só pode.
+    SearchBudgetSpent,
     /// O conteúdo do anexo não pôde ser decodificado.
     AttachmentUndecodable,
     /// O conteúdo do anexo não é um documento que a prévia lê (`.docx`, `.odt`).

@@ -18,21 +18,27 @@ export interface TabActions {
   /** Mostra o arquivo como ele está agora no disco. */
   reload(view: DocumentView): void;
   showInFolder(view: DocumentView): void;
+  /** Põe a aba ao lado da que está em uso, com a tela dividida. */
+  openBeside(view: DocumentView): void;
+  /** Os itens da divisão da tela. */
+  splitEntries(): MenuEntry[];
 }
 
-/** As abas, na ordem da tela, e a que está à vista. */
+/** As abas, na ordem da tela, e as que estão à vista: a em uso e, com a tela dividida, a outra. */
 export interface TabSet {
   readonly views: readonly DocumentView[];
   readonly active: DocumentView | null;
+  readonly beside: DocumentView | null;
 }
 
 /** O menu da aba `view`. O atalho só aparece na ativa, que é a de quem ele fala. */
 export function tabEntries(
   view: DocumentView,
-  { views, active }: TabSet,
+  { views, active, beside }: TabSet,
   actions: TabActions,
 ): MenuEntry[] {
   const index = views.indexOf(view);
+  const shown = view === active || view === beside;
   const { path } = view.info;
   const others = views.filter((other) => other !== view);
   const right = views.slice(index + 1);
@@ -51,6 +57,10 @@ export function tabEntries(
       run: () => actions.closeAll(right, view),
     },
     commandEntry("reopenTab", { icon: "rotate-ccw", run: () => actions.reopen() }),
+    { separator: true },
+    ...(shown
+      ? actions.splitEntries()
+      : [{ label: "Abrir ao lado", icon: "split", run: () => actions.openBeside(view) } as const]),
     { separator: true },
     {
       label: "Mover para a esquerda",
@@ -89,18 +99,30 @@ export function tabEntries(
   ];
 }
 
-/** Todas as abas, com a que está à vista marcada. */
-export function tabListEntries({ views, active }: TabSet, actions: TabActions): MenuEntry[] {
-  const names = distinctNames(
+/** O nome de cada aba, com a pasta nas que têm o mesmo nome. */
+export function tabNames(views: readonly DocumentView[]): string[] {
+  return distinctNames(
     views.map(({ info }) => ({
       name: info.name,
       folder: info.path === null ? null : folderOf(info.path),
     })),
   );
+}
+
+/** Todas as abas, com a que está em uso marcada. */
+export function tabListEntries(
+  { views, active, beside }: TabSet,
+  actions: TabActions,
+): MenuEntry[] {
+  const names = tabNames(views);
   return views.map((view, index) => {
-    const name = names[index] ?? view.info.name;
+    const label = [
+      names[index] ?? view.info.name,
+      ...(view === beside ? ["ao lado"] : []),
+      ...(view.state.modified ? ["não salvo"] : []),
+    ].join(" — ");
     return {
-      label: view.state.modified ? `${name} — não salvo` : name,
+      label,
       title: view.info.path ?? `${view.info.name} (anexo)`,
       kind: "choice",
       checked: view === active,

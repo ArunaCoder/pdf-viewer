@@ -141,18 +141,30 @@ impl Default for Limits {
 /// [`PreviewError::TooLarge`] quando um teto de bytes ou de entradas é ultrapassado, e os
 /// erros de estrutura do ZIP e do XML.
 pub fn read(bytes: &[u8], limits: &Limits) -> Result<Preview, PreviewError> {
+    read_measured(bytes, limits).0
+}
+
+/// O mesmo que [`read`], e quantos bytes saíram da descompressão — também na leitura que
+/// falhou, para quem lê muitos documentos com um teto para a soma deles.
+pub fn read_measured(bytes: &[u8], limits: &Limits) -> (Result<Preview, PreviewError>, u64) {
     if bytes.starts_with(OLE_SIGNATURE) {
-        return Err(PreviewError::Encrypted);
+        return (Err(PreviewError::Encrypted), 0);
     }
     if !bytes.starts_with(ZIP_SIGNATURE) {
-        return Err(PreviewError::NotADocument);
+        return (Err(PreviewError::NotADocument), 0);
     }
-    let mut archive = Archive::open(bytes, limits)?;
-    if odt::is_odt(&mut archive)? {
-        odt::read(&mut archive, limits)
-    } else {
-        docx::read(&mut archive, limits)
-    }
+    let mut archive = match Archive::open(bytes, limits) {
+        Ok(archive) => archive,
+        Err(error) => return (Err(error), 0),
+    };
+    let preview = odt::is_odt(&mut archive).and_then(|is_odt| {
+        if is_odt {
+            odt::read(&mut archive, limits)
+        } else {
+            docx::read(&mut archive, limits)
+        }
+    });
+    (preview, archive.inflated())
 }
 
 #[cfg(test)]

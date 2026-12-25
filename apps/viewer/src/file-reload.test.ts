@@ -30,7 +30,7 @@ async function reloadAsItReturns(revision: number) {
   const swap = vi.fn();
   const discard = vi.fn();
   const reloads = new FileReload({
-    active: () => null,
+    shown: () => [],
     includes: (view) => view === (old as unknown as DocumentView),
     prepare: () => tab(0) as unknown as DocumentView,
     swap,

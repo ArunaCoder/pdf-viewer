@@ -10,6 +10,13 @@ type LayerOptions = ConstructorParameters<typeof pdfjsLib.AnnotationLayer>[0];
 type RenderOptions = Parameters<pdfjsLib.AnnotationLayer["render"]>[0];
 
 interface AnnotationData {
+  id: string;
+  textContent?: string[] | null;
+  /** O que o campo guarda no arquivo; numa lista, os valores escolhidos. */
+  fieldValue?: unknown;
+  /** Numa lista que se abre. */
+  combo?: boolean;
+  options?: ReadonlyArray<{ exportValue: unknown; displayValue: unknown }>;
   annotationType: number;
   name?: unknown;
   creationDate?: unknown;
@@ -50,6 +57,20 @@ function presentable(data: AnnotationData): AnnotationData {
   };
 }
 
+/**
+ * As opções de uma lista com o que está escolhido nela, também quando não é uma delas: o arquivo e
+ * o papel o mostram, e a lista ficaria em branco.
+ */
+function withChosen(
+  options: NonNullable<AnnotationData["options"]>,
+  value: unknown,
+): NonNullable<AnnotationData["options"]> {
+  const [chosen] = [value].flat();
+  const isOption = options.some(({ exportValue }) => exportValue === chosen);
+  if (typeof chosen !== "string" || chosen === "" || isOption) return options;
+  return [...options, { exportValue: chosen, displayValue: chosen }];
+}
+
 export class AnnotationLayer extends pdfjsLib.AnnotationLayer {
   private readonly storage: pdfjsLib.PDFDocumentProxy["annotationStorage"];
 
@@ -59,8 +80,23 @@ export class AnnotationLayer extends pdfjsLib.AnnotationLayer {
   }
 
   override render(options: RenderOptions): Promise<void> {
-    const annotations = (options.annotations as AnnotationData[]).map(presentable);
+    const annotations = (options.annotations as AnnotationData[])
+      .map(presentable)
+      .map((data) => this.current(data));
     return this.unmodified(() => super.render({ ...options, annotations }));
+  }
+
+  /** Como o campo está agora, com o que a pessoa ou os cálculos já mudaram nele. */
+  private current(data: AnnotationData): AnnotationData {
+    const stored = this.storage.getRawValue(data.id) as { value?: unknown } | undefined;
+    return {
+      ...data,
+      // No campo que já mudou, a página redesenhada mostraria o que o arquivo desenha nele.
+      ...(data.textContent && stored !== undefined ? { textContent: null } : {}),
+      ...(data.combo && data.options
+        ? { options: withChosen(data.options, stored ? stored.value : data.fieldValue) }
+        : {}),
+    };
   }
 
   /**

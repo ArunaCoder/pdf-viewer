@@ -1,9 +1,9 @@
 import type { Page } from "@playwright/test";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import type { Signature } from "../src/ipc";
-import { expect, type FakeDocument, test, type ViewerApp } from "./app";
+import { expect, type FakeDocument, goodCheck, test, type ViewerApp } from "./app";
 import { buildPdf } from "./pdf";
+import { formValues } from "./saved-file";
 
 const PASSWORD = "segredo";
 
@@ -47,22 +47,6 @@ const unsaved = (page: Page) => question(page, "Salvar as alterações?");
 async function sentBytes(app: ViewerApp, command: string): Promise<Buffer> {
   const last = (await app.calls(command)).at(-1);
   return Buffer.from(last?.body ?? "", "base64");
-}
-
-/** Os valores do formulário, relidos do arquivo por outro leitor que não o app. */
-async function formValues(bytes: Buffer, password?: string): Promise<Record<string, unknown>> {
-  const task = getDocument({
-    data: new Uint8Array(bytes),
-    ...(password === undefined ? {} : { password }),
-  });
-  const fields = await (await task.promise).getFieldObjects();
-  await task.destroy();
-  return Object.fromEntries(
-    [...(fields ?? [])].map(([name, [first]]) => [
-      name,
-      (first as { value?: unknown } | undefined)?.value,
-    ]),
-  );
 }
 
 test("o formulário preenchido é salvo no arquivo original, e o valor volta ao reabrir", async ({
@@ -228,8 +212,14 @@ test("salvar sobre um documento assinado pede confirmação uma vez, e o aviso s
     location: null,
     coverage: "whole_document",
   };
-  await app.launch({ documents: [form("termo.pdf", { signatures: [signature] })] });
+  await app.launch({
+    documents: [form("termo.pdf", { signatures: [signature], checks: [goodCheck()] })],
+  });
   const warning = question(app.page, "Este documento é assinado");
+  const notice = app.workspace.getByRole("region", { name: "Assinaturas do documento" });
+  await notice.getByRole("button", { name: "Conferir assinaturas" }).click();
+  await expect(notice).toContainText("Assinatura conferida");
+  await app.page.keyboard.press("Escape");
 
   await field(app, "nome").fill("Ana");
   await app.page.keyboard.press("Control+s");
@@ -246,6 +236,12 @@ test("salvar sobre um documento assinado pede confirmação uma vez, e o aviso s
       message: "a cobertura muda com a gravação, e a lista é relida",
     })
     .toBe(2);
+  // O que se conferiu era do arquivo de antes.
+  await expect(notice).toContainText("A validade ainda não foi conferida.");
+  await notice.getByRole("button", { name: "Conferir assinaturas" }).click();
+  await expect(notice).toContainText("Assinatura conferida");
+  expect(await app.calls("verify_signatures"), "confere-se o arquivo novo").toHaveLength(2);
+  await app.page.keyboard.press("Escape");
 
   await field(app, "nome").fill("Ana Lima");
   await app.page.keyboard.press("Control+s");

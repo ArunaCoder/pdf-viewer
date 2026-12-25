@@ -22,7 +22,8 @@ const UNTOUCHED = 0;
 
 /** O que a recarga pede à casca. */
 export interface ReloadHost {
-  active(): DocumentView | null;
+  /** As abas que estão na tela. */
+  shown(): readonly DocumentView[];
   includes(view: DocumentView): boolean;
   /** A aba do documento `info`: a que ele já tem, ou uma nova, escondida e fora da faixa. */
   prepare(info: DocumentInfo): DocumentView;
@@ -40,10 +41,11 @@ interface Change {
 }
 
 export class FileReload {
-  private checking = false;
+  private readonly checking = new WeakSet<DocumentView>();
   private readonly changes = new WeakMap<DocumentView, Change>();
   private readonly reloading = new WeakSet<DocumentView>();
-  private dismissToast = (): void => undefined;
+  /** Como tirar da tela o último aviso de cada arquivo recarregado. */
+  private readonly told = new Map<string, () => void>();
 
   constructor(private readonly host: ReloadHost) {}
 
@@ -52,21 +54,24 @@ export class FileReload {
     window.setInterval(() => void this.check(), EVERY_MS);
   }
 
-  /**
-   * Confere o arquivo da aba à vista — só dela, e uma consulta de cada vez: a unidade que não
-   * responde leva muitos segundos para dizer isso.
-   */
+  /** Confere os arquivos das abas à vista, e só os delas. */
   async check(): Promise<void> {
-    const view = this.host.active();
-    if (this.checking || document.hidden || !view?.state.loaded) return;
+    if (document.hidden) return;
+    await Promise.all(this.host.shown().map((view) => this.checkOne(view)));
+  }
+
+  /** Uma consulta de cada vez por arquivo: a unidade que não responde leva muitos segundos para
+   * dizer isso, e não segura a outra aba. */
+  private async checkOne(view: DocumentView): Promise<void> {
+    if (this.checking.has(view) || !view.state.loaded) return;
     if (view.info.path === null || view.saver.saving || this.reloading.has(view)) return;
-    this.checking = true;
+    this.checking.add(view);
     try {
       await this.look(view);
     } catch {
       // A próxima consulta tenta de novo.
     } finally {
-      this.checking = false;
+      this.checking.delete(view);
     }
   }
 
@@ -202,8 +207,9 @@ export class FileReload {
     }
     next.continueFrom(old.currentReading());
     this.host.swap(old, next);
-    this.dismissToast();
-    this.dismissToast = toast("info", `${info.name} mudou no disco e foi atualizado aqui.`);
+    const file = info.path ?? info.name;
+    this.told.get(file)?.();
+    this.told.set(file, toast("info", `${info.name} mudou no disco e foi atualizado aqui.`));
   }
 
   private tellFailure(view: DocumentView, message: string): void {

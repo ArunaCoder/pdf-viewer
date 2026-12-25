@@ -10,6 +10,7 @@ import type {
   Bookmark,
   ChosenFile,
   DocumentInfo,
+  DocumentPreview,
   FileOnDisk,
   LeftTab,
   ReadingView,
@@ -18,6 +19,8 @@ import type {
   ReopenedTab,
   Session,
   Signature,
+  SignatureCheck,
+  VerifiedListing,
 } from "../src/ipc";
 import type { Settings, SettingsChange } from "../src/settings";
 import { DEFAULT_SETTINGS } from "../src/settings-defaults.generated";
@@ -30,6 +33,10 @@ export interface FakeDocument {
   bytes: Buffer;
   listing?: AttachmentListing;
   signatures?: Signature[];
+  /** O que se apura de cada assinatura, na ordem delas; sem isto, nada se confere. */
+  checks?: SignatureCheck[];
+  /** Se pode haver outras assinaturas, que o Rust não conseguiu ler. */
+  lostSignatures?: boolean;
   /** Os marcadores que a pessoa já tinha feito nele. */
   bookmarks?: Bookmark[];
   /** Documento que veio de um anexo, sem arquivo próprio em disco. */
@@ -42,6 +49,22 @@ export interface FakeDocument {
   waiting?: boolean;
   /** Como ele foi deixado da última vez. */
   view?: ReadingView;
+  /** Tão grande que o app o lê por faixas. */
+  ranged?: boolean;
+}
+
+/** O que há dentro de um anexo, e como o Rust simulado o entrega. */
+export interface FakeContent {
+  /** O arquivo, quando é PDF ou texto. */
+  bytes?: Buffer;
+  /** O `.docx` ou `.odt`, já lido. */
+  document?: DocumentPreview;
+  /** O código do erro com que a leitura para a busca falha. */
+  failure?: string;
+  /** Quanto a leitura para a busca demora, em milissegundos. */
+  delay?: number;
+  /** Só uma parte dele foi recuperada de dentro do PDF. */
+  damaged?: boolean;
 }
 
 /** Um recente que o Rust simulado lista; sem `state`, o arquivo está no lugar. O que tem o nome
@@ -56,6 +79,8 @@ export interface FakeRecent {
 
 export interface LaunchOptions {
   documents?: FakeDocument[];
+  /** O conteúdo dos anexos, pelo id de cada um. */
+  contents?: Record<number, FakeContent>;
   recent?: FakeRecent[];
   /** Os PDFs que a pessoa escolhe, de uma vez, no seletor de juntar. */
   toJoin?: Array<{ name: string; bytes: Buffer }>;
@@ -96,8 +121,12 @@ interface MockSetup {
   settings: Settings;
   settingsChange: SettingsChange;
   listings: Record<number, AttachmentListing>;
-  signatures: Record<number, Signature[]>;
+  signatures: Record<number, VerifiedListing>;
+  /** Os arquivos que se leem por faixas. */
+  ranged: number[];
   emptyListing: AttachmentListing;
+  /** Os bytes vêm de `/__content/<id>`; aqui fica o resto. */
+  contents: Record<number, Omit<FakeContent, "bytes"> & { size: number }>;
   bookmarks: Record<number, Bookmark[]>;
   recent: Array<RecentEntry & { state: RecentState; bookmarks: number }>;
   toJoin: ChosenFile[];
@@ -126,6 +155,8 @@ declare global {
     emitFromRust: (event: string, payload: unknown) => void;
     /** Só existe nos testes: o comando que falhava passa a responder. */
     recoverRust: (command: string) => void;
+    /** Só existe nos testes: o comando que respondia passa a falhar, com este código. */
+    breakRust: (command: string, code: string) => void;
     /** Só existe nos testes: o andamento da página, para explicar uma demora. */
     pace: Pace;
     /** Só existe nos testes: o arquivo `file` passa a ter outra versão, ou some com `null`. */
@@ -185,6 +216,9 @@ function installFakeRust(setup: MockSetup): void {
     views?: Record<string, ReadingView>;
   };
   const keep = (): void => sessionStorage.setItem("fake-rust", JSON.stringify(kept));
+  window.breakRust = (command, code) => {
+    setup.failures[command] = code;
+  };
   window.recoverRust = (command) => {
     delete setup.failures[command];
   };
@@ -214,6 +248,9 @@ function installFakeRust(setup: MockSetup): void {
     opened.set(id, onDisk.get(info.id) ?? "");
     return { ...info, id, view };
   };
+  // Como no Rust, o documento é o da abertura, mude o arquivo ou suma.
+  const held = new Map<number, ArrayBuffer>();
+  const MAX_RANGE = 256 * 1024;
   let closedTabs: Array<LeftTab & { info: DocumentInfo }> = [];
   // Os documentos abertos quando se apagou o histórico: só voltam a ser lembrados reabertos.
   const forgotten = new Set<number>();
@@ -228,6 +265,18 @@ function installFakeRust(setup: MockSetup): void {
     settings.privacy.rememberDocuments &&
     !forgotten.has(id) &&
     setup.files.some((file) => file.id === fileOf(id) && file.path !== null);
+  const contentBytes = async (id: unknown): Promise<ArrayBuffer> =>
+    (await fetch(`/__content/${String(id)}`)).arrayBuffer();
+  /** O anexo como a busca o lê: no tempo dele, e com a falha dele. */
+  const readForSearch = async (id: unknown) => {
+    const content = setup.contents[Number(id)];
+    if (content?.delay !== undefined) {
+      const { delay } = content;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    if (content?.failure) throw { code: content.failure, message: "simulated failure" };
+    return content;
+  };
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     start_session: () => ({
       ...setup.session,
@@ -258,6 +307,7 @@ function installFakeRust(setup: MockSetup): void {
       return null;
     },
     close_document: ({ documentId, tab }) => {
+      held.delete(Number(documentId));
       const info = setup.files.find(({ id }) => id === fileOf(documentId));
       if (info && tab && settings.privacy.rememberDocuments) {
         closedTabs.push({ ...(tab as LeftTab), info });
@@ -310,12 +360,47 @@ function installFakeRust(setup: MockSetup): void {
       return null;
     },
     document_bytes: async ({ documentId }) => {
-      const response = await fetch(`/__document/${fileOf(documentId)}`);
-      return response.arrayBuffer();
+      const id = Number(documentId);
+      const bytes =
+        held.get(id) ?? (await (await fetch(`/__document/${fileOf(id)}`)).arrayBuffer());
+      if (!setup.ranged.includes(fileOf(id))) return bytes;
+      held.set(id, bytes);
+      return { size: bytes.byteLength, maxRange: MAX_RANGE };
+    },
+    document_range: ({ documentId, begin, end }) => {
+      const bytes = held.get(Number(documentId));
+      if (!bytes) throw { code: "unknown_document", message: "simulated failure" };
+      const [from, to] = [Number(begin), Number(end)];
+      if (from < 0 || from > to || to > bytes.byteLength || to - from > MAX_RANGE) {
+        throw { code: "internal", message: `bytes ${from} to ${to} were refused` };
+      }
+      return bytes.slice(from, to);
     },
     list_attachments: ({ documentId }) => setup.listings[fileOf(documentId)] ?? setup.emptyListing,
-    attachment_bytes: () => new TextEncoder().encode("<nota/>").buffer,
-    verify_attachment: () => ({ status: "not_declared" }),
+    attachment_bytes: async ({ attachmentId }) =>
+      setup.contents[Number(attachmentId)]
+        ? contentBytes(attachmentId)
+        : new TextEncoder().encode("<nota/>").buffer,
+    attachment_document_preview: ({ attachmentId }) =>
+      setup.contents[Number(attachmentId)]?.document,
+    searchable_bytes: async ({ attachmentId }) => {
+      await readForSearch(attachmentId);
+      return contentBytes(attachmentId);
+    },
+    searchable_document: async ({ attachmentId }) => (await readForSearch(attachmentId))?.document,
+    verify_attachment: ({ attachmentId }) => ({
+      status: setup.contents[Number(attachmentId)]?.damaged ? "damaged" : "not_declared",
+    }),
+    open_attachment_as_document: ({ documentId, attachmentId }) => ({
+      id: 50 + Number(attachmentId),
+      name:
+        setup.listings[fileOf(documentId)]?.attachments.find(({ id }) => id === attachmentId)
+          ?.name ?? "anexo.pdf",
+      size: setup.contents[Number(attachmentId)]?.size ?? 0,
+      path: null,
+      parentId: documentId,
+      view: null,
+    }),
     list_bookmarks: ({ documentId }) => ({
       bookmarks: remembers(Number(documentId)) ? (setup.bookmarks[fileOf(documentId)] ?? []) : [],
       kept: remembers(Number(documentId)),
@@ -343,7 +428,11 @@ function installFakeRust(setup: MockSetup): void {
     save_new_file: () => ({ path: "C:\\Documentos\\novo.pdf", id: 90 }),
     export_text: () => "C:\\Documentos\\texto.txt",
     close_window: () => ({ state: "closed" }),
-    list_signatures: ({ documentId }) => setup.signatures[fileOf(documentId)] ?? [],
+    list_signatures: ({ documentId }) => {
+      const { signatures = [], incomplete = false } = setup.signatures[fileOf(documentId)] ?? {};
+      return { signatures: signatures.map(({ check: _, ...signature }) => signature), incomplete };
+    },
+    verify_signatures: ({ documentId }) => setup.signatures[fileOf(documentId)],
     save_attachment: () => ({
       path: "C:\\Documentos\\anexo.xml",
       marked: true,
@@ -447,6 +536,38 @@ export function listing(fields: Partial<AttachmentListing> = {}): AttachmentList
   };
 }
 
+/** A resposta do Rust quando o Windows não confere. */
+const UNCHECKED: SignatureCheck = {
+  verdict: "unchecked",
+  level: "unknown",
+  content: "unchecked",
+  reason: "unavailable",
+  changes: "none",
+  certificate: null,
+};
+
+/** A resposta do Rust para uma assinatura boa. */
+export function goodCheck(fields: Partial<SignatureCheck> = {}): SignatureCheck {
+  return {
+    verdict: "valid",
+    level: "good",
+    content: "intact",
+    reason: null,
+    changes: "none",
+    certificate: {
+      subject: "Ana Lima",
+      issuer: "Emissor de Teste",
+      notBefore: "2025-01-10T12:00:00Z",
+      notAfter: "2028-01-10T12:00:00Z",
+      period: "current",
+      declaredDate: "in_period",
+      trust: "trusted",
+      authority: null,
+    },
+    ...fields,
+  };
+}
+
 /**
  * Em que pé está o desenho da primeira página da aba ativa. Roda dentro da página: é o que se
  * teria perguntado a ela, se a falha acontecesse à vista de alguém.
@@ -495,6 +616,7 @@ export class ViewerApp {
 
   async launch({
     documents = [],
+    contents = {},
     recent = [],
     toJoin = [],
     settings = {},
@@ -524,9 +646,20 @@ export class ViewerApp {
       documents.flatMap(({ listing: found }, index) => (found ? [[index + 1, found]] : [])),
     );
     const signatures = Object.fromEntries(
-      documents.map(({ signatures: found }, index) => [index + 1, found ?? []]),
+      documents.map(({ signatures: found = [], checks = [], lostSignatures = false }, index) => [
+        index + 1,
+        {
+          signatures: found.map((signature, at) => ({
+            ...signature,
+            check: checks[at] ?? UNCHECKED,
+          })),
+          incomplete: lostSignatures,
+        },
+      ]),
     );
-    await this.serve("__document", (id) => this.files[id - 1]);
+    // O anexo aberto em aba tem o id dele mais cinquenta, longe dos documentos do cenário.
+    await this.serve("__document", (id) => this.files[id - 1] ?? contents[id - 50]?.bytes);
+    await this.serve("__content", (id) => contents[id]?.bytes);
     await this.serve("__chosen", (id) => toJoin[id]?.bytes);
     await this.page.route("**/__image", (route) => route.fulfill({ body: image }));
     await this.page.addInitScript(installFakeRust, {
@@ -544,7 +677,16 @@ export class ViewerApp {
       settingsChange: settings,
       listings,
       signatures,
+      ranged: this.infos
+        .filter((_, index) => documents[index]?.ranged === true)
+        .map(({ id }) => id),
       emptyListing: listing(),
+      contents: Object.fromEntries(
+        Object.entries(contents).map(([id, { bytes, ...rest }]) => [
+          id,
+          { ...rest, size: bytes?.length ?? 0 },
+        ]),
+      ),
       bookmarks: Object.fromEntries(
         documents.map(({ bookmarks: found }, index) => [index + 1, found ?? []]),
       ),

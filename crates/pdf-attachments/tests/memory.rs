@@ -268,7 +268,10 @@ fn the_cost_of_opening_a_pdf_has_a_ceiling() -> Result<(), Box<dyn Error>> {
         assert_eq!((index.attachments().len(), index.is_incomplete()), expected, "{name}");
         // Assinatura que não se leu por inteiro é erro, e não uma lista vazia.
         match signed {
-            Ok(signed) => assert!(signed.is_empty() && !name.starts_with("campos"), "{name}"),
+            Ok(signed) => {
+                assert!(!signed.is_incomplete && !name.starts_with("campos"), "{name}");
+                assert_eq!(signed.found, [], "{name}");
+            }
             Err(error) => assert_matches!(error, OpenError::TooCostly, "{name}"),
         }
     }

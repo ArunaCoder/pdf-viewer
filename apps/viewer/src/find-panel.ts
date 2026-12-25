@@ -239,7 +239,7 @@ export class FindPanel implements SidebarContent {
 }
 
 /** O trecho com o termo em destaque. O texto é do PDF, e a direção dele também. */
-function excerptLine(excerpt: Excerpt | null): HTMLElement {
+export function excerptLine(excerpt: Excerpt | null): HTMLElement {
   return el("span", { class: "find-excerpt", attrs: { dir: "auto" } }, [
     excerpt?.before,
     excerpt && el("mark", { text: excerpt.match }),

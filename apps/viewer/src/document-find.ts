@@ -5,6 +5,7 @@
 import { ListingFindController } from "./find-controller";
 import type { FindResults } from "./find-results";
 import { type EventBus, type PDFFindController, type PDFLinkService, viewerLib } from "./pdfjs";
+import type { Term } from "./text-search";
 
 export type FindStatus = "idle" | "found" | "not_found" | "wrapped" | "pending";
 
@@ -121,6 +122,13 @@ export class DocumentFind {
       Object.assign(this.state, { current: 0, total: 0, searching: true });
     }
     this.dispatch(repeat ? "again" : "", previous);
+  }
+
+  /** Procura `term`, com as exigências dele, e vai à primeira ocorrência do documento. */
+  runFromStart({ query, options }: Term): void {
+    Object.assign(this.options, options);
+    this.finder.fromStart = true;
+    this.run(query, { again: false, previous: false });
   }
 
   /** Vai à ocorrência na posição `index` da lista. */

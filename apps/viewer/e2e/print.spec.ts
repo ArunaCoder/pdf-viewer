@@ -3,6 +3,7 @@ import { getDocument, OPS, type PDFPageProxy } from "pdfjs-dist/legacy/build/pdf
 
 import { bar, editors, pickTool, png } from "./annotating";
 import { expect, test, type ViewerApp } from "./app";
+import { BLANK_ZERO, input, line } from "./calculated-form";
 import { buildPdf, type PdfSpec, textPdf } from "./pdf";
 import { chooseAppearance, chooseView, goToPage, pageAt } from "./view";
 
@@ -316,6 +317,37 @@ test("o preenchido e a rotação vão para o papel; a leitura noturna, não", as
   // Em pé, o campo está a 16% do topo; com a página girada, a 16% da direita.
   expect(image?.left).toBeGreaterThan(0.8);
   expect(image?.right).toBeLessThan(0.9);
+});
+
+test("imprimir sem sair do campo leva ao papel o total calculado", async ({ app }) => {
+  const total = {
+    readOnly: true,
+    scripts: { calculate: 'AFSimple_Calculate("SUM", "parcela");' },
+  };
+  await open(app, {
+    pages: [{ fields: [line("parcela", 0)] }, { fields: [line("total", 0, total)] }],
+    calculationOrder: ["total"],
+  });
+  await input(app, "parcela").fill("1.234,56");
+  await app.page.keyboard.press("Control+p");
+  await confirm(app);
+  const [, sheet] = await printed(app.page);
+  expect(sheet?.image?.ink, "o total está na segunda página").toBeGreaterThan(0.0001);
+});
+
+test("o total que o formato não mostra também não sai no papel", async ({ app }) => {
+  const calculate = 'event.value = getField("parcela").value;';
+  const total = line("total", 0, { scripts: { calculate, format: BLANK_ZERO } });
+  await open(app, {
+    pages: [{ fields: [line("parcela", 0)] }, { fields: [total] }],
+    calculationOrder: ["total"],
+  });
+  await input(app, "parcela").fill("0");
+  await app.page.keyboard.press("Control+p");
+  await confirm(app);
+  const [first, second] = await printed(app.page);
+  expect(first?.image?.ink, "a parcela que se escreveu").toBeGreaterThan(0);
+  expect(second?.image?.ink).toBe(0);
 });
 
 test("o que se anotou e ainda não se salvou sai no papel, em cada página", async ({ app }) => {

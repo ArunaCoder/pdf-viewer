@@ -22,13 +22,26 @@ use pdf_attachments::{AttachmentId, AttachmentIndex, ExtractError, ExtractLimits
 use crate::error::{IpcError, IpcErrorCode};
 use crate::file_version::{FileVersion, same_path};
 use crate::saving::is_same_file;
+use crate::search_budget::SearchBudget;
 
-/// O maior PDF que o visualizador carrega. Os bytes ficam na memória do processo e
-/// atravessam o IPC uma vez para o pdf.js; acima disso o custo deixa de ser razoável.
+/// O maior PDF que o visualizador carrega. Os bytes ficam na memória do processo; acima disso
+/// o custo deixa de ser razoável.
 pub const MAX_DOCUMENT_BYTES: u64 = 1024 * 1024 * 1024;
 
-/// O máximo que os documentos abertos somam. Cada um fica inteiro na memória daqui e outra
-/// vez na do webview, que o desenha: acima disto uma máquina comum fica sem nenhuma, e o
+/// O maior PDF que atravessa o IPC inteiro. Do que passa disto, a página pede as faixas de que
+/// precisa: a primeira tela não espera pelo arquivo todo, e ele não ocupa a memória de novo lá.
+/// Abaixo, uma travessia só abre quase no mesmo tempo, e a busca e o salvar, que precisam do
+/// arquivo todo, ficam várias vezes mais rápidos.
+const MAX_WHOLE_BYTES: u64 = 192 * 1024 * 1024;
+
+/// O máximo que uma faixa leva: a thread da janela a copia no caminho (vide [`crate::ipc`]).
+pub const MAX_RANGE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Onde o fim do PDF, que diz onde está o resto, tem de aparecer.
+const TAIL_BYTES: usize = 64 * 1024;
+
+/// O máximo que os documentos abertos somam. Cada um fica inteiro na memória daqui e pode ficar
+/// outra vez na do webview, que o desenha: acima disto uma máquina comum fica sem nenhuma, e o
 /// sistema derruba o app com tudo o que estiver por salvar.
 pub const MAX_OPEN_BYTES: u64 = 2 * MAX_DOCUMENT_BYTES;
 
@@ -72,6 +85,8 @@ pub struct OpenDocument {
     /// O que a conferência concluiu de cada anexo já extraído. Conferir é extrair de novo, e
     /// nada muda [`Self::opened_bytes`].
     checked: Arc<Mutex<BTreeMap<AttachmentId, Integrity>>>,
+    /// Quanto a busca nos anexos já extraiu.
+    pub search_budget: Arc<SearchBudget>,
 }
 
 impl std::fmt::Debug for OpenDocument {
@@ -147,9 +162,40 @@ impl OpenDocument {
     pub fn size(&self) -> u64 {
         byte_count(&self.bytes)
     }
+
+    /// Se a página lê este documento por faixas, em vez de o receber inteiro.
+    pub fn is_read_in_ranges(&self) -> bool {
+        fits_ranges(&self.bytes, MAX_WHOLE_BYTES)
+    }
+
+    /// Os bytes de `begin` até antes de `end`.
+    ///
+    /// # Errors
+    ///
+    /// [`IpcErrorCode::Internal`] se a faixa sai do documento ou passa de [`MAX_RANGE_BYTES`]: a
+    /// página nunca pede uma dessas.
+    pub fn range(&self, begin: u64, end: u64) -> Result<&[u8], IpcError> {
+        usize::try_from(begin)
+            .ok()
+            .zip(usize::try_from(end).ok())
+            .and_then(|(begin, end)| self.bytes.get(begin..end))
+            .filter(|bytes| byte_count(bytes) <= MAX_RANGE_BYTES)
+            .ok_or_else(|| IpcError::internal(format!("bytes {begin} to {end} of document {} were refused", self.id)))
+    }
 }
 
-fn byte_count(bytes: &[u8]) -> u64 {
+/// Se vale a pena ler por faixas o PDF `bytes`, quando o maior que vai inteiro tem `max_whole`.
+///
+/// O que perdeu o fim vai inteiro: o pdf.js o procura de trás para a frente, recomeça a procura a
+/// cada faixa que chega, e num arquivo deste tamanho não terminaria.
+fn fits_ranges(bytes: &[u8], max_whole: u64) -> bool {
+    const END: &[u8] = b"startxref";
+    let tail = bytes.get(bytes.len().saturating_sub(TAIL_BYTES)..).unwrap_or(bytes);
+    byte_count(bytes) > max_whole && tail.windows(END.len()).any(|window| window == END)
+}
+
+/// Quantos bytes há em `bytes`.
+pub fn byte_count(bytes: &[u8]) -> u64 {
     u64::try_from(bytes.len()).unwrap_or(u64::MAX)
 }
 
@@ -305,6 +351,7 @@ impl Documents {
             version: None,
             index: OnceLock::new(),
             checked: Arc::default(),
+            search_budget: Arc::default(),
         };
         self.register(document, room)
     }
@@ -514,6 +561,7 @@ impl Documents {
             version,
             index: document.index.clone(),
             checked: Arc::clone(&document.checked),
+            search_budget: Arc::clone(&document.search_budget),
         });
         drop(entries);
         Ok(())
@@ -600,6 +648,7 @@ fn read_document(id: DocumentId, path: &Path, file: File, version: FileVersion) 
         version: Some(version),
         index: OnceLock::new(),
         checked: Arc::default(),
+        search_budget: Arc::default(),
     })
 }
 
@@ -661,7 +710,7 @@ mod tests {
 
     use pdf_attachments::AttachmentId;
 
-    use super::{Documents, Source};
+    use super::{Documents, MAX_RANGE_BYTES, Source, TAIL_BYTES, byte_count, fits_ranges};
     use crate::error::IpcErrorCode;
 
     type TestResult = Result<(), Box<dyn Error>>;
@@ -681,6 +730,66 @@ mod tests {
         assert!(documents.close(document.id, 1)?);
         assert_matches!(documents.get(document.id), Err(error) if error.code == IpcErrorCode::UnknownDocument);
         Ok(())
+    }
+
+    #[test]
+    fn a_range_is_the_loaded_document_whatever_happens_to_the_file() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("processo.pdf");
+        fs::write(&path, b"%PDF-1.7 corpo")?;
+        let documents = Documents::default();
+        let id = documents.open_file(documents.reserve(), &path)?.id;
+
+        fs::write(&path, b"%PDF-1.7 de outro programa")?;
+        assert_eq!(documents.get(id)?.range(9, 14)?, b"corpo");
+        fs::remove_file(&path)?;
+        assert_eq!(documents.get(id)?.range(0, 14)?, b"%PDF-1.7 corpo");
+        documents.replace_content(id, b"%PDF-1.7 corpo e o que se salvou".to_vec(), None)?;
+        assert_eq!(documents.get(id)?.range(9, 14)?, b"corpo");
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_outside_the_document_or_too_long_is_refused() -> TestResult {
+        let documents = Documents::default();
+        let largest = usize::try_from(MAX_RANGE_BYTES)?;
+        let mut bytes = b"%PDF-1.7".to_vec();
+        bytes.resize(largest + 2, b' ');
+        let document = documents.open_attachment("a.pdf".to_owned(), 0, AttachmentId::new(0), bytes)?;
+
+        assert_eq!(document.range(1, 1 + MAX_RANGE_BYTES)?.len(), largest);
+        assert!(document.range(4, 4)?.is_empty());
+        let end = document.size();
+        for (begin, end) in [
+            (0, end),
+            (end - 1, end + 1),
+            (5, 4),
+            (u64::MAX, u64::MAX),
+            (1, u64::MAX),
+        ] {
+            assert_matches!(document.range(begin, end), Err(error) if error.code == IpcErrorCode::Internal, "{begin} a {end}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_large_pdf_that_kept_its_end_is_read_in_ranges() {
+        let whole = b"%PDF-1.7 corpo startxref 9 %%EOF";
+        let length = byte_count(whole);
+        assert!(fits_ranges(whole, length - 1));
+        assert!(!fits_ranges(whole, length), "o que cabe numa travessia vai inteiro");
+        assert!(
+            !fits_ranges(b"%PDF-1.7 corpo cortado", 5),
+            "sem o fim, o pdf.js precisa de tudo"
+        );
+
+        let mut buried = b"%PDF-1.7 startxref 9 %%EOF".to_vec();
+        buried.resize(buried.len() + TAIL_BYTES, b' ');
+        assert!(
+            !fits_ranges(&buried, 5),
+            "o fim de outra versão, no meio do arquivo, não conta"
+        );
+        assert!(!fits_ranges(b"", 0));
     }
 
     #[test]

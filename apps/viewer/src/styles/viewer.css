@@ -17,7 +17,7 @@
   transition: grid-template-columns var(--dur-slow) var(--ease-out);
 }
 
-.workspace.active {
+.workspace:is(.active, .beside) {
   display: grid;
 }
 

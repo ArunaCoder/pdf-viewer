@@ -1,16 +1,15 @@
 /* ── Janela estreita ─────────────────────────────────────────────────────── */
 /* O que a barra de ferramentas esconde quando falta espaço é medido por ela mesma
- * (`toolbar.ts`); aqui ficam os painéis, a prévia e a marca. */
+ * (`toolbar.ts`), e o que cabe na aba, por ela (`document-view.ts`); aqui ficam a gaveta, a prévia
+ * e a marca. */
 
-@media (max-width: 1100px) {
-  :root {
-    --drawer-w: 320px;
-  }
+.workspace.one-panel {
+  --drawer-w: 320px;
+}
 
-  /* Na gaveta mais estreita, o clipe do título tiraria o lugar da contagem. */
-  .drawer-title-icon {
-    display: none;
-  }
+/* Na gaveta mais estreita, o clipe do título tiraria o lugar da contagem. */
+.workspace.one-panel .drawer-title-icon {
+  display: none;
 }
 
 @media (max-width: 860px) {

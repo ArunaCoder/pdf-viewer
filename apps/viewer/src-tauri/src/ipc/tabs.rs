@@ -74,7 +74,7 @@ mod tests {
     use crate::closed_tabs::LeftTab;
     use crate::error::IpcErrorCode;
     use crate::ipc::attachments::open_as_document;
-    use crate::ipc::attachments::tests::pdf_with;
+    use crate::ipc::attachments::test_pdf::pdf_with;
     use crate::ipc::dto::{DocumentInfo, ReopenedTab};
     use crate::reading::ReadingView;
     use crate::reading::tests::view_at;

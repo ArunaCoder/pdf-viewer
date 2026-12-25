@@ -7,6 +7,54 @@
   overflow: hidden;
 }
 
+/* Com uma busca, a barra das ocorrências fica em cima do conteúdo. */
+.preview-main {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-width: 0;
+  min-height: 0;
+}
+
+.preview-find {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+
+.preview-find .icon {
+  flex: none;
+}
+
+.preview-find-term {
+  margin-left: var(--space-1);
+  overflow: hidden;
+  color: var(--text-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-find-count {
+  flex: none;
+  margin-left: auto;
+  padding: 0 var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+::highlight(preview-match) {
+  background-color: var(--match);
+}
+
+/* Aqui não há contorno, que é o que distingue a ocorrência atual na página: vai o sublinhado. */
+::highlight(preview-match-current) {
+  background-color: var(--match-current);
+  text-decoration: underline 3px var(--match-ring);
+}
+
 .preview-stage {
   position: relative;
   display: grid;

@@ -29,6 +29,8 @@ interface Tab {
   /** O ponto do documento com alterações por salvar. */
   readonly unsaved: HTMLElement;
   readonly attachments: HTMLElement;
+  /** O sinal de que ela é uma das duas da tela dividida. */
+  readonly divided: HTMLElement;
   /** O que a aba mostra agora: o aviso que não muda nada nela não toca a tela. */
   shown: string;
 }
@@ -41,6 +43,7 @@ export class TabStrip {
   private readonly tabs = new Map<DocumentView, Tab>();
   private readonly names = new TabNames();
   private active: DocumentView | null = null;
+  private beside: DocumentView | null = null;
   private readonly scroller: TabScroller;
   private readonly drag: TabDrag;
 
@@ -66,8 +69,13 @@ export class TabStrip {
     return this.drag.held;
   }
 
-  /** Deixa uma aba por documento, na ordem de `views`, com a de `active` em destaque. */
-  sync(views: readonly DocumentView[], active: DocumentView | null): void {
+  /** Deixa uma aba por documento, na ordem de `views`, com a de `active` em destaque e, com a tela
+   * dividida, a de `beside` marcada também. */
+  sync(
+    views: readonly DocumentView[],
+    active: DocumentView | null,
+    beside: DocumentView | null,
+  ): void {
     const arrived = views.some((view) => !this.tabs.has(view));
     // O arrasto fala das abas que estavam ali quando ele começou.
     if (arrived || views.length !== this.tabs.size) this.drag.cancel();
@@ -84,11 +92,14 @@ export class TabStrip {
       const place = this.root.children.item(index);
       if (place !== root) this.root.insertBefore(root, place);
       root.classList.toggle("active", view === active);
+      root.classList.toggle("beside", view === beside);
       root.setAttribute("aria-selected", String(view === active));
       root.tabIndex = view === active ? 0 : -1;
     });
     const activated = active !== this.active;
     this.active = active;
+    this.beside = beside;
+    for (const view of views) this.update(view);
     this.scroller.measure();
     // Fechar outra aba não puxa a faixa de volta: quem fecha várias seguidas a rolou até elas.
     if (activated || arrived) this.reveal(active);
@@ -116,9 +127,12 @@ export class TabStrip {
     if (!tab) return;
     const { modified, attachmentCount } = view.state;
     const count = attachmentCount ?? 0;
-    const shown = `${modified} ${view.saver.saving} ${count}`;
+    const beside = view === this.beside;
+    const divided = beside || (this.beside !== null && view === this.active);
+    const shown = `${modified} ${view.saver.saving} ${count} ${divided} ${beside}`;
     if (tab.shown === shown) return;
     tab.shown = shown;
+    tab.divided.hidden = !divided;
     tab.unsaved.hidden = !modified;
     tab.unsaved.classList.toggle("saving", view.saver.saving);
     tab.attachments.hidden = count === 0;
@@ -126,6 +140,7 @@ export class TabStrip {
     tab.attachments.title = attached;
     // O nome próprio esconde do leitor de tela o que há dentro da aba, os pontos inclusive.
     const spoken = [view.info.name];
+    if (beside) spoken.push("ao lado");
     if (modified) spoken.push(UNSAVED.toLowerCase());
     if (count > 0) spoken.push(attached);
     tab.root.setAttribute("aria-label", spoken.join(", "));
@@ -160,6 +175,10 @@ export class TabStrip {
     unsaved.hidden = true;
     const attachments = el("span", { class: "tab-dot" });
     attachments.hidden = true;
+    const divided = el("span", { class: "tab-split", title: "Na tela dividida" }, [
+      icon("split", 14),
+    ]);
+    divided.hidden = true;
     const closeButton = button({
       icon: "x",
       title: `Fechar (${shortcutText("closeTab")})`,
@@ -203,10 +222,11 @@ export class TabStrip {
         unsaved,
         this.names.build(view.info.name),
         attachments,
+        divided,
         closeButton,
       ],
     );
-    return { root, unsaved, attachments, shown: "" };
+    return { root, unsaved, attachments, divided, shown: "" };
   }
 
   /** As setas andam pelas abas sem trocar de documento; Enter ou espaço troca. */

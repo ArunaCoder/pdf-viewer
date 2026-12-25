@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::{MAIN_TYPE, PNG, REL, TestResult, docx, docx_with, lines, odt, omitted, preview, word_paragraph, zip_of};
-use crate::{Block, Limits, Omission, Preview, PreviewError, read};
+use crate::{Block, Limits, Omission, Preview, PreviewError, read, read_measured};
 
 /// O tempo que nenhuma prévia passa nem de longe, mesmo sem otimização e com a máquina
 /// ocupada; o trabalho quadrático nos casos daqui leva minutos.
@@ -163,6 +163,37 @@ fn a_refused_part_still_counts_for_the_total() -> TestResult {
     let preview = read(&docx(&body, &rels, &parts)?, &limits)?;
     assert!(preview.images.is_empty());
     assert_eq!(omitted(&preview), [(Omission::Image, 1000)]);
+    Ok(())
+}
+
+#[test]
+fn the_cost_of_a_reading_is_told_even_when_it_fails() -> TestResult {
+    let image = vec![0_u8; 200 * 1024];
+    let rels = format!(r#"<Relationship Id="i" Type="{REL}/image" Target="i.png"/>"#);
+    let body = r#"<w:p><w:r><w:t>texto</w:t><w:drawing><a:blip r:embed="i"/></w:drawing></w:r></w:p>"#;
+    let bytes = docx(body, &rels, &[("word/i.png", &image)])?;
+    let cost = |limits: Limits| {
+        let (preview, inflated) = read_measured(&bytes, &limits);
+        (preview.is_ok(), inflated)
+    };
+
+    let (read, whole) = cost(Limits::default());
+    assert!(read && whole > 200 * 1024);
+    let text_only = Limits {
+        max_images: 0,
+        ..Limits::default()
+    };
+    let (read, text) = cost(text_only);
+    assert!(
+        read && text > 0 && text < 20 * 1024,
+        "sem imagens, elas não se descomprimem"
+    );
+    let short = Limits {
+        max_total_bytes: 100,
+        ..Limits::default()
+    };
+    assert_eq!(cost(short), (false, 100), "a que falha gastou o que tinha");
+    assert_eq!(read_measured(b"nem ZIP", &Limits::default()).1, 0);
     Ok(())
 }
 

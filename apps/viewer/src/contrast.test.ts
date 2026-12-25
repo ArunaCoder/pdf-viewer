@@ -119,6 +119,19 @@ describe.each(Object.entries(THEMES))("contraste no tema %s", (_, theme) => {
     }
   });
 
+  it("o texto se lê sobre o destaque da busca, na prévia e no papel", () => {
+    for (const name of ["--match", "--match-current"]) {
+      expect(worst("--text-1", name, "--bg-deep"), name).toBeGreaterThanOrEqual(4.5);
+      expect(worst("--paper-text", name, "--paper"), name).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("a marca da ocorrência atual se vê, na prévia e no papel", () => {
+    for (const surface of ["--bg-deep", "--paper"]) {
+      expect(worst("--match-ring", surface), surface).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it("os ícones por tipo de anexo se veem no cartão", () => {
     for (const name of ["--kind-pdf", "--kind-image", "--kind-text"]) {
       expect(worst(name, "--surface-3"), name).toBeGreaterThanOrEqual(3);

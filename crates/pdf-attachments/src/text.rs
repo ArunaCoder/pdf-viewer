@@ -96,9 +96,9 @@ fn is_language_code(text: &str) -> bool {
 }
 
 /// `text` como se mostra numa linha: sem os caracteres que não se veem, e com qualquer
-/// sequência de espaço — inclusive tabulação, quebra de linha e os espaços largos do
-/// Unicode — reduzida a um espaço comum.
+/// sequência de espaço reduzida a um espaço comum.
 ///
+/// Conta como espaço também a tabulação, a quebra de linha e os espaços largos do Unicode.
 /// O enchimento de espaços empurraria a extensão para fora da lista, e o caractere
 /// invisível faria dois nomes iguais aos olhos serem arquivos diferentes.
 pub fn clean(text: &str) -> String {

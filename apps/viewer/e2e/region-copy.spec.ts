@@ -2,6 +2,7 @@
 
 import { drag, editors, pickTool } from "./annotating";
 import { expect, test, type ViewerApp } from "./app";
+import { copiedImage } from "./copied-image";
 import { buildPdf, textPdf } from "./pdf";
 import { chooseMore, pageAt } from "./view";
 
@@ -11,23 +12,6 @@ test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 const NO_COPY = -4 & ~16;
 
 const hint = (app: ViewerApp) => app.workspace.locator(".area-hint");
-
-/** A imagem copiada: o tamanho dela e quantos pixels não são do branco do papel. */
-async function copiedImage(app: ViewerApp) {
-  return app.page.evaluate(async () => {
-    const [item] = await navigator.clipboard.read();
-    const image = await createImageBitmap((await item?.getType("image/png")) as Blob);
-    const canvas = new OffscreenCanvas(image.width, image.height);
-    const context = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
-    context.drawImage(image, 0, 0);
-    const { data } = context.getImageData(0, 0, image.width, image.height);
-    let inked = 0;
-    for (let at = 0; at < data.length; at += 4) {
-      if ((data[at] ?? 0) < 200 || (data[at + 1] ?? 0) < 200) inked += 1;
-    }
-    return { width: image.width, height: image.height, inked };
-  });
-}
 
 test("a região marcada vai como imagem, nítida, com o que se anotou e não salvou", async ({
   app,

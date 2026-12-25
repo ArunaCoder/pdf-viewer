@@ -13,14 +13,21 @@ está no programa instalado; depois, os textos das licenças.
 O pdf.js traz dentro dele o Fluent (Apache-2.0, https://github.com/projectfluent/fluent.js) e os
 recursos das pastas cmaps, standard_fonts, wasm e iccs, com as licenças impressas adiante. As
 fontes Liberation estão sob a GPL-2.0, com exceção para os documentos que as usam, e o
-código-fonte delas está em https://github.com/liberationfonts/liberation-1.7-fonts.
+código-fonte delas está em https://github.com/liberationfonts/liberation-1.7-fonts. O
+interpretador dos cálculos de formulário é o QuickJS (MIT, https://github.com/bellard/quickjs),
+na forma que a Mozilla lhe dá (MIT, https://github.com/mozilla/pdf.js.quickjs).
 
-O Violeta PDF altera dois arquivos do pdf.js. Em pdf.worker.min.mjs, a contagem das páginas de um
-PDF danificado segue adiante depois da página que não se lê, em vez de parar nela. Em pdf.mjs, que
-vai dentro de um dos arquivos da pasta assets, o lugar de cada imagem é anotado também dentro de
-um grupo de transparência, e com mais precisão. Os dois dizem que foram alterados, e as mudanças
-estão em apps/viewer/vite.config.ts, no repositório do Violeta PDF
-(https://github.com/ArunaCoder/pdf-viewer).
+O Violeta PDF altera três arquivos do pdf.js. Em pdf.worker.min.mjs, a contagem das páginas de um
+PDF danificado segue adiante depois da página que não se lê, em vez de parar nela; o número de um
+campo sem desenho sai no formato do campo, e nada se desenha quando o formato não dá texto; a
+lista diz tudo o que está escolhido nela e se aceita o que não está entre as opções; e o documento
+fechado no meio da leitura não espera pelo que já tinha pedido. Em pdf.sandbox.mjs, os cálculos de
+formulário leem, conferem e escrevem número e data à brasileira, e as opções de uma lista ficam
+como o arquivo as traz. Em pdf.mjs, que vai dentro de um dos arquivos da pasta assets, o lugar de
+cada imagem é anotado também dentro de um grupo de transparência, e com mais precisão; e o campo de
+formulário redesenhado ou limpo mostra o que está guardado nele. Os três dizem que foram alterados,
+e as mudanças estão em apps/viewer/vite.config.ts e apps/viewer/scripts/pdfjs-sandbox.ts, no
+repositório do Violeta PDF (https://github.com/ArunaCoder/pdf-viewer).
 
 O programa que monta estes arquivos, o Vite, deixa neles um trecho seu.
 
@@ -151,6 +158,7 @@ O programa que monta estes arquivos, o Vite, deixa neles um trecho seu.
   rfd 0.16.0 — MIT — https://crates.io/crates/rfd/0.16.0
   roxmltree 0.21.1 — MIT OR Apache-2.0 — https://crates.io/crates/roxmltree/0.21.1
   rustls-pki-types 1.16.0 — MIT OR Apache-2.0 — https://crates.io/crates/rustls-pki-types/1.16.0
+  rustls-webpki 0.103.17 — ISC — https://crates.io/crates/rustls-webpki/0.103.17
   same-file 1.0.6 — Unlicense OR MIT — https://crates.io/crates/same-file/1.0.6
   schannel 0.1.31 — MIT — https://crates.io/crates/schannel/0.1.31
   scopeguard 1.2.0 — MIT OR Apache-2.0 — https://crates.io/crates/scopeguard/1.2.0
@@ -211,6 +219,7 @@ O programa que monta estes arquivos, o Vite, deixa neles um trecho seu.
   unicode-normalization 0.1.26 — (MIT OR Apache-2.0) AND Unicode-3.0 — https://crates.io/crates/unicode-normalization/0.1.26
   unicode-properties 0.1.4 — MIT OR Apache-2.0 — https://crates.io/crates/unicode-properties/0.1.4
   unicode-segmentation 1.13.3 — MIT OR Apache-2.0 — https://crates.io/crates/unicode-segmentation/1.13.3
+  untrusted 0.9.0 — ISC — https://crates.io/crates/untrusted/0.9.0
   url 2.5.9 — MIT OR Apache-2.0 — https://crates.io/crates/url/2.5.9
   urlpattern 0.6.0 — MIT — https://crates.io/crates/urlpattern/0.6.0
   utf8_iter 1.0.4 — Apache-2.0 OR MIT — https://crates.io/crates/utf8_iter/1.0.4
@@ -1346,6 +1355,59 @@ Affirmer's express Statement of Purpose.
 
 For more information, please see
 http://creativecommons.org/publicdomain/zero/1.0/
+
+================================================================================
+QuickJS
+================================================================================
+
+QuickJS Javascript Engine
+
+Copyright (c) 2017-2021 Fabrice Bellard
+Copyright (c) 2017-2021 Charlie Gordon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+================================================================================
+pdf.js.quickjs
+================================================================================
+
+MIT License
+
+Copyright (c) 2026 Mozilla Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ================================================================================
 Vite 8.3.8
@@ -2710,6 +2772,30 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
+rustls-webpki 0.103.17
+================================================================================
+
+Except as otherwise noted, this project is licensed under the following
+(ISC-style) terms:
+
+Copyright 2015 Brian Smith.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHORS DISCLAIM ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+The files under third-party/chromium are licensed as described in
+third-party/chromium/LICENSE.
+
+================================================================================
 same-file 1.0.6
 winapi-util 0.1.11
 ================================================================================
@@ -3036,6 +3122,24 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
+
+================================================================================
+untrusted 0.9.0
+================================================================================
+
+// Copyright 2015-2016 Brian Smith.
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHORS DISCLAIM ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR
+// ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+// ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+// OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
 urlpattern 0.6.0

@@ -7,9 +7,16 @@ use std::error::Error;
 
 use lopdf::{Document, EncryptionState, EncryptionVersion, Object, Permissions};
 use pdf_attachments::OpenError;
-use pdf_attachments::signatures::{Coverage, Signature, SignatureKind, read};
+use pdf_attachments::signatures::{self, Coverage, Profile, Seal, Signature, SignatureKind};
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+/// As assinaturas de um arquivo que se lê por inteiro.
+fn read(bytes: &[u8], password: Option<&str>) -> Result<Vec<Signature>, OpenError> {
+    let signatures = signatures::read(bytes, password)?;
+    assert!(!signatures.is_incomplete, "nada ficou por ler");
+    Ok(signatures.found)
+}
 
 /// O valor da assinatura nos arquivos de teste: o que importa é o lugar que ele ocupa.
 const VALUE: &str = "<30820100>";
@@ -138,6 +145,27 @@ fn a_signature_says_who_when_and_why_and_covers_the_whole_file() -> TestResult {
 }
 
 /// Quase todo gerador grava o campo e a anotação que o desenha na página num objeto só.
+/// O nome da faixa pode ter letras trocadas pelo código delas, e continua sendo o mesmo nome.
+#[test]
+fn a_range_named_with_codes_is_still_a_signature() -> TestResult {
+    let whole = String::from_utf8(signed_once()?.bytes)?;
+    for (name, count) in [
+        ("/Byte#52ange", 1),
+        ("/#42yteRange", 1),
+        ("/ByteRang#65", 1),
+        ("/#42#79#74#65#52#61#6e#67#65", 1),
+        ("/ByteRange#73", 0),
+        ("/Byte#53ange", 0),
+        ("/Byte#5", 0),
+    ] {
+        // As posições do arquivo mudam com o tamanho do nome, e aqui só importa que ele se ache.
+        let bytes = whole.replace("/ByteRange", name).into_bytes();
+        let signatures = signatures::read(&bytes, None)?;
+        assert_eq!(signatures.found.len(), count, "{name}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_field_that_is_its_own_annotation_is_read() -> TestResult {
     let mut pdf = Revisions::new();
@@ -320,6 +348,130 @@ fn a_signature_that_cannot_be_reached_is_not_an_unsigned_document() -> TestResul
     Ok(())
 }
 
+/// Duas assinaturas, e um defeito que alcança só uma delas.
+#[test]
+fn a_list_that_lost_a_signature_says_so() -> TestResult {
+    let mut pdf = signed_once()?;
+    let mut objects = base("4 0 R 6 0 R");
+    objects.push((6, field("Assinatura2", 7)));
+    objects.push((7, signature("/Name (Bruno Reis)")));
+    pdf.append(&objects);
+    pdf.sign()?;
+    assert_eq!(read(&pdf.bytes, None)?.len(), 2);
+    let text = String::from_utf8(pdf.bytes)?;
+    for (lost, left) in [
+        ("6 0 obj", "Ana Lima"),
+        ("7 0 obj", "Ana Lima"),
+        ("5 0 obj", "Bruno Reis"),
+    ] {
+        let damaged = text.replacen(&format!("\n{lost}\n"), "\n9 9 ???\n", 1);
+        let signatures = signatures::read(damaged.as_bytes(), None)?;
+        let signers: Vec<_> = signatures.found.iter().filter_map(|s| s.signer.as_deref()).collect();
+        assert_eq!(signers, [left], "sem o {lost}");
+        assert!(signatures.is_incomplete, "sem o {lost}, falta uma assinatura");
+    }
+    Ok(())
+}
+
+/// O valor da assinatura e os trechos que ela assina, só quando não há dúvida de quais são.
+#[test]
+fn the_seal_is_what_was_signed_and_nothing_else() -> TestResult {
+    let signed = |entries: &str| -> Result<Revisions, Box<dyn Error>> {
+        let mut pdf = Revisions::new();
+        let mut objects = base("4 0 R");
+        objects.push((4, field("Assinatura1", 5)));
+        objects.push((5, signature(entries)));
+        pdf.append(&objects);
+        pdf.sign()?;
+        Ok(pdf)
+    };
+    let seal_of = |bytes: &[u8]| -> Result<Seal, Box<dyn Error>> {
+        let signatures = read(bytes, None)?;
+        Ok(signatures.first().ok_or("a assinatura")?.seal.clone())
+    };
+    for (format, profile) in [
+        ("adbe.pkcs7.detached", Profile::Pkcs7),
+        ("ETSI.CAdES.detached", Profile::Cades),
+    ] {
+        let pdf = signed(&format!("/SubFilter /{format}"))?;
+        let Seal::Detached(seal) = seal_of(&pdf.bytes)? else {
+            return Err("há como conferir".into());
+        };
+        assert_eq!(seal.profile, profile);
+        assert_eq!(seal.value(&pdf.bytes).as_deref(), Some(&[0x30, 0x82, 0x01, 0x00][..]));
+        let text = String::from_utf8(pdf.bytes.clone())?;
+        let (before, after) = text.split_once(VALUE).ok_or("o valor")?;
+        assert_eq!(seal.signed(&pdf.bytes), [before.as_bytes(), after.as_bytes()]);
+        assert_eq!(seal.value(b"%PDF-1.7"), None, "outro arquivo não tem o valor");
+    }
+    for format in ["adbe.pkcs7.sha1", "adbe.x509.rsa_sha1", "ETSI.RFC3161", "Outro"] {
+        assert_eq!(
+            seal_of(&signed(&format!("/SubFilter /{format}"))?.bytes)?,
+            Seal::OtherFormat
+        );
+    }
+
+    let stamp = signed("/Type /DocTimeStamp /SubFilter /adbe.pkcs7.detached")?;
+    assert_eq!(
+        seal_of(&stamp.bytes)?,
+        Seal::OtherFormat,
+        "um carimbo não diz quem assinou"
+    );
+
+    // O dicionário regravado depois, com o mesmo valor e outro motivo.
+    let mut rewritten = signed("/SubFilter /adbe.pkcs7.detached /Reason (Aprovo)")?;
+    let text = String::from_utf8(rewritten.bytes.clone())?;
+    let start = text.find("5 0 obj\n").ok_or("o dicionário")? + "5 0 obj\n".len();
+    let length = text
+        .get(start..)
+        .and_then(|rest| rest.find("\nendobj"))
+        .ok_or("o fim")?;
+    let dict = text.get(start..start + length).ok_or("o dicionário")?;
+    rewritten.append(&[(5, dict.replace("Aprovo", "Recuso"))]);
+    let signatures = read(&rewritten.bytes, None)?;
+    assert_eq!(signatures.first().and_then(|s| s.reason.as_deref()), Some("Recuso"));
+    assert_eq!(signatures.first().map(|s| &s.seal), Some(&Seal::Unsound));
+
+    // O valor noutro lugar do dicionário, e os sinais dele do lado assinado.
+    let whole = signed("/SubFilter /adbe.pkcs7.detached")?.bytes;
+    let text = String::from_utf8(whole.clone())?;
+    let renamed = text.replacen("/Contents", "/Contentz", 1);
+    assert_eq!(seal_of(renamed.as_bytes())?, Seal::Unsound);
+    let value = text.find(VALUE).ok_or("o valor")?;
+    let inside = format!(
+        "[{:010} {:010} {:010} {:010}]",
+        0,
+        value + 1,
+        value + VALUE.len() - 1,
+        whole.len() - value - VALUE.len() + 1
+    );
+    let range = text.find("/ByteRange ").ok_or("o /ByteRange")? + "/ByteRange ".len();
+    let mut bytes = whole;
+    bytes.splice(range..range + PLACEHOLDER.len(), inside.into_bytes());
+    assert_eq!(coverages(&read(&bytes, None)?), [Coverage::WholeDocument]);
+    assert_eq!(seal_of(&bytes)?, Seal::Unsound);
+    Ok(())
+}
+
+/// O campo que só agrupa outros não diz o tipo, e há programa que lhe põe um texto vazio.
+#[test]
+fn a_text_value_is_not_a_lost_signature() -> TestResult {
+    let mut pdf = Revisions::new();
+    let mut objects = base("4 0 R 6 0 R");
+    objects.push((4, field("Assinatura1", 5)));
+    objects.push((5, signature("/Name (Ana Lima)")));
+    objects.push((6, "<< /T (formulario1) /V () /Kids [7 0 R] >>".to_owned()));
+    objects.push((7, "<< /T (nome) /FT /Tx /V (Ana) /Parent 6 0 R >>".to_owned()));
+    pdf.append(&objects);
+    pdf.sign()?;
+    assert_eq!(read(&pdf.bytes, None)?.len(), 1);
+    // O campo que se diz de assinatura é outra coisa.
+    let text = String::from_utf8(pdf.bytes)?;
+    let lost = text.replacen("/FT /Tx", "/FT/Sig", 1);
+    assert!(signatures::read(lost.as_bytes(), None)?.is_incomplete);
+    Ok(())
+}
+
 /// A gravação que assinou perdeu o campo, e a versão dele de antes, que a varredura acha, não
 /// está assinada.
 #[test]
@@ -411,7 +563,9 @@ fn a_document_too_large_to_check_still_shows_its_signatures() -> TestResult {
     objects.extend((100..3_100).map(|page| (page, format!("<< /Type /Page /Annots [{widgets}] >>"))));
     pdf.append(&objects);
     pdf.sign()?;
-    assert_eq!(read(&pdf.bytes, None)?.len(), 1);
+    let signatures = signatures::read(&pdf.bytes, None)?;
+    assert_eq!(signatures.found.len(), 1);
+    assert!(signatures.is_incomplete, "as páginas que faltam podem ter outra");
     let unsigned = String::from_utf8(pdf.bytes)?.replacen("/V 5 0 R", "/X 5 0 R", 1);
     assert_matches!(read(unsigned.as_bytes(), None), Err(OpenError::TooCostly));
     Ok(())

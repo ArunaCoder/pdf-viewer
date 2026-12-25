@@ -5,7 +5,8 @@
 // hora, por mais longe que ele esteja, e a leitura do documento não espera por ele.
 
 import type { PdfFacts } from "./assembly-notes";
-import { type DocumentInfo, documentBytes } from "./ipc";
+import { wholeDocument } from "./document-source";
+import type { DocumentInfo } from "./ipc";
 import { usefulLabels } from "./page-labels";
 import { OPEN_OPTIONS, type PDFDocumentProxy, pdfjsLib } from "./pdfjs";
 
@@ -33,9 +34,7 @@ export async function currentPiece(open: OpenPdf): Promise<Piece> {
   const { pdf, info, password, isEdited } = open;
   // O pdf.js monta o arquivo novo do que lê no original, e não do que está nos campos
   // e nas anotações.
-  const bytes = isEdited()
-    ? await pdf.saveDocument()
-    : new Uint8Array(await documentBytes(info.id));
+  const bytes = isEdited() ? await pdf.saveDocument() : await wholeDocument(info.id);
   return { bytes, password };
 }
 

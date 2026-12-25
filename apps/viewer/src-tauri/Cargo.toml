@@ -16,6 +16,8 @@ tauri-build = { workspace = true }
 [dependencies]
 # O núcleo que lê e extrai os anexos — sem Tauri e sem disco, testado à parte.
 pdf-attachments = { path = "../../../crates/pdf-attachments" }
+# Se as assinaturas digitais conferem: a conta e a cadeia são do Windows, e as regras, de lá.
+signature-check = { path = "../../../crates/signature-check" }
 # A prévia de leitura dos anexos `.docx` e `.odt` — o mesmo arranjo: bytes entram, blocos
 # com tipo saem, e o webview só os desenha.
 office-preview = { path = "../../../crates/office-preview" }
