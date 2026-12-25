@@ -7,7 +7,7 @@
 import { askComment } from "./annotation-dialogs";
 import { COLORS, chosenStyle } from "./annotation-style";
 import type { AnnotationTarget } from "./annotation-target";
-import { shortcutText } from "./commands";
+import { COMMANDS } from "./commands";
 import type { DocumentView } from "./document-view";
 import { isInternalLink } from "./page-link";
 import { commandEntry, type MenuEntry, type MenuPoint, showMenu, toast } from "./ui";
@@ -35,36 +35,51 @@ export function installContextMenu(host: ContextHost): void {
     if (!(target instanceof Element) || target.closest(".menu")) return;
     const byMouse = event.button === 2;
     const pointer = byMouse ? { x: event.clientX, y: event.clientY } : null;
-    const entries = entriesFor(target, pointer, host);
-    if (entries.length === 0) return;
+    const menu = menuFor(target, pointer, host);
+    if (menu.entries.length === 0) return;
     const focused =
       document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
-    showMenu(focused, entries, pointer ?? besideFocus(target));
+    showMenu(focused, menu.entries, { ...(pointer ?? besideFocus(target)), name: menu.name });
   });
 }
 
-function entriesFor(target: Element, pointer: MenuPoint | null, host: ContextHost): MenuEntry[] {
+interface ContextMenu {
+  /** O que o leitor de tela diz ao abrir: de que são estas opções. */
+  name: string;
+  entries: MenuEntry[];
+}
+
+function menuFor(target: Element, pointer: MenuPoint | null, host: ContextHost): ContextMenu {
   const presentation = host.presentationEntries();
-  if (presentation) return presentation;
+  if (presentation) return { name: "Opções da apresentação", entries: presentation };
   const field = textField(target);
-  if (field) return fieldEntries(field);
+  if (field) return { name: "Opções do campo", entries: fieldEntries(field) };
   const tab = target.closest<HTMLElement>(".tab[data-doc]");
-  if (tab) return host.tabEntries(Number(tab.dataset.doc));
+  if (tab) return { name: "Opções da aba", entries: host.tabEntries(Number(tab.dataset.doc)) };
 
   const selected = selectionAt(pointer);
   const view = host.activeView();
   const attachment = target.closest<HTMLElement>(".attachment");
-  if (view && attachment) return view.panel.entriesOf(Number(attachment.dataset.attachment));
-  if (!view?.state.loaded || !target.closest(".viewer-container")) {
-    return selected === "" ? [] : [copyEntry(true)];
+  if (view && attachment) {
+    const entries = view.panel.entriesOf(Number(attachment.dataset.attachment));
+    return { name: "Opções do anexo", entries };
   }
-  if (selected !== "") return [...selectionEntries(selected, host), ...highlightEntries(view)];
+  const inPages = view?.state.loaded && target.closest(".viewer-container");
+  if (selected !== "") {
+    const more = inPages ? [...searchEntries(selected, host), ...highlightEntries(view)] : [];
+    return { name: "Opções do trecho selecionado", entries: [copyEntry(true), ...more] };
+  }
+  if (!inPages) return { name: "", entries: [] };
   const point = pointer ?? besideFocus(target);
   const annotation = view.annotator.at(point.x, point.y);
-  if (annotation && view.annotator.state.allowed) return annotationEntries(view, annotation);
+  if (annotation && view.annotator.state.allowed) {
+    return { name: "Opções da anotação", entries: annotationEntries(view, annotation) };
+  }
   const link = target.closest("a[href]");
-  if (link instanceof HTMLAnchorElement) return linkEntries(link);
-  return pageEntries(view);
+  if (link instanceof HTMLAnchorElement) {
+    return { name: "Opções do link", entries: linkEntries(link) };
+  }
+  return { name: "Opções da página", entries: pageEntries(view) };
 }
 
 // ── Os itens ────────────────────────────────────────────────────────────────
@@ -76,17 +91,16 @@ function copyEntry(enabled: boolean): MenuEntry {
   return {
     label: "Copiar",
     icon: "copy",
-    shortcut: "Ctrl+C",
+    combo: "ctrl+c",
     disabled: !enabled,
     run: () => runEditing("copy"),
   };
 }
 
-function selectionEntries(selected: string, host: ContextHost): MenuEntry[] {
+function searchEntries(selected: string, host: ContextHost): MenuEntry[] {
   // A quebra de linha do trecho é da página, não do termo.
   const query = selected.replace(/\s+/g, " ").trim();
   return [
-    copyEntry(true),
     {
       label: "Buscar no documento",
       icon: "search",
@@ -106,7 +120,7 @@ function highlightEntries({ annotator }: DocumentView): MenuEntry[] {
     ...COLORS.highlight.map(({ name, value }) => ({
       label: name,
       swatch: value,
-      ...(value === last ? { shortcut: shortcutText("highlight") } : {}),
+      ...(value === last ? { combo: COMMANDS.highlight.keys[0] } : {}),
       run: () => void annotator.highlight(value),
     })),
   ];
@@ -219,14 +233,14 @@ function fieldEntries(field: TextField): MenuEntry[] {
   return [
     {
       label: "Recortar",
-      shortcut: "Ctrl+X",
+      combo: "ctrl+x",
       disabled: !readable || !editable,
       run: () => runEditing("cut"),
     },
     copyEntry(readable),
     {
       label: "Colar",
-      shortcut: "Ctrl+V",
+      combo: "ctrl+v",
       disabled: !editable,
       run: () => void paste(field),
     },

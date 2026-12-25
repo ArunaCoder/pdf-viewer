@@ -32,9 +32,13 @@
   grid-area: 3 / 1 / 4 / 2;
 }
 
+/* No documento que não abriu não há barra lateral. */
+.workspace.divided:not(:has(.load-error)) {
+  --sidebar-fit: min(var(--sidebar-w), max(200px, calc(var(--pane-w) * 0.4)));
+}
+
 /* O painel que desliza não passa por cima do outro documento. */
 .workspace.divided {
-  --sidebar-fit: min(var(--sidebar-w), max(200px, calc(var(--pane-w) * 0.4)));
   grid-template-rows: auto minmax(0, 1fr);
   overflow: clip;
 }
@@ -58,10 +62,24 @@
 }
 
 /* Na faixa, as duas abas que estão na tela levam o desenho dela; a que está em uso, também o
- * destaque de sempre. */
+ * destaque de sempre. O botão de fechar tem lugar próprio nas duas, e não cobre o desenho. */
 .tab.beside {
+  padding-right: calc(12px + var(--close-space));
   background: var(--surface-active);
   color: var(--text-1);
+}
+
+.tab.beside .tab-name {
+  --reserved: 0px;
+}
+
+.tab.beside:is(:hover, :focus-within) .tab-label {
+  mask-image: none;
+}
+
+.tab.beside .tab-close,
+.tab.beside:is(:hover, :focus-within) .tab-dot {
+  visibility: visible;
 }
 
 .tab-split {

@@ -1,6 +1,7 @@
 // A tela inicial e os recentes: a lista na tela, o menu com um documento aberto, e o que se faz
 // com cada um.
 
+import { shortcutText } from "./commands";
 import { distinctNames } from "./document-names";
 import { clear, el } from "./dom";
 import { confirmForgetting } from "./forgetting";
@@ -208,9 +209,10 @@ export class Home {
       el("div", { class: "hero-actions" }, [
         el("div", { class: "hero-buttons" }, [
           button({
-            label: "Abrir PDF",
+            label: "Abrir PDF…",
             icon: "folder-open",
             variant: "primary",
+            command: "open",
             onClick: () => this.host.pick(),
           }),
           button({
@@ -222,9 +224,7 @@ export class Home {
         ]),
         el("span", { class: "hero-hint" }, [
           "ou arraste arquivos para a janela · ",
-          el("kbd", { text: "Ctrl" }),
-          "+",
-          el("kbd", { text: "O" }),
+          el("kbd", { text: shortcutText("open") }),
         ]),
       ]),
       first

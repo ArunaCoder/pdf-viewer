@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { labelOf, pageFromText, pageName, pagesFromText, usefulLabels } from "./page-labels";
+import {
+  labelOf,
+  pageFromText,
+  pageName,
+  pagesFromText,
+  spokenPage,
+  usefulLabels,
+} from "./page-labels";
 
 const LABELS = ["i", "ii", "iii", "1", "2", "A-1"];
 
@@ -22,6 +29,11 @@ describe("rótulos de página", () => {
     expect(pageName(LABELS, 5, 6)).toBe("2 (5 de 6)");
     expect(pageName(["capa", "2"], 2, 2)).toBe("2");
     expect(pageName(null, 4, 6)).toBe("4");
+  });
+
+  it("diz a quem não vê a página em que se está e quantas há", () => {
+    expect(spokenPage(null, 4, 6)).toBe("Página 4 de 6");
+    expect(spokenPage(LABELS, 5, 6)).toBe("Página 2 (5 de 6)");
   });
 });
 

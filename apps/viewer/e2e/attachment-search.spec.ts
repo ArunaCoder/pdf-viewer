@@ -171,8 +171,8 @@ test("o que não foi buscado aparece como não buscado, com o motivo de cada um"
   );
   const left = leftover(app, "6 anexos não foram buscados");
   await expect(left.locator("ul > li:has(> p)")).toHaveText([
-    /^Imagem: o app não lê o texto de imagensfoto\.png$/,
-    /^Tipo de arquivo em que o app não buscaplanilha\.xlsx$/,
+    /^Imagem: o Violeta não lê o texto de imagensfoto\.png$/,
+    /^Tipo de arquivo em que o Violeta não buscaplanilha\.xlsx$/,
     /^Sem texto: em branco ou digitalizadodigitalizado\.pdf$/,
     /^Com senhasigiloso\.pdf$/,
     /^Danificado: o conteúdo não pôde ser lidoestragado\.pdf$/,

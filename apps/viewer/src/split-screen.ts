@@ -3,8 +3,8 @@
 // de `panes.ts`; como rolam juntos, de `linked-scroll.ts`; o que há em volta deles, de
 // `split-frame.ts`.
 
+import { announce } from "./announcer";
 import type { DocumentView } from "./document-view";
-import { el } from "./dom";
 import { LinkedScroll, type ScrollPane } from "./linked-scroll";
 import { Panes } from "./panes";
 import { SplitFrame } from "./split-frame";
@@ -28,8 +28,6 @@ export interface SplitHost {
 }
 
 export class SplitScreen {
-  /** O que o leitor de tela diz do que mudou. */
-  readonly spoken = el("div", { class: "visually-hidden", attrs: { role: "status" } });
   private readonly panes = new Panes<DocumentView>();
   private readonly link = new LinkedScroll<ScrollPane>();
   private readonly frame: SplitFrame;
@@ -157,6 +155,7 @@ export class SplitScreen {
     showMenu(focused, [{ heading: "Abrir ao lado" }, ...entries], {
       x: left + width / 2,
       y: top + MENU_DROP,
+      name: "Abrir ao lado",
     });
   }
 
@@ -247,6 +246,6 @@ export class SplitScreen {
   }
 
   private say(text: string): void {
-    this.spoken.textContent = text;
+    announce(() => text);
   }
 }

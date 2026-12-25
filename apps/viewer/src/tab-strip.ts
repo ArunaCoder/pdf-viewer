@@ -3,12 +3,13 @@
 // refazer as abas a cada aviso trava a janela, tira o foco e perde o clique em andamento.
 
 import { commandOf, shortcutText } from "./commands";
-import { splitName } from "./document-names";
 import type { DocumentView } from "./document-view";
 import { el } from "./dom";
+import { countLabel } from "./format";
 import { icon } from "./icons";
 import { comboOf } from "./shortcuts";
 import { TabDrag } from "./tab-drag";
+import { TabNames } from "./tab-names";
 import { TabScroller } from "./tab-scroller";
 import { button } from "./ui";
 
@@ -40,6 +41,7 @@ export class TabStrip {
     attrs: { role: "tablist", "aria-label": "Documentos" },
   });
   private readonly tabs = new Map<DocumentView, Tab>();
+  private readonly names = new TabNames();
   private active: DocumentView | null = null;
   private beside: DocumentView | null = null;
   private readonly scroller: TabScroller;
@@ -81,6 +83,7 @@ export class TabStrip {
     const focusedAt = focused ? [...this.root.children].indexOf(focused) : -1;
     for (const [view, tab] of this.tabs) {
       if (views.includes(view)) continue;
+      this.names.drop(tab.root);
       tab.root.remove();
       this.tabs.delete(view);
     }
@@ -133,11 +136,17 @@ export class TabStrip {
     tab.unsaved.hidden = !modified;
     tab.unsaved.classList.toggle("saving", view.saver.saving);
     tab.attachments.hidden = count === 0;
-    tab.attachments.title = `${count} anexo(s)`;
-    // O nome próprio esconde do leitor de tela o que há dentro da aba, o ponto inclusive.
-    const notes = [...(beside ? ["ao lado"] : []), ...(modified ? [UNSAVED.toLowerCase()] : [])];
-    tab.root.setAttribute("aria-label", [view.info.name, ...notes].join(", "));
+    const attached = countLabel(count, "anexo", "anexos");
+    tab.attachments.title = attached;
+    // O nome próprio esconde do leitor de tela o que há dentro da aba, os pontos inclusive.
+    const spoken = [view.info.name];
+    if (beside) spoken.push("ao lado");
+    if (modified) spoken.push(UNSAVED.toLowerCase());
+    if (count > 0) spoken.push(attached);
+    tab.root.setAttribute("aria-label", spoken.join(", "));
     this.scroller.measure();
+    // Com mais um ponto ela fica mais larga, e o botão de fechar sairia da vista.
+    if (view === this.active) this.reveal(view);
   }
 
   private elementOf(view: DocumentView | null): HTMLElement | undefined {
@@ -176,7 +185,7 @@ export class TabStrip {
       size: "sm",
       class: "tab-close",
       // Fora da ordem do Tab: a aba em foco já fecha com Delete.
-      attrs: { tabindex: "-1" },
+      attrs: { tabindex: "-1", "aria-label": `Fechar ${view.info.name}` },
       onClick: (event) => {
         event.stopPropagation();
         this.host.close(view);
@@ -190,7 +199,7 @@ export class TabStrip {
         dataset: { doc: String(view.info.id) },
         // O nome, posto em `update`, é próprio: senão o leitor de tela lhe juntaria o do
         // botão de fechar.
-        attrs: { role: "tab" },
+        attrs: { role: "tab", "aria-keyshortcuts": "Delete" },
         on: {
           click: () => this.host.activate(view),
           // Na faixa que rola, o Windows faria do botão do meio a rolagem com o mouse solto, e
@@ -211,7 +220,7 @@ export class TabStrip {
           icon(view.info.parentId === null ? "file-pdf" : "paperclip", 15),
         ]),
         unsaved,
-        nameLabel(view.info.name),
+        this.names.build(view.info.name),
         attachments,
         divided,
         closeButton,
@@ -247,16 +256,4 @@ export class TabStrip {
     event.stopPropagation();
     command();
   }
-}
-
-/** O nome na aba: apertado, ele perde o meio, e não o fim, que é o que distingue os parecidos. */
-function nameLabel(name: string): HTMLElement {
-  const { start, end, extension } = splitName(name);
-  return el("span", { class: "tab-name" }, [
-    el("span", { class: "tab-stem" }, [
-      el("span", { class: "tab-start", text: start }),
-      el("span", { text: end }),
-    ]),
-    el("span", { text: extension }),
-  ]);
 }

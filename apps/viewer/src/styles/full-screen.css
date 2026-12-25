@@ -70,10 +70,10 @@
 .shell.immersive > .glance {
   position: absolute;
   z-index: 4;
-  bottom: var(--space-6);
-  left: 50%;
+  inset: auto var(--space-4) var(--space-6);
   display: block;
-  max-width: calc(100% - 2 * var(--space-4));
+  width: fit-content;
+  margin-inline: auto;
   padding: var(--space-2) var(--space-4);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
@@ -84,7 +84,6 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
   opacity: 0;
-  transform: translateX(-50%);
   transition: opacity var(--dur-slow) var(--ease-out);
   pointer-events: none;
 }
@@ -92,6 +91,13 @@
 .shell.immersive > .glance.shown {
   opacity: 1;
   transition-duration: var(--dur-fast);
+}
+
+/* Na janela em que os avisos chegam ao meio, eles ficam acima dessa frase. */
+@media (max-width: 1240px) {
+  body:has(.shell.immersive) > .toast-stack {
+    bottom: calc(var(--space-6) + 48px);
+  }
 }
 
 /* ── Apresentação ────────────────────────────────────────────────────────── */

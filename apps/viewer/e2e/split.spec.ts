@@ -329,6 +329,11 @@ test.describe("abas", () => {
     await expect(app.tab("minuta.pdf").locator(".tab-split")).toBeVisible();
     await expect(app.tab("nota.pdf").locator(".tab-split")).toBeHidden();
     await expect(app.page.getByRole("tab", { name: "minuta.pdf, ao lado" })).toHaveCount(1);
+    const mark = await boxOf(app.tab("minuta.pdf").locator(".tab-split"));
+    const close = await boxOf(app.tab("minuta.pdf").locator(".tab-close"));
+    expect(close.x, "o botão de fechar não cobre a marca").toBeGreaterThanOrEqual(
+      mark.x + mark.width,
+    );
     await app.page.getByRole("button", { name: "Desfazer a divisão" }).click();
     await expect(app.page.locator(".tab-split:visible")).toHaveCount(0);
   });

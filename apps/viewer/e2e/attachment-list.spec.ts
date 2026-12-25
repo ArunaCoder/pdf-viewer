@@ -167,7 +167,9 @@ test("o executável se distingue já na lista, e o menu dele não o abre", async
     row.getByRole("button", { name: "instalador.exe", exact: true }),
   ).toHaveAccessibleDescription(/Pode executar código/);
   await row.getByRole("button", { name: /^Mais opções/ }).click();
-  await expect(app.page.getByRole("menuitem", { name: "Abrir no app padrão" })).toBeDisabled();
+  await expect(
+    app.page.getByRole("menuitem", { name: "Abrir com o aplicativo padrão" }),
+  ).toBeDisabled();
   await expect(app.page.getByRole("menuitem", { name: "Detalhes" })).toBeVisible();
 });
 
@@ -178,7 +180,7 @@ test("o botão direito abre o menu do anexo sob o ponteiro", async ({ app }) => 
     /Abrir em nova aba/,
     /Detalhes/,
     /Salvar como…/,
-    /Abrir no app padrão/,
+    /Abrir com o aplicativo padrão/,
   ]);
   await app.page.getByRole("menuitem", { name: "Salvar como…" }).click();
   await expect

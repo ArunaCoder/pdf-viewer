@@ -151,7 +151,7 @@ function standardsSection(xmp: string | null, press: unknown, marked: boolean): 
   const declares = marked || [archive, accessible, pressName].some((name) => name !== null);
   return section("Padrões", facts, {
     note: declares
-      ? "É o que o arquivo diz de si: o visualizador não confere se ele cumpre o padrão."
+      ? "É o que o arquivo diz de si: o Violeta não confere se ele cumpre o padrão."
       : null,
   });
 }

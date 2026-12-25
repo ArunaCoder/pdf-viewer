@@ -12,6 +12,11 @@
   overflow: hidden;
 }
 
+/* Ao abrir, o foco está no diálogo inteiro (`ui.ts`), e não em algo que se possa acionar. */
+.modal:focus-visible {
+  outline: none;
+}
+
 .modal[open] {
   display: flex;
   flex-direction: column;

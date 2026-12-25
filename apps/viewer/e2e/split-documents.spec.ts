@@ -193,6 +193,24 @@ test("cada lado tem a barra lateral dele, com as páginas dele", async ({ app })
   expect((await readingPoint(app, reading(app, "parecer.pdf"))).page).toBe(1);
 });
 
+test("o documento que não abre diz isso no lado dele, e o outro segue como estava", async ({
+  app,
+}) => {
+  const broken = { name: "quebrado.pdf", bytes: Buffer.from("isto não é um PDF") };
+  await app.launch({ documents: [broken, parecer] });
+  await goToPage(app, 3);
+  await app.page.keyboard.press("Control+Shift+d");
+  const message = side(app, "quebrado.pdf").locator(".load-error");
+  await expect(message).toBeVisible();
+  await expectSides(app, "parecer.pdf", "quebrado.pdf");
+  await expect(pageField(app)).toHaveValue("3");
+  await message.click({ position: { x: 5, y: 5 } });
+  await app.page.keyboard.press("F4");
+  await app.page.waitForTimeout(400);
+  const panel = await boxOf(side(app, "quebrado.pdf").locator(".sidebar-slot"));
+  expect(panel.width, "sem páginas, não há barra lateral por cima da mensagem").toBe(0);
+});
+
 test("com a barra lateral aberta, as ferramentas de anotação continuam à mão", async ({ app }) => {
   await app.launch({ documents });
   await divide(app);

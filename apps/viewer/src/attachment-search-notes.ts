@@ -13,13 +13,13 @@ const number = new Intl.NumberFormat("pt-BR");
 const list = new Intl.ListFormat("pt-BR", { type: "conjunction" });
 
 const REFUSALS: Record<Refusal, string> = {
-  image: "Imagem: o app não lê o texto de imagens",
-  unsupported: "Tipo de arquivo em que o app não busca",
+  image: "Imagem: o Violeta não lê o texto de imagens",
+  unsupported: "Tipo de arquivo em que o Violeta não busca",
   protected: "Com senha",
   damaged: "Danificado: o conteúdo não pôde ser lido",
   too_large: "Grande demais para a busca",
   no_text: "Sem texto: em branco ou digitalizado",
-  encoding: "Texto numa codificação que o app não reconhece",
+  encoding: "Texto numa codificação que o Violeta não reconhece",
   dynamic_form: "Formulário que só outro programa abre",
   time: "O tempo da busca acabou antes dele",
   budget: "A busca chegou ao limite do que lê de uma vez",
@@ -63,7 +63,7 @@ function gapText(gap: Gap): string {
     case "revisions":
       return "tem alterações não aceitas, e uma palavra alterada pode escapar";
     case "mixed_encoding":
-      return "tem letras acentuadas que o app não reconhece";
+      return "tem letras acentuadas que o Violeta não reconhece";
     case "coded_letters":
       return "tem letras escritas por código, como &ccedil;";
   }

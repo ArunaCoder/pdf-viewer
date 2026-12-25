@@ -1,6 +1,6 @@
 // A faixa com mais abas do que cabem, a lista de todas elas e a mudança de lugar.
 
-import { expect, test, type ViewerApp } from "./app";
+import { attachment, expect, listing, test, type ViewerApp } from "./app";
 import { textPdf } from "./pdf";
 
 const bytes = textPdf("Documento", 2);
@@ -146,26 +146,83 @@ test("na lista, os nomes repetidos ganham a pasta, e o que falta salvar é dito"
   ]);
 });
 
-test("numa faixa apertada, o fim do nome continua à vista", async ({ app }) => {
-  const similar = names.map((_, index) => `NF-2026-0001${String(index).padStart(2, "0")}.pdf`);
-  await openTabs(app, similar);
-  const tab = app.tab(similar[12] ?? "");
-  const shown = () =>
-    tab.locator(".tab-name").evaluate((node) => {
-      const area = node.getBoundingClientRect();
-      const [start, end] = node.querySelectorAll<HTMLElement>(".tab-stem > span");
-      const tail = end?.getBoundingClientRect();
-      return {
-        cut: (start?.scrollWidth ?? 0) > (start?.clientWidth ?? 0),
-        tail: end?.textContent,
-        inside: tail !== undefined && tail.right <= area.right + 1 && tail.bottom <= area.bottom,
-      };
+/** A aba e o que está escrito nela: onde o texto começa e acaba, e se passa do lugar dele. */
+function readTab(app: ViewerApp, name: string) {
+  return app.tab(name).evaluate((tab) => {
+    const label = tab.querySelector(".tab-label") as HTMLElement;
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const [text, own] = [range.getBoundingClientRect(), tab.getBoundingClientRect()];
+    return {
+      width: Math.round(own.width),
+      text: label.textContent,
+      from: text.left - own.left,
+      to: text.right - own.left,
+      cut: label.scrollWidth > label.clientWidth,
+    };
+  });
+}
+
+test.describe("com doze abas numa tela comum", () => {
+  const similar = Array.from(
+    { length: 12 },
+    (_, index) => `Nota fiscal de serviço 2026-${String(index + 1).padStart(4, "0")}.pdf`,
+  );
+  const [first = "", second = ""] = similar;
+
+  test.beforeEach(async ({ app }) => {
+    await app.page.setViewportSize({ width: 1366, height: 768 });
+  });
+
+  test("o nome longo ainda diz qual é o documento", async ({ app }) => {
+    await openTabs(app, similar, first);
+    const [active, resting] = [await readTab(app, first), await readTab(app, second)];
+    expect(resting.width).toBeGreaterThanOrEqual(165);
+    expect(resting.text).toMatch(/^Nota fiscal.*…0002$/);
+    expect(resting.cut).toBe(false);
+    expect(active.text, "a da frente cede lugar ao botão de fechar").toMatch(/^Nota f.*…0001$/);
+    expect(active.cut).toBe(false);
+    expect(active.width).toBe(resting.width);
+  });
+
+  test("o nome não sai do lugar quando o mouse passa, nem a aba muda de largura", async ({
+    app,
+  }) => {
+    await openTabs(app, similar, first);
+    const close = app.tab(second).getByRole("button", { name: /^Fechar/, includeHidden: true });
+    await expect(close).toBeHidden();
+    const before = await readTab(app, second);
+    await app.tab(second).hover();
+    await expect(close).toBeVisible();
+    expect(await readTab(app, second)).toEqual(before);
+    await close.click();
+    await expect(tabNames(app)).toHaveCount(similar.length - 1);
+  });
+
+  test("a janela que cresce devolve ao nome o que ela tinha tirado", async ({ app }) => {
+    const name = "Contrato de locação 2026.pdf";
+    await app.page.setViewportSize({ width: 720, height: 480 });
+    await openTabs(app, [name, "a.pdf", "b.pdf", "c.pdf"], "a.pdf");
+    expect((await readTab(app, name)).text).toMatch(/^Contrato.*…2026$/);
+    await app.page.setViewportSize({ width: 1366, height: 768 });
+    await expect
+      .poll(async () => (await readTab(app, name)).text)
+      .toMatch(/^Contrato de locação 2026/);
+  });
+
+  test("a aba que cresce quando os anexos chegam continua inteira à vista", async ({ app }) => {
+    const name = "Contrato de locação do galpão 2026.pdf";
+    await app.page.setViewportSize({ width: 720, height: 480 });
+    await app.launch({
+      documents: [
+        ...similar.slice(0, 2).map((other) => ({ name: other, bytes, waiting: true })),
+        { name, bytes, listing: listing({ attachments: [attachment()] }) },
+      ],
     });
-  expect(await shown()).toEqual({ cut: true, tail: "0112", inside: true });
-  // Com o mouse em cima, o botão de fechar entra, e o fim do nome continua lá.
-  await tab.hover();
-  await expect(tab.getByRole("button", { name: /^Fechar/ })).toBeVisible();
-  expect(await shown()).toEqual({ cut: true, tail: "0112", inside: true });
+    await expect(app.tab(name).locator(".tab-dot")).toBeVisible();
+    await expect.poll(() => isInSight(app, name)).toBe(true);
+    await expect(app.tab(name)).toHaveAccessibleName(`${name}, 1 anexo`);
+  });
 });
 
 test("Alt e um número vão à aba daquele lugar, e Alt+9, à última", async ({ app }) => {

@@ -1,6 +1,6 @@
 // Os menus que falam das abas: o de uma delas e a lista de todas.
 
-import { shortcutText } from "./commands";
+import { COMMANDS, type CommandId } from "./commands";
 import { copyText } from "./context-menu";
 import { distinctNames, folderOf } from "./document-names";
 import type { DocumentView } from "./document-view";
@@ -42,10 +42,10 @@ export function tabEntries(
   const { path } = view.info;
   const others = views.filter((other) => other !== view);
   const right = views.slice(index + 1);
-  const shortcut = (id: Parameters<typeof shortcutText>[0]): { shortcut?: string } =>
-    view === active ? { shortcut: shortcutText(id) } : {};
+  const comboOf = (id: CommandId): { combo?: string } =>
+    view === active ? { combo: COMMANDS[id].keys[0] } : {};
   return [
-    { label: "Fechar", icon: "x", ...shortcut("closeTab"), run: () => actions.close(view) },
+    { label: "Fechar", icon: "x", ...comboOf("closeTab"), run: () => actions.close(view) },
     {
       label: "Fechar as outras",
       disabled: others.length === 0,
@@ -66,14 +66,14 @@ export function tabEntries(
       label: "Mover para a esquerda",
       icon: "arrow-left",
       disabled: index === 0,
-      ...shortcut("moveTabLeft"),
+      ...comboOf("moveTabLeft"),
       run: () => actions.move(view, index - 1),
     },
     {
       label: "Mover para a direita",
       icon: "arrow-right",
       disabled: right.length === 0,
-      ...shortcut("moveTabRight"),
+      ...comboOf("moveTabRight"),
       run: () => actions.move(view, index + 1),
     },
     { separator: true },
@@ -81,7 +81,7 @@ export function tabEntries(
       label: "Recarregar do disco",
       icon: "rotate-cw",
       disabled: path === null,
-      ...shortcut("reload"),
+      ...comboOf("reload"),
       run: () => actions.reload(view),
     },
     {

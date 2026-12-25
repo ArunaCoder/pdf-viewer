@@ -39,6 +39,7 @@
   justify-content: space-between;
   gap: var(--space-4);
   min-height: 44px;
+  padding: var(--space-1) 0;
 }
 
 .settings-text {

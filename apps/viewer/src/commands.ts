@@ -136,6 +136,7 @@ const KEY_NAMES: Record<string, string> = {
   ctrl: "Ctrl",
   alt: "Alt",
   shift: "Shift",
+  escape: "Esc",
   tab: "Tab",
   space: "Espaço",
   home: "Home",
@@ -180,12 +181,17 @@ const ARIA_NAMES: Record<string, string> = {
   shift: "Shift",
   arrowleft: "ArrowLeft",
   arrowright: "ArrowRight",
+  escape: "Escape",
   "+": "Plus",
 };
 
-/** O atalho na forma do `aria-keyshortcuts`, que tem os nomes fixados pela especificação. */
-export function ariaShortcut(id: CommandId): string {
-  return keysOf(COMMANDS[id].keys[0])
+/** A combinação na forma do `aria-keyshortcuts`, que tem os nomes fixados pela especificação. */
+export function ariaCombo(combo: string): string {
+  return keysOf(combo)
     .map((key) => ARIA_NAMES[key] ?? key.toUpperCase())
     .join("+");
+}
+
+export function ariaShortcut(id: CommandId): string {
+  return ariaCombo(COMMANDS[id].keys[0]);
 }

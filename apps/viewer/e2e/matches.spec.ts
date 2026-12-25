@@ -180,7 +180,7 @@ test("as opções mudam o que se acha, e a lista vazia diz quais estão ligadas"
   await expect(rows(app)).toHaveCount(1);
   await field(app).fill("Sabiá");
   await expect(app.workspace.locator(".find-panel")).toHaveText(
-    "Nenhum resultado para “Sabiá”. Opções ligadas: Diferenciar maiúsculas, Palavras inteiras.",
+    "Nenhuma ocorrência de “Sabiá”. Opções ligadas: Diferenciar maiúsculas, Palavras inteiras.",
   );
   await chooseOption(app, "Diferenciar maiúsculas");
   await expect(rows(app)).toHaveCount(3);

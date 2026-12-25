@@ -5,6 +5,7 @@ import type { DocumentView } from "./document-view";
 import type { IconName } from "./icons";
 import { viewerLib } from "./pdfjs";
 import { commandEntry, type MenuEntry } from "./ui";
+import { SCROLL_NAMES, SPREAD_NAMES } from "./view-names";
 
 export type PageModeView = Pick<
   DocumentView,
@@ -20,16 +21,16 @@ interface Mode {
 const { ScrollMode, SpreadMode } = viewerLib;
 
 const SCROLLS: readonly Mode[] = [
-  { mode: ScrollMode.VERTICAL, label: "Vertical", icon: "pages-vertical" },
-  { mode: ScrollMode.HORIZONTAL, label: "Horizontal", icon: "pages-horizontal" },
-  { mode: ScrollMode.WRAPPED, label: "Em grade", icon: "pages-grid" },
-  { mode: ScrollMode.PAGE, label: "Uma página por vez", icon: "pages-one" },
+  { mode: ScrollMode.VERTICAL, label: SCROLL_NAMES.vertical, icon: "pages-vertical" },
+  { mode: ScrollMode.HORIZONTAL, label: SCROLL_NAMES.horizontal, icon: "pages-horizontal" },
+  { mode: ScrollMode.WRAPPED, label: SCROLL_NAMES.wrapped, icon: "pages-grid" },
+  { mode: ScrollMode.PAGE, label: SCROLL_NAMES.page, icon: "pages-one" },
 ];
 
 const SPREADS: readonly Mode[] = [
-  { mode: SpreadMode.NONE, label: "Nenhuma", icon: "spread-none" },
-  { mode: SpreadMode.ODD, label: "Ímpares à esquerda", icon: "spread-odd" },
-  { mode: SpreadMode.EVEN, label: "Pares à esquerda", icon: "spread-even" },
+  { mode: SpreadMode.NONE, label: SPREAD_NAMES.none, icon: "spread-none" },
+  { mode: SpreadMode.ODD, label: SPREAD_NAMES.odd, icon: "spread-odd" },
+  { mode: SpreadMode.EVEN, label: SPREAD_NAMES.even, icon: "spread-even" },
 ];
 
 /** O desenho do modo em uso: o das páginas lado a lado, se há, ou o da rolagem. */

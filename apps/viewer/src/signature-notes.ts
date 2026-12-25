@@ -39,7 +39,7 @@ export const MAY_HAVE_MORE =
 
 /** O que a conferência não cobre. Vale para todas, e a tela diz sempre. */
 export const LIMITS =
-  "A conferência é feita neste computador, sem usar a rede. Por isso o app não verificou se algum certificado foi cancelado (revogado) por quem o emitiu. A data de cada assinatura é a que o arquivo declara.";
+  "A conferência é feita neste computador, sem usar a rede. Por isso o Violeta não verificou se algum certificado foi cancelado (revogado) por quem o emitiu. A data de cada assinatura é a que o arquivo declara.";
 
 // ── A faixa ─────────────────────────────────────────────────────────────────
 
@@ -140,19 +140,19 @@ export function verdictNote(signature: VerifiedSignature): Note {
       `Assinatura conferida: o documento não mudou desde que foi assinado, e ${backing(certificate)}.`,
     );
   if (verdict === "unchecked" && isTimestamp(signature))
-    return note(level, "O app não confere carimbos de tempo.");
+    return note(level, "O Violeta não confere carimbos de tempo.");
   return note(level, VERDICTS[verdict]);
 }
 
 const REASONS: Record<NonNullable<SignatureCheck["reason"]>, string> = {
-  other_format: "O formato dela não é um dos que o app confere.",
+  other_format: "O formato dela não é um dos que o Violeta confere.",
   unsound_range: "Não há certeza de que parte do arquivo foi assinada.",
   malformed:
     "Os dados da assinatura estão incompletos, fora do padrão ou numa forma que admite mais de uma leitura.",
   no_certificate: "O arquivo não traz o certificado de quem assinou.",
   weak_algorithm:
     "Ela usa um método ou uma chave antigos, que já não garantem que o conteúdo é o mesmo.",
-  unsupported_algorithm: "Ela usa um método que o app não sabe conferir.",
+  unsupported_algorithm: "Ela usa um método que o Violeta não sabe conferir.",
   timed_out: "A conferência demorou demais e foi interrompida.",
   unavailable: "O Windows não conseguiu fazer a conferência.",
 };
@@ -191,7 +191,7 @@ const TRUST: Record<SignerCertificate["trust"], readonly [level: Level, text: st
   recognized: ["good", "Reconhecido pelo Violeta"],
   unknown_issuer: [
     "caution",
-    "Nem o Windows nem o Violeta reconhecem quem o emitiu. Isso não quer dizer que a assinatura é falsa: muitas da ICP-Brasil não trazem no arquivo os certificados que ligam o emissor à raiz dela, e o app não os busca na rede. O validador oficial, em validar.iti.gov.br, confere as da ICP-Brasil e as do gov.br.",
+    "Nem o Windows nem o Violeta reconhecem quem o emitiu. Isso não quer dizer que a assinatura é falsa: muitas da ICP-Brasil não trazem no arquivo os certificados que ligam o emissor à raiz dela, e nenhum dos dois os busca na rede. O validador oficial, em validar.iti.gov.br, confere as da ICP-Brasil e as do gov.br.",
   ],
   self_signed: [
     "caution",
@@ -256,7 +256,7 @@ const CHANGES: Record<SignatureCheck["changes"], readonly [level: Level, text: s
   ],
   uncovered: [
     "caution",
-    "O arquivo recebeu acréscimos que nenhuma assinatura válida abrange. Podem ser dados que o programa de assinar grava, ou algo que muda o que se vê: o app não distingue um caso do outro.",
+    "O arquivo recebeu acréscimos que nenhuma assinatura válida abrange. Podem ser dados que o programa de assinar grava, ou algo que muda o que se vê: o Violeta não distingue um caso do outro.",
   ],
   inside: ["caution", "Há conteúdo no arquivo que ela não abrange."],
 };

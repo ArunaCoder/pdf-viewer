@@ -22,6 +22,12 @@ export function pageName(labels: string[] | null, page: number, pages: number): 
   return label === String(page) ? label : `${label} (${page} de ${pages})`;
 }
 
+/** O que o leitor de tela diz de quem mudou de página: `Página 6 de 10`, `Página 2 (6 de 10)`. */
+export function spokenPage(labels: string[] | null, page: number, pages: number): string {
+  const name = pageName(labels, page, pages);
+  return name === String(page) ? `Página ${page} de ${pages}` : `Página ${name}`;
+}
+
 /**
  * As páginas que o texto digitado indica: o rótulo do documento vence o número da posição,
  * porque é ele que a pessoa lê no papel. É mais de uma quando a numeração recomeça — a de um

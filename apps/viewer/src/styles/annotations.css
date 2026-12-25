@@ -164,16 +164,6 @@
   line-height: 1.5;
 }
 
-/* O que só o leitor de tela recebe. */
-.offscreen {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 /* ── As anotações na página ──────────────────────────────────────────────── */
 
 /* A barra de anotação já tem a cor e o apagar do que está selecionado, e o menu também. */

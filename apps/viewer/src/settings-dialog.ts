@@ -1,6 +1,7 @@
 // A tela de Configurações. Cada mudança vale na hora e é guardada na hora: não há o que
 // confirmar nem o que perder ao fechar.
 
+import { COMMANDS } from "./commands";
 import { el, replaceChildren } from "./dom";
 import { confirmForgetting } from "./forgetting";
 import { clearRecent, openDefaultApps, toFailure } from "./ipc";
@@ -8,6 +9,7 @@ import { changeSettings, type Settings, settings } from "./settings";
 import { THEME_NAMES } from "./theme";
 import { button, modal, toast } from "./ui";
 import type { Updates } from "./updates";
+import { AUTO_ZOOM_NAME, SCROLL_NAMES, SPREAD_NAMES } from "./view-names";
 
 type Group = keyof Settings;
 type Name<G extends Group> = keyof Settings[G] & string;
@@ -36,22 +38,13 @@ export function showSettings(historyErased: () => void, updates: Updates | null)
     section("Aparência", null, [choice("appearance", "theme", "Tema", THEME_NAMES)]),
     section("Ao abrir um documento", READING_NOTE, [
       choice("reading", "zoom", "Zoom", {
-        auto: "Automático",
-        "page-width": "Ajustar à largura",
-        "page-fit": "Página inteira",
-        "page-actual": "Tamanho real",
+        auto: AUTO_ZOOM_NAME,
+        "page-width": COMMANDS.fitWidth.label,
+        "page-fit": COMMANDS.fitPage.label,
+        "page-actual": COMMANDS.actualSize.label,
       }),
-      choice("reading", "scrollMode", "Rolagem", {
-        vertical: "Vertical",
-        horizontal: "Horizontal",
-        wrapped: "Em grade",
-        page: "Página por página",
-      }),
-      choice("reading", "spreadMode", "Páginas lado a lado", {
-        none: "Não",
-        odd: "Sim, em pares",
-        even: "Sim, com a capa separada",
-      }),
+      choice("reading", "scrollMode", "Rolagem", SCROLL_NAMES),
+      choice("reading", "spreadMode", "Páginas lado a lado", SPREAD_NAMES),
       toggle("reading", "sidebar", "Mostrar o painel lateral", {
         hint: "Numa janela estreita ele começa fechado.",
       }),
@@ -151,7 +144,7 @@ function defaultReaderSection(): HTMLElement {
 /** O que o app guarda sobre a leitura: desligar também apaga. */
 function privacySection(body: HTMLElement, historyErased: () => void): HTMLElement {
   const resume = toggle("privacy", "resumeReading", "Continuar de onde parei", {
-    hint: "Guarda a página, o zoom e o modo de exibição de cada documento.",
+    hint: "Guarda a página, o zoom e o modo de página de cada documento.",
   });
   const tabs = toggle("privacy", "restoreTabs", "Reabrir as abas ao iniciar");
   const follow = (): void => {
@@ -195,7 +188,7 @@ function privacySection(body: HTMLElement, historyErased: () => void): HTMLEleme
 function updatesSection(updates: Updates): HTMLElement {
   return section("Atualizações", UPDATES_NOTE, [
     toggle("updates", "check", "Procurar versões novas", {
-      hint: "Uma vez por dia, ao abrir o programa. Só instala se você aceitar.",
+      hint: "Uma vez por dia, ao abrir o Violeta. Só instala se você aceitar.",
     }),
     el("div", { class: "settings-row" }, [
       el("span", { class: "settings-text" }, [el("span", { text: "Versão mais nova" })]),

@@ -115,7 +115,7 @@ for (const [name, theme] of [
     await readable(page.locator(".preview .attachment-note span"), "por que não abre");
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "fotos.zip", exact: true }).click();
-    await page.getByRole("button", { name: "Abrir no app padrão" }).click();
+    await page.getByRole("button", { name: "Abrir com o aplicativo padrão" }).click();
     const question = page.getByRole("alertdialog");
     await readable(question.locator("dd").first(), "nome na pergunta");
     await readable(question.locator(".modal-text").first(), "motivo da pergunta");
@@ -189,4 +189,49 @@ test("com movimento reduzido, nada se move sozinho", async ({ app }) => {
   await page.keyboard.press("Control+W");
   await expect(page.locator(".hero-mark")).toBeVisible();
   expect(await moving()).toEqual([]);
+});
+
+test("com movimento reduzido, o que abre e fecha chega ao lugar de uma vez", async ({ app }) => {
+  await app.page.emulateMedia({ reducedMotion: "reduce" });
+  await app.launch({ documents });
+  const { page } = app;
+  // Todo movimento que começa, para não depender do instante em que se olha.
+  await page.evaluate(() => {
+    const moves: string[] = [];
+    Object.assign(window, { moves });
+    const note = (event: AnimationEvent | TransitionEvent): void => {
+      const target = event.target as Element;
+      for (const animation of target.getAnimations()) {
+        if (Number(animation.effect?.getComputedTiming().duration) > 0) {
+          moves.push(`${target.className}: ${event.type}`);
+        }
+      }
+    };
+    document.addEventListener("animationstart", note, true);
+    document.addEventListener("transitionstart", note, true);
+  });
+
+  for (const name of ["Modo de página", "Aparência", "Mais opções"]) {
+    await page.getByRole("button", { name }).click();
+    await expect(page.getByRole("menu", { name })).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  await page.keyboard.press("Control+Shift+A");
+  await expect(app.workspace.locator(".drawer")).toBeVisible();
+  await page.keyboard.press("Control+Shift+A");
+  await page.keyboard.press("F4");
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Control+d");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.mouse.move(700, 500);
+  await page.keyboard.press("F11");
+  await expect(page.locator(".topbar")).not.toBeInViewport();
+  await page.mouse.move(700, 1);
+  await expect(page.locator(".topbar")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("F11");
+  await page.keyboard.press("Control+l");
+  await expect(page.locator(".shell")).toHaveClass(/presenting/);
+  expect(await page.evaluate(() => (window as unknown as { moves: string[] }).moves)).toEqual([]);
 });
