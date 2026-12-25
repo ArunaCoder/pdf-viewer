@@ -3,6 +3,7 @@
 // aparecer. O pdf.js só mede quando mandam, e numa aba oculta mede zero.
 
 import { type PDFViewer, viewerLib } from "./pdfjs";
+import type { ScrollPlace } from "./scroll-place";
 
 /** De quanto em quanto tempo o ajuste acompanha uma mudança em curso, em ms. */
 const REFIT_INTERVAL = 100;
@@ -31,6 +32,7 @@ export class ViewportFit {
   constructor(
     private readonly container: HTMLElement,
     private readonly viewer: PDFViewer,
+    private readonly scroll: ScrollPlace,
     private readonly scaleValue: () => string,
     private readonly busy: () => boolean,
     /** A aba apareceu, já com o zoom certo, ou saiu da tela. */
@@ -50,7 +52,9 @@ export class ViewportFit {
   apply(): void {
     if (this.container.clientWidth === 0 || this.viewer.pagesCount === 0) return;
     const value = this.scaleValue();
-    this.viewer.currentScaleValue = value;
+    this.scroll.keepStart(() => {
+      this.viewer.currentScaleValue = value;
+    });
     if (isFit(value)) this.center();
   }
 

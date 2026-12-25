@@ -45,7 +45,6 @@ import {
 } from "./ipc";
 import { attachmentLinks, linkService, UNFOLLOWED } from "./link-service";
 import { linkText } from "./link-text";
-import type { ScrollPane } from "./linked-scroll";
 import { MarkSpotlight } from "./mark-spotlight";
 import { linkEventBus, Navigation } from "./navigation";
 import { NightPhotos } from "./night-photos";
@@ -229,7 +228,7 @@ export class DocumentView {
   private readonly aside = new PanelsAside();
   private place: Place = "hidden";
   /** Onde a rolagem está, para quem a leva junto com a de outro documento. */
-  readonly scroll: ScrollPane;
+  readonly scroll: ScrollPlace;
   /** A área que a pessoa está marcando na página, enquanto a marca. */
   private picking: AbortController | null = null;
   /** A aba é estreita demais para a barra lateral e a gaveta ao mesmo tempo. */
@@ -399,15 +398,16 @@ export class DocumentView {
     this.linkService.setViewer(this.viewer);
     void this.l10n.translate(this.container);
     void this.l10n.translate(this.announcer);
+    this.scroll = new ScrollPlace(this.container, this.viewer);
     this.fit = new ViewportFit(
       this.container,
       this.viewer,
+      this.scroll,
       () => this.state.scaleValue,
       () => this.annotator.isBusy,
       (visible) => (visible ? this.reachedScreen() : this.leftScreen()),
       () => this.viewChanged(),
     );
-    this.scroll = new ScrollPlace(this.container, this.viewer);
     this.gestures = new Gestures(this.container, this.viewer);
     this.hand = new HandTool(this.container, this.lifetime.signal);
     this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
@@ -862,6 +862,7 @@ export class DocumentView {
       this.viewer.spreadMode = spreadMode;
       this.viewer.pagesRotation = rotation;
       this.fit.apply();
+      this.scroll.toStart();
       this.memory.resume();
     });
     // Rolagem, zoom e giro.
@@ -1002,6 +1003,7 @@ export class DocumentView {
     const clamped = Math.min(Math.max(1, Math.round(page)), this.state.pages);
     if (clamped !== this.state.page) this.navigation.leave();
     this.viewer.currentPageNumber = clamped;
+    if (clamped === 1) this.scroll.toStart();
     this.sayPage();
   }
 
@@ -1032,7 +1034,7 @@ export class DocumentView {
   }
 
   previousPage(): void {
-    this.viewer.previousPage();
+    if (this.viewer.previousPage() && this.state.page === 1) this.scroll.toStart();
     this.sayPage();
   }
 
