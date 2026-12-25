@@ -155,6 +155,19 @@ test.describe("listas de opções", () => {
     expect(fields.plano?.value).toEqual(["10", "40"]);
   });
 
+  test("a lista múltipla que já vem com várias escolhidas entra inteira na conta", async ({
+    app,
+  }) => {
+    const code =
+      'event.value = [].concat(getField("plano").value).reduce((sum, one) => sum + Number(one), 0);';
+    const list = { list: true, multiple: true, options: ["10", "25", "40"], value: ["10", "40"] };
+    await open(app, withList(list, code));
+    await type(app, "a", "1");
+    await expect(input(app, "total")).toHaveValue("50");
+    await expect(input(app, "plano")).toHaveValues(["10", "40"]);
+    await expect(notice(app)).toBeHidden();
+  });
+
   test("na lista em que se escreve, vale o que não é opção", async ({ app }) => {
     const code = 'if (getField("a").value === 2) getField("plano").value = "33";';
     await open(app, withList({ editable: true, value: "15" }, `${code} ${USE}`));

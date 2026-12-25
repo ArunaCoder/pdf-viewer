@@ -46,7 +46,8 @@ export type FormField = { name: string; rect: Rect } & (
   | {
       kind: "choice";
       options: string[];
-      value: string;
+      /** O que está escolhido; mais de um, na que aceita vários. */
+      value: string | string[];
       /** A caixa que mostra várias opções; sem isto, a lista que se abre. */
       list?: boolean;
       /** Aceita mais de uma. */
@@ -267,11 +268,14 @@ function fieldBody(table: ObjectTable, field: FormField, page: number): string {
   const { list, multiple, editable, initial, scripts } = field;
   const flags = (list ? 0 : 131_072) + (editable ? 262_144 : 0) + (multiple ? 2_097_152 : 0);
   const options = field.options.map(literal).join(" ");
+  const value = Array.isArray(field.value)
+    ? `[${field.value.map(literal).join(" ")}]`
+    : literal(field.value);
   const extra = [
     initial === undefined ? "" : `/DV ${literal(initial)}`,
     scripts ? additionalActions(scripts) : "",
   ].join(" ");
-  return `<< ${base} /FT /Ch /Ff ${flags} /Opt [${options}] /V ${literal(field.value)} ${extra} >>`;
+  return `<< ${base} /FT /Ch /Ff ${flags} /Opt [${options}] /V ${value} ${extra} >>`;
 }
 
 function linkBody(link: PageLink, pageIds: number[]): string {

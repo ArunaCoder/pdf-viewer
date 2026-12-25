@@ -20,13 +20,13 @@ na forma que a Mozilla lhe dá (MIT, https://github.com/mozilla/pdf.js.quickjs).
 O Violeta PDF altera três arquivos do pdf.js. Em pdf.worker.min.mjs, a contagem das páginas de um
 PDF danificado segue adiante depois da página que não se lê, em vez de parar nela; o número de um
 campo sem desenho sai no formato do campo, e nada se desenha quando o formato não dá texto; a
-lista diz se aceita o que não está entre as opções; e o documento fechado no meio da leitura não
-espera pelo que já tinha pedido. Em pdf.sandbox.mjs, os cálculos de formulário leem, conferem e
-escrevem número e data à brasileira, e as opções de uma lista ficam como o arquivo as traz. Em
-pdf.mjs, que vai dentro de um dos arquivos da pasta assets, o lugar de cada imagem é anotado
-também dentro de um grupo de transparência, e com mais precisão; e o campo de formulário
-redesenhado ou limpo mostra o que está guardado nele. Os três dizem que foram alterados, e as
-mudanças estão em apps/viewer/vite.config.ts e apps/viewer/scripts/pdfjs-sandbox.ts, no
+lista diz tudo o que está escolhido nela e se aceita o que não está entre as opções; e o documento
+fechado no meio da leitura não espera pelo que já tinha pedido. Em pdf.sandbox.mjs, os cálculos de
+formulário leem, conferem e escrevem número e data à brasileira, e as opções de uma lista ficam
+como o arquivo as traz. Em pdf.mjs, que vai dentro de um dos arquivos da pasta assets, o lugar de
+cada imagem é anotado também dentro de um grupo de transparência, e com mais precisão; e o campo de
+formulário redesenhado ou limpo mostra o que está guardado nele. Os três dizem que foram alterados,
+e as mudanças estão em apps/viewer/vite.config.ts e apps/viewer/scripts/pdfjs-sandbox.ts, no
 repositório do Violeta PDF (https://github.com/ArunaCoder/pdf-viewer).
 
 O programa que monta estes arquivos, o Vite, deixa neles um trecho seu.

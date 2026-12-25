@@ -173,8 +173,13 @@ const BLANK_FORMAT_FIX: Change[] = [
   },
 ];
 
-/// Os cálculos precisam saber se a lista aceita o que se escreve nela, além das opções.
+/// Os cálculos precisam saber se a lista aceita o que se escreve nela, além das opções. E da que já
+/// vem com várias escolhidas, o pdf.js só lhes entregava a primeira, e o total saía sem as outras.
 const LIST_FIX: Change[] = [
+  {
+    from: "t=this.data.fieldValue.length>0?this.data.fieldValue[0]:null",
+    to: "t=this.data.multiSelect&&this.data.fieldValue.length>1?this.data.fieldValue:this.data.fieldValue[0]??null",
+  },
   {
     from: "items:this.data.options,",
     to: "items:this.data.options,acceptsText:this.data.combo&&this.hasFieldFlag(262144),",
@@ -200,9 +205,9 @@ const CLOSING_FIX: Change[] = [
 const WORKER_NOTICE = `/* This file was modified by Violeta PDF: when counting the pages of a damaged document,
  * pdf.js goes on after a page it cannot read, instead of stopping there; a number is shown in the
  * format of its field when the file has no drawing of it, and nothing is shown when the format
- * gives no text; a list tells whether it accepts other values; and a document closed while it was
- * being read no longer waits for what it had asked for. The changes are in
- * apps/viewer/vite.config.ts, at https://github.com/ArunaCoder/pdf-viewer. */
+ * gives no text; a list tells all that is chosen in it and whether it accepts other values; and a
+ * document closed while it was being read no longer waits for what it had asked for. The changes
+ * are in apps/viewer/vite.config.ts, at https://github.com/ArunaCoder/pdf-viewer. */
 `;
 
 function writePdfjsWorker(): void {

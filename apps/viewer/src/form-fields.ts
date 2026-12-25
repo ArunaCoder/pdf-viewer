@@ -145,6 +145,12 @@ function fieldScripts({ actions }: FieldObject): Map<string, string[]> {
   return scripts;
 }
 
+/** O valor de um campo no arquivo; a lista com várias escolhidas as traz todas. */
+function fileValue(value: unknown): string | string[] {
+  if (Array.isArray(value)) return value.map(String);
+  return typeof value === "string" ? value : "";
+}
+
 function fieldFrom(name: string, objects: readonly FieldObject[]): FormField | null {
   const widgets = objects.filter(({ type }) => kindOf(type) !== null);
   const [first] = widgets;
@@ -158,7 +164,7 @@ function fieldFrom(name: string, objects: readonly FieldObject[]): FormField | n
       id,
       exportValue: typeof exportValues === "string" ? exportValues : "",
     })),
-    fileValue: typeof first.value === "string" ? first.value : "",
+    fileValue: fileValue(first.value),
     number: kind === "text" ? numberFormat(scripts) : null,
     room: {
       limit: typeof first.charLimit === "number" ? first.charLimit : 0,
