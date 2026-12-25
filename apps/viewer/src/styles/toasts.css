@@ -67,7 +67,7 @@
   width: 28px;
   height: 28px;
   flex: none;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
 }
 
 .toast-info .toast-icon {
@@ -92,6 +92,27 @@
 
 .toast-progress .toast-icon {
   background: var(--accent-soft);
+}
+
+.toast-body {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.toast-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Ao lado dos botões, o texto comprido ficaria numa coluna estreita: eles descem. */
+.toast-body.stacked {
+  flex-direction: column;
+  align-items: flex-start;
 }
 
 .toast-text {

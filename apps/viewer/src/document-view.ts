@@ -28,6 +28,7 @@ import { FormCalculator } from "./form-calculation";
 import { type FormArea, formArea } from "./form-isolation";
 import { nameFormFields } from "./form-names";
 import { formatBytes } from "./format";
+import { foundPlace, landOn } from "./found-place";
 import { Gestures } from "./gestures";
 import { HandTool } from "./hand-tool";
 import { icon } from "./icons";
@@ -45,7 +46,6 @@ import {
 } from "./ipc";
 import { attachmentLinks, linkService, UNFOLLOWED } from "./link-service";
 import { linkText } from "./link-text";
-import type { ScrollPane } from "./linked-scroll";
 import { MarkSpotlight } from "./mark-spotlight";
 import { linkEventBus, Navigation } from "./navigation";
 import { NightPhotos } from "./night-photos";
@@ -132,8 +132,8 @@ export interface ViewState {
 }
 
 export interface DocumentHost {
-  /** Abre o documento numa aba; com `found`, já com a busca por ele feita. */
-  openDocument(info: DocumentInfo, found: Term | null): void;
+  /** Abre o documento numa aba, à frente ou não; com `found`, já com a busca por ele feita. */
+  openDocument(info: DocumentInfo, found: Term | null, front: boolean): void;
   changed(view: DocumentView): void;
   close(view: DocumentView): void;
   /** Traz a aba para a frente. */
@@ -229,7 +229,7 @@ export class DocumentView {
   private readonly aside = new PanelsAside();
   private place: Place = "hidden";
   /** Onde a rolagem está, para quem a leva junto com a de outro documento. */
-  readonly scroll: ScrollPane;
+  readonly scroll: ScrollPlace;
   /** A área que a pessoa está marcando na página, enquanto a marca. */
   private picking: AbortController | null = null;
   /** A aba é estreita demais para a barra lateral e a gaveta ao mesmo tempo. */
@@ -334,7 +334,10 @@ export class DocumentView {
       close: () => this.closeAnnotations(),
     });
     this.panel = new AttachmentsPanel(
-      { documentId: info.id, openDocument: (opened, found) => host.openDocument(opened, found) },
+      {
+        documentId: info.id,
+        openDocument: (opened, found, front) => host.openDocument(opened, found, front),
+      },
       () => this.setDrawer(false),
     );
     this.area = formArea([this.container, this.loadingNote]);
@@ -399,15 +402,16 @@ export class DocumentView {
     this.linkService.setViewer(this.viewer);
     void this.l10n.translate(this.container);
     void this.l10n.translate(this.announcer);
+    this.scroll = new ScrollPlace(this.container, this.viewer);
     this.fit = new ViewportFit(
       this.container,
       this.viewer,
+      this.scroll,
       () => this.state.scaleValue,
       () => this.annotator.isBusy,
       (visible) => (visible ? this.reachedScreen() : this.leftScreen()),
       () => this.viewChanged(),
     );
-    this.scroll = new ScrollPlace(this.container, this.viewer);
     this.gestures = new Gestures(this.container, this.viewer);
     this.hand = new HandTool(this.container, this.lifetime.signal);
     this.navigation = new Navigation(this.eventBus, this.linkService, this.viewer, () => {
@@ -862,6 +866,7 @@ export class DocumentView {
       this.viewer.spreadMode = spreadMode;
       this.viewer.pagesRotation = rotation;
       this.fit.apply();
+      this.scroll.toStart();
       this.memory.resume();
     });
     // Rolagem, zoom e giro.
@@ -1002,6 +1007,7 @@ export class DocumentView {
     const clamped = Math.min(Math.max(1, Math.round(page)), this.state.pages);
     if (clamped !== this.state.page) this.navigation.leave();
     this.viewer.currentPageNumber = clamped;
+    if (clamped === 1) this.scroll.toStart();
     this.sayPage();
   }
 
@@ -1032,7 +1038,7 @@ export class DocumentView {
   }
 
   previousPage(): void {
-    this.viewer.previousPage();
+    if (this.viewer.previousPage() && this.state.page === 1) this.scroll.toStart();
     this.sayPage();
   }
 
@@ -1081,6 +1087,15 @@ export class DocumentView {
     this.hand.set(pointer === "hand");
   }
 
+  /** A mão vale enquanto a tecla está apertada, sem mudar a ferramenta em uso. */
+  holdHand(): void {
+    this.hand.hold();
+  }
+
+  releaseHand(): boolean {
+    return this.hand.release();
+  }
+
   /** Deixa o que o mouse estava fazendo na página; `false` se era só ler. */
   dropTool(): boolean {
     if (this.state.pointer === "select") return false;
@@ -1127,7 +1142,14 @@ export class DocumentView {
     this.withSearch(() => this.search.runFromStart(term));
   }
 
-  clearFind(): void {
+  /** Encerra a busca, e a leitura segue da ocorrência em destaque. */
+  leaveFind(): void {
+    // Com uma ferramenta de anotar, o texto selecionado é o que ela vai marcar.
+    const place = this.state.annotating ? null : foundPlace(this.container);
+    // O campo some em seguida, e o foco não pode sumir com ele.
+    this.focus();
+    // O pdf.js tira o destaque um instante depois, e refaz o texto ao tirá-lo.
+    if (place) this.eventBus.on("updatetextlayermatches", () => landOn(place), { once: true });
     this.withSearch(() => this.search.clear());
   }
 
@@ -1166,7 +1188,7 @@ export class DocumentView {
   }
 
   /** O número que o documento dá à página ou, na falta dele, o da posição. */
-  private pageName(page: number): string {
+  pageName(page: number): string {
     return labelOf(this.pageLabels, page) ?? String(page);
   }
 

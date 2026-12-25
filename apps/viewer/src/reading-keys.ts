@@ -3,7 +3,7 @@
 // não a vira.
 
 import type { CommandId } from "./commands";
-import { followKeyScroll } from "./key-scroll";
+import { followKeyScroll, scrollByKey } from "./key-scroll";
 import { isTypingTarget } from "./typing-target";
 
 export type ScrollGesture = Extract<
@@ -78,12 +78,14 @@ const DIRECTIONS: Record<ScrollGesture, { x: -1 | 0 | 1; y: -1 | 0 | 1; screen: 
 
 /**
  * Rola o documento, ou vira a página quando a rolagem acabou. Devolve `false` quando o
- * navegador já faz a coisa certa sozinho — o foco está no documento e há o que rolar.
+ * navegador já faz a coisa certa sozinho — o foco está no documento e há o que rolar. Com
+ * `released`, a tecla já foi solta sem chegar a ele, e quem rola é o app.
  */
 export function scrollDocument(
   view: ReadingView,
   gesture: ScrollGesture,
   modes: TurningModes,
+  { released = false } = {},
 ): boolean {
   const container = view.root.querySelector<HTMLElement>(".viewer-container");
   if (!container) return false;
@@ -97,12 +99,14 @@ export function scrollDocument(
   }
   const { x, y, screen } = DIRECTIONS[gesture];
   const distance = screen ? container.clientHeight * SCREEN : LINE;
+  const by = { x: x * distance, y: y * distance };
   if (focused) {
-    followKeyScroll(container, { x: x * distance, y: y * distance });
-    return false;
+    if (released) scrollByKey(container, by);
+    else followKeyScroll(container, by);
+    return released;
   }
   view.focus();
-  container.scrollBy({ left: x * distance, top: y * distance });
+  container.scrollBy({ left: by.x, top: by.y });
   return true;
 }
 

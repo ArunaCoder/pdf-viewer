@@ -4,6 +4,7 @@
 import { copyWarning, readDocument } from "./copy";
 import { exportText, toFailure } from "./ipc";
 import type { PDFDocumentProxy } from "./pdfjs";
+import { savedToast } from "./saved-notice";
 import { toast, withProgress } from "./ui";
 
 /** Uma linha em branco separa as páginas. */
@@ -41,8 +42,10 @@ export async function exportDocumentText(
     return;
   }
   try {
-    const path = await exportText(documentId, textFile(text));
-    if (path !== null) toast("success", `Texto salvo em ${path}.${await copyWarning(pdf)}`);
+    const saved = await exportText(documentId, textFile(text));
+    if (saved === null) return;
+    const warning = await copyWarning(pdf);
+    savedToast("success", `Texto salvo em ${saved.path}.${warning}`, saved.place);
   } catch (error) {
     toast("error", toFailure(error).message);
   }

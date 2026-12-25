@@ -391,16 +391,20 @@ function installFakeRust(setup: MockSetup): void {
     verify_attachment: ({ attachmentId }) => ({
       status: setup.contents[Number(attachmentId)]?.damaged ? "damaged" : "not_declared",
     }),
-    open_attachment_as_document: ({ documentId, attachmentId }) => ({
-      id: 50 + Number(attachmentId),
-      name:
-        setup.listings[fileOf(documentId)]?.attachments.find(({ id }) => id === attachmentId)
-          ?.name ?? "anexo.pdf",
-      size: setup.contents[Number(attachmentId)]?.size ?? 0,
-      path: null,
-      parentId: documentId,
-      view: null,
-    }),
+    open_attachment_as_document: ({ documentId, attachmentId }) => {
+      const content = setup.contents[Number(attachmentId)];
+      if (content?.failure) throw { code: content.failure, message: "simulated failure" };
+      return {
+        id: 50 + Number(attachmentId),
+        name:
+          setup.listings[fileOf(documentId)]?.attachments.find(({ id }) => id === attachmentId)
+            ?.name ?? "anexo.pdf",
+        size: content?.size ?? 0,
+        path: null,
+        parentId: documentId,
+        view: null,
+      };
+    },
     list_bookmarks: ({ documentId }) => ({
       bookmarks: remembers(Number(documentId)) ? (setup.bookmarks[fileOf(documentId)] ?? []) : [],
       kept: remembers(Number(documentId)),
@@ -416,25 +420,35 @@ function installFakeRust(setup: MockSetup): void {
         .reduce((sum, { bookmarks }) => sum + bookmarks, 0) +
       (recentId === null ? Object.values(setup.bookmarks).flat().length : 0),
     pick_image: async () => (await fetch("/__image")).arrayBuffer(),
-    save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
-    save_document: () => ({ path: "C:\\Documentos\\original.pdf", original: true }),
-    save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf", original: false }),
+    save_document_copy: () => ({ path: "C:\\Documentos\\copia.pdf", place: 1, original: false }),
+    save_document: () => ({ path: "C:\\Documentos\\original.pdf", place: 2, original: true }),
+    save_edited_copy: () => ({ path: "C:\\Documentos\\copia.pdf", place: 3, original: false }),
+    show_saved: () => null,
     pick_files_to_join: () => setup.toJoin,
     chosen_file_bytes: async ({ fileId }) => {
       const response = await fetch(`/__chosen/${String(fileId)}`);
       if (!response.ok) throw { code: "file_not_found", message: "simulated failure" };
       return response.arrayBuffer();
     },
-    save_new_file: () => ({ path: "C:\\Documentos\\novo.pdf", id: 90 }),
-    export_text: () => "C:\\Documentos\\texto.txt",
+    save_new_file: () => ({ path: "C:\\Documentos\\novo.pdf", place: 4, id: 90 }),
+    export_text: () => ({ path: "C:\\Documentos\\texto.txt", place: 5 }),
     close_window: () => ({ state: "closed" }),
     list_signatures: ({ documentId }) => {
       const { signatures = [], incomplete = false } = setup.signatures[fileOf(documentId)] ?? {};
       return { signatures: signatures.map(({ check: _, ...signature }) => signature), incomplete };
     },
     verify_signatures: ({ documentId }) => setup.signatures[fileOf(documentId)],
+    save_attachment_report: () => ({
+      path: "C:\\Documentos\\relação.csv",
+      place: 7,
+      listed: 1,
+      unread: [],
+      incomplete: false,
+    }),
+    stop_attachment_report: () => null,
     save_attachment: () => ({
       path: "C:\\Documentos\\anexo.xml",
+      place: 6,
       marked: true,
       integrity: { status: "not_declared" },
     }),

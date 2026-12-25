@@ -135,6 +135,8 @@ const TOAST_MIN_MS = 6000;
 /** Aviso com botão dá tempo também de chegar até o botão. */
 const TOAST_ACTION_MIN_MS = 10_000;
 const TOAST_LEAVE_MS = 220;
+/** O texto que ainda cabe em duas linhas ao lado de um botão; o maior fica por cima dele. */
+const MAX_BESIDE_ACTION = 60;
 /** Acima disso, os mais antigos saem: a pilha não pode cobrir o documento. */
 const MAX_TOASTS = 3;
 /** Quanto um trabalho corre antes de a tela falar dele. */
@@ -223,9 +225,10 @@ function toastTime(message: string, hasAction: boolean): number {
 export function toast(
   kind: ToastKind,
   message: string,
-  action?: ToastAction,
+  action?: ToastAction | readonly ToastAction[],
   options: { refused?: () => void; key?: string } = {},
 ): () => void {
+  const actions = action === undefined ? [] : [action].flat();
   const { root, status, alert } = placeToasts();
   const key = options.key ?? `${kind}:${message}`;
   const former = [...root.querySelectorAll<HTMLElement>(".toast")].filter(
@@ -250,7 +253,7 @@ export function toast(
   const start = (): void => {
     window.clearTimeout(timer);
     if (document.hidden || holdsFocus(item)) return;
-    timer = window.setTimeout(dismiss, toastTime(message, action !== undefined));
+    timer = window.setTimeout(dismiss, toastTime(message, actions.length > 0));
   };
   const pause = (): void => window.clearTimeout(timer);
   if (!stays) {
@@ -258,24 +261,24 @@ export function toast(
     for (const type of ["pointerleave", "focusout"]) item.addEventListener(type, start);
     document.addEventListener("visibilitychange", start, { signal: shown.signal });
   }
+  const choices = actions.map(({ label, run }) =>
+    button({
+      label,
+      variant: "soft",
+      size: "sm",
+      onClick: () => {
+        dismiss();
+        run();
+      },
+    }),
+  );
+  const isStacked = choices.length > 1 || message.length > MAX_BESIDE_ACTION;
   item.append(
     el("span", { class: "toast-icon" }, [icon(TOAST_ICONS[kind], 16)]),
-    el("span", { class: "toast-text", text: message }),
-  );
-  if (action) {
-    item.append(
-      button({
-        label: action.label,
-        variant: "soft",
-        size: "sm",
-        onClick: () => {
-          dismiss();
-          action.run();
-        },
-      }),
-    );
-  }
-  item.append(
+    el("div", { class: `toast-body${isStacked ? " stacked" : ""}` }, [
+      el("span", { class: "toast-text", text: message }),
+      choices.length > 0 ? el("div", { class: "toast-actions" }, choices) : null,
+    ]),
     button({
       icon: "x",
       title: "Fechar aviso",
@@ -315,12 +318,19 @@ export interface Progress {
   end: () => void;
 }
 
-/** Mostra `message` até `end`, se o trabalho passar de um instante. */
-export function showProgress(message: string): Progress {
+/** Mostra `message` até `end`, se o trabalho passar de um instante; `cancel` o interrompe. */
+export function showProgress(message: string, cancel?: () => void): Progress {
   const text = el("span", { class: "toast-text", text: message });
   const note = el("div", { class: "toast toast-progress" }, [
     el("span", { class: "toast-icon" }, [el("span", { class: "spinner" })]),
-    text,
+    el("div", { class: "toast-body" }, [
+      text,
+      cancel
+        ? el("div", { class: "toast-actions" }, [
+            button({ label: "Cancelar", variant: "soft", size: "sm", onClick: () => cancel() }),
+          ])
+        : null,
+    ]),
   ]);
   const timer = window.setTimeout(() => placeToasts().status.append(note), PROGRESS_DELAY_MS);
   return {
@@ -330,7 +340,7 @@ export function showProgress(message: string): Progress {
     },
     end: () => {
       window.clearTimeout(timer);
-      note.remove();
+      removeFocused(note);
     },
   };
 }

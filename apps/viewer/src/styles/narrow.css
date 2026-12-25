@@ -7,8 +7,8 @@
   --drawer-w: 320px;
 }
 
-/* Na gaveta mais estreita, o clipe do título tiraria o lugar da contagem. */
-.workspace.one-panel .drawer-title-icon {
+/* Na gaveta mais estreita, o desenho do botão de salvar tiraria o lugar da contagem. */
+.workspace.one-panel .drawer-actions .btn-soft svg {
   display: none;
 }
 

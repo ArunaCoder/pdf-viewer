@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { offsetOf, placeAt, type Sheets } from "./page-place";
+import { offsetOf, placeAt, type Sheets, startOf } from "./page-place";
 
 /** Fileiras de folhas, uma abaixo da outra, com `gap` antes de cada uma; cada fileira é a lista
  * das alturas das folhas dela, que ficam centradas. */
@@ -96,5 +96,21 @@ describe("o lugar da rolagem em páginas", () => {
     };
     expect(placeAt(long, 120 * 3210 + 60)).toBeCloseTo(3210.5);
     expect(measured).toBeLessThan(40);
+  });
+});
+
+describe("o começo do documento", () => {
+  it("é o alto da rolagem, com a folga, na folha que não cabe na vista e na que sobra", () => {
+    expect(startOf(plain, 60)).toBe(0);
+    expect(startOf(plain, 200)).toBe(0);
+  });
+
+  it("é a folha no meio da vista, quando ela só cabe inteira sem a folga", () => {
+    expect(startOf(plain, 106)).toBe(17);
+    expect(startOf(plain, 100)).toBe(20);
+  });
+
+  it("conta a fileira toda, quando as folhas ficam lado a lado", () => {
+    expect(startOf(stack([[60, 100], [100]]), 104)).toBe(18);
   });
 });

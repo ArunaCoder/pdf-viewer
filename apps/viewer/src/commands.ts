@@ -83,6 +83,7 @@ export const COMMANDS = {
   zoomArea: { label: "Zoom por área", scope: "reading", keys: ["z"] },
   rotateRight: { label: "Girar à direita", scope: "document", keys: ["ctrl+r"] },
   rotateLeft: { label: "Girar à esquerda", scope: "document", keys: ["ctrl+shift+r"] },
+  nightMode: { label: "Leitura noturna", scope: "document", keys: ["ctrl+shift+n"] },
 
   split: { label: "Dividir a tela", scope: "document", keys: ["ctrl+shift+d"] },
   scrollTogether: { label: "Rolar juntos", scope: "document", keys: ["ctrl+shift+l"] },
@@ -93,7 +94,7 @@ export const COMMANDS = {
   fullscreen: { label: "Tela cheia", scope: "app", keys: ["f11"] },
   presentation: { label: "Apresentação", scope: "document", keys: ["ctrl+l"] },
   settings: { label: "Configurações…", scope: "app", keys: ["ctrl+,"] },
-  shortcuts: { label: "Atalhos de teclado", scope: "app", keys: ["f1"] },
+  shortcuts: { label: "Atalhos de teclado", scope: "app", keys: ["f1", "?"] },
 } as const satisfies Record<string, CommandSpec>;
 
 export type CommandId = keyof typeof COMMANDS;

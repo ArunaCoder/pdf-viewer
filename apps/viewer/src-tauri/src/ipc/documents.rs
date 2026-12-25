@@ -16,6 +16,7 @@ use crate::image_file;
 use crate::links;
 use crate::reading::ReadingView;
 use crate::recent::RecentId;
+use crate::saved_places::PlaceId;
 use crate::saving::copy_unchanged;
 use crate::session::Tabs;
 
@@ -224,6 +225,7 @@ pub async fn save_document_copy<R: Runtime>(
         let original = copy_unchanged(&state.documents, document_id, &path)?;
         writing.done();
         Ok(Some(SavedFile {
+            place: state.saved_places.add(&path),
             path: path.display().to_string(),
             original,
         }))
@@ -251,11 +253,25 @@ pub async fn show_in_folder<R: Runtime>(document_id: DocumentId, app: AppHandle<
                 "the document came from an attachment",
             ));
         };
-        app.opener()
-            .reveal_item_in_dir(path)
-            .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("revealing a file: {error}")))
+        reveal(&app, path)
     })
     .await
+}
+
+/// Mostra no Explorador, selecionado, o que se gravou no lugar `place`.
+#[tauri::command]
+pub async fn show_saved<R: Runtime>(place: PlaceId, app: AppHandle<R>) -> Result<(), IpcError> {
+    blocking(move || {
+        let path = state_of(&app).saved_places.find(place)?;
+        reveal(&app, &path)
+    })
+    .await
+}
+
+fn reveal<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<(), IpcError> {
+    app.opener()
+        .reveal_item_in_dir(path)
+        .map_err(|error| IpcError::new(IpcErrorCode::Io, format!("revealing a file: {error}")))
 }
 
 /// Abre um link do documento no programa do sistema, depois de a pessoa ver para onde ele leva

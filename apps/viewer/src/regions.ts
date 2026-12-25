@@ -6,7 +6,7 @@ const AREAS = [
   ".tabs",
   ".toolbar",
   ".split-pair",
-  ".sidebar-open .sidebar",
+  ".sidebar-open .sidebar-root",
   ".notice",
   ".annotation-bar",
   ".viewer-container",

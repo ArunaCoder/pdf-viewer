@@ -2,6 +2,7 @@
 
 use tauri::{AppHandle, Runtime};
 
+use super::dto::SavedText;
 use super::saving::DocumentBody;
 use super::{blocking, file_dialog, state_of};
 use crate::documents::display_name;
@@ -10,7 +11,7 @@ use crate::text_export;
 
 /// Grava o texto do documento onde a pessoa escolher, e devolve onde; `None` se ela desistir.
 #[tauri::command]
-pub async fn export_text<R: Runtime>(text: DocumentBody, app: AppHandle<R>) -> Result<Option<String>, IpcError> {
+pub async fn export_text<R: Runtime>(text: DocumentBody, app: AppHandle<R>) -> Result<Option<SavedText>, IpcError> {
     blocking(move || {
         let state = state_of(&app);
         let document = state.documents.get(text.id)?;
@@ -27,7 +28,10 @@ pub async fn export_text<R: Runtime>(text: DocumentBody, app: AppHandle<R>) -> R
         text_export::write(&state.documents, &document.source, &path, &text.bytes)?;
         writing.done();
         log::info!("exported the text of document {}", text.id);
-        Ok(Some(path.display().to_string()))
+        Ok(Some(SavedText {
+            place: state.saved_places.add(&path),
+            path: path.display().to_string(),
+        }))
     })
     .await
 }

@@ -1,7 +1,7 @@
 // O que o mouse faz na página: selecionar, arrastar com a mão, ampliar uma área, anotar. Uma
 // coisa por vez, e a barra diz qual.
 
-import { bar, drag } from "./annotating";
+import { bar, drag, editors, pickTool } from "./annotating";
 import { expect, test, type ViewerApp } from "./app";
 import { buildPdf, textPdf } from "./pdf";
 import { area, pageAt, pageField, pageWidth, settle } from "./view";
@@ -68,6 +68,91 @@ test("selecionar, mão e anotar se excluem, e o Esc volta a selecionar", async (
   await page.keyboard.press("Escape");
   await expectInUse(app, "Selecionar texto");
   await expect(area(app)).toBeFocused();
+});
+
+test.describe("o espaço", () => {
+  const scrolled = (app: ViewerApp) => area(app).evaluate(({ scrollTop }) => scrollTop);
+
+  test("apertado, é a mão enquanto dura, e o que ela arrasta não rola mais ao soltar", async ({
+    app,
+  }) => {
+    await app.launch({ documents });
+    const { keyboard } = app.page;
+    await settle(app);
+    const before = await scrolled(app);
+    await keyboard.down("Space");
+    await expect(pageAt(app, 1)).toHaveCSS("cursor", "grab");
+    await drag(app, 1, [120, 450], [140, 200]);
+    await keyboard.up("Space");
+    await settle(app);
+    expect((await scrolled(app)) - before).toBeCloseTo(250, -1);
+    expect(await selected(app), "o arrasto não seleciona").toBe("");
+    await expectInUse(app, "Selecionar texto", "a ferramenta em uso é a mesma");
+    await expect(pageAt(app, 1)).not.toHaveCSS("cursor", "grab");
+  });
+
+  test("tocado, desce uma tela; segurado sem arrastar, não rola", async ({ app }) => {
+    await app.launch({ documents });
+    const { page } = app;
+    await settle(app);
+    const before = await scrolled(app);
+    const screen = await area(app).evaluate(({ clientHeight }) => clientHeight * 0.875);
+    await page.keyboard.press("Space");
+    await expect.poll(async () => (await scrolled(app)) - before).toBeCloseTo(screen, -1);
+    await settle(app);
+    const after = await scrolled(app);
+    await page.keyboard.down("Space");
+    await page.waitForTimeout(700);
+    await page.keyboard.up("Space");
+    await settle(app);
+    expect(await scrolled(app)).toBe(after);
+  });
+
+  test("a mão dele vem por cima da caneta, que não risca", async ({ app }) => {
+    await app.launch({ documents });
+    const { page } = app;
+    await page.keyboard.press("Control+e");
+    await pickTool(app, "Desenhar");
+    await area(app).focus();
+    await settle(app);
+    const before = await scrolled(app);
+    await page.keyboard.down("Space");
+    await drag(app, 1, [200, 450], [220, 200]);
+    await page.keyboard.up("Space");
+    await settle(app);
+    expect((await scrolled(app)) - before).toBeCloseTo(250, -1);
+    await expect(editors(app, "ink")).toHaveCount(0);
+
+    await drag(app, 1, [200, 450], [260, 500]);
+    await pickTool(app, "Selecionar");
+    await expect(editors(app, "ink"), "solto o espaço, a caneta volta").toHaveCount(1);
+  });
+
+  test("num campo é letra, num botão é clique, e a janela que sai da frente o solta", async ({
+    app,
+  }) => {
+    await app.launch({ documents });
+    const { page } = app;
+    await settle(app);
+    const before = await scrolled(app);
+    await page.keyboard.press("Control+f");
+    await page.keyboard.type("a b");
+    await expect(page.getByRole("searchbox")).toHaveValue("a b");
+    await expect(area(app)).not.toHaveClass(/held/);
+    await button(app, "Mão").focus();
+    await page.keyboard.press("Space");
+    await expectInUse(app, "Mão");
+    expect(await scrolled(app)).toBe(before);
+
+    await area(app).focus();
+    await page.keyboard.down("Space");
+    await expect(area(app)).toHaveClass(/held/);
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(area(app)).not.toHaveClass(/held/);
+    await page.keyboard.up("Space");
+    await settle(app);
+    expect(await scrolled(app)).toBe(before);
+  });
 });
 
 test("a letra da ferramenta é letra dentro de um campo", async ({ app }) => {

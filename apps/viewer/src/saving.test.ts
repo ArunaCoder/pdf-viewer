@@ -89,7 +89,7 @@ function slowDisk() {
   rust.saveDocument.mockImplementation((_: number, bytes: Uint8Array) => {
     contents.push(text(bytes));
     return new Promise((resolve) => {
-      finish = () => resolve({ path: "C:\\Documentos\\a.pdf", original: true });
+      finish = () => resolve({ path: "C:\\Documentos\\a.pdf", place: 1, original: true });
     });
   });
   return {
@@ -100,12 +100,12 @@ function slowDisk() {
 }
 
 const text = (bytes: unknown): string => new TextDecoder().decode(bytes as Uint8Array);
-const saved: SavedFile = { path: "D:\\copia.pdf", original: false };
+const saved: SavedFile = { path: "D:\\copia.pdf", place: 3, original: false };
 
 beforeEach(() => {
   vi.resetAllMocks();
   for (const command of Object.values(rust)) command.mockResolvedValue(undefined);
-  rust.saveDocument.mockResolvedValue({ path: "C:\\Documentos\\a.pdf", original: true });
+  rust.saveDocument.mockResolvedValue({ path: "C:\\Documentos\\a.pdf", place: 1, original: true });
   rust.saveEditedCopy.mockResolvedValue(saved);
   rust.saveDocumentCopy.mockResolvedValue(saved);
   rust.closeWindow.mockResolvedValue({ state: "closed" });
@@ -210,7 +210,7 @@ describe("salvar", () => {
   it("a cópia por cima do próprio arquivo é uma gravação no original", async () => {
     const { saver, pdf, info, host } = setup();
     // A mesma pasta, por uma unidade de rede: quem reconhece o arquivo é o Rust.
-    rust.saveEditedCopy.mockResolvedValue({ path: "Z:\\a.pdf", original: true });
+    rust.saveEditedCopy.mockResolvedValue({ path: "Z:\\a.pdf", place: 2, original: true });
     pdf.fill("nome", "Ana");
     await saver.saveCopy();
     expect(saver.canSave).toBe(false);
@@ -437,7 +437,7 @@ describe("fechar a janela", () => {
     });
     rust.saveDocument.mockImplementation(async () => {
       one.saver.touch();
-      return { path: "C:\\Documentos\\a.pdf", original: true };
+      return { path: "C:\\Documentos\\a.pdf", place: 1, original: true };
     });
     await closer.run();
     expect(answers, "o primeiro, o segundo e o primeiro outra vez").toEqual([

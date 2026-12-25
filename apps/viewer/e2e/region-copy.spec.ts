@@ -97,9 +97,12 @@ test("exportar o texto leva todas as páginas, também as que ninguém viu", asy
   }));
   await app.launch({ documents: [{ name: "a.pdf", bytes: buildPdf({ pages }) }] });
   await chooseMore(app, "Exportar texto…");
-  await expect(app.page.locator(".toast-success")).toHaveText(
+  const notice = app.page.locator(".toast-success");
+  await expect(notice.locator(".toast-text")).toHaveText(
     /^Texto salvo em C:\\Documentos\\texto\.txt\.$/,
   );
+  await notice.getByRole("button", { name: "Mostrar na pasta" }).click();
+  await expect.poll(() => app.calls("show_saved")).toMatchObject([{ args: { place: 5 } }]);
   const text = await exported(app);
   // No começo, a marca que os programas antigos do Windows esperam.
   expect(text).toBe(`\ufeff${pages.map(({ lines }) => lines.join("\r\n")).join("\r\n\r\n")}`);

@@ -31,15 +31,15 @@ test("a gaveta fechada não recebe foco nem empurra a janela", async ({ app }) =
 test("a barra lateral fechada sai do caminho do Tab", async ({ app }) => {
   await app.launch(ONE_DOCUMENT);
   const { page } = app;
-  await expect(page.locator(".sidebar")).toBeVisible();
+  await expect(page.locator(".sidebar-root")).toBeVisible();
   await page.keyboard.press("F4");
-  await expect(page.locator(".sidebar")).toBeHidden();
+  await expect(page.locator(".sidebar-root")).toBeHidden();
   // Com a gaveta aberta em janela estreita, a barra lateral também cede o lugar.
   await page.keyboard.press("F4");
   await page.setViewportSize({ width: 900, height: 700 });
   await page.keyboard.press("Control+Shift+A");
   await expect(page.locator(".drawer")).toBeVisible();
-  await expect(page.locator(".sidebar")).toBeHidden();
+  await expect(page.locator(".sidebar-root")).toBeHidden();
 });
 
 for (const width of [1360, 1000, 720]) {

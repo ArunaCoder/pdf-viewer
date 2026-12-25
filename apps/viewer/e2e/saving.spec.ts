@@ -105,6 +105,8 @@ test("salvar cópia leva o preenchimento; sem nada preenchido, copia o arquivo c
   await app.page.keyboard.press("Control+s");
   await expect(app.page.getByText("Cópia salva em C:\\Documentos\\copia.pdf")).toBeVisible();
   expect(await app.calls("save_document_copy")).toHaveLength(1);
+  await app.page.getByRole("button", { name: "Mostrar na pasta" }).click();
+  await expect.poll(() => app.calls("show_saved")).toMatchObject([{ args: { place: 1 } }]);
 
   await field(app, "nome").fill("Ana");
   await app.page.keyboard.press("Control+Shift+S");

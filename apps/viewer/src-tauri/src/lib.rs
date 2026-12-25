@@ -20,6 +20,7 @@
 
 mod about;
 mod assembly;
+mod attachment_report;
 mod bookmarks;
 mod changed_files;
 mod closed_tabs;
@@ -41,6 +42,7 @@ mod opened_copies;
 mod placement;
 mod reading;
 mod recent;
+mod saved_places;
 mod saving;
 mod search_budget;
 mod session;

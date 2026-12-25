@@ -34,7 +34,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--gradient-brand);
   color: var(--text-on-accent);
   box-shadow: var(--glow);
@@ -142,7 +142,7 @@
   max-width: 220px;
   height: 100%;
   padding: 0 12px;
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   color: var(--text-3);
   cursor: pointer;
   transition:
@@ -173,9 +173,9 @@
   position: absolute;
   inset: 0 10px auto;
   height: 2px;
-  border-radius: 0 0 2px 2px;
+  border-radius: 0 0 var(--radius-2xs) var(--radius-2xs);
   background: var(--gradient-brand);
-  box-shadow: 0 0 12px rgb(217 70 239 / 0.8);
+  box-shadow: var(--glow-spot);
 }
 
 .tab-icon {
@@ -232,9 +232,9 @@
   flex: none;
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   background: var(--fuchsia-400);
-  box-shadow: 0 0 8px var(--fuchsia-500);
+  box-shadow: var(--glow-spot);
 }
 
 .tab-close {

@@ -235,3 +235,27 @@ test("com movimento reduzido, o que abre e fecha chega ao lugar de uma vez", asy
   await expect(page.locator(".shell")).toHaveClass(/presenting/);
   expect(await page.evaluate(() => (window as unknown as { moves: string[] }).moves)).toEqual([]);
 });
+
+test("o selo do tipo do anexo se lê, sem cobrir o nome nem a caixa de marcar", async ({ app }) => {
+  const names = ["ata.pdf", "aula.pptx", "banco.sqlite", "sem-tipo"];
+  const attachments = names.map((name, index) =>
+    attachment({ id: index + 1, name, kind: name === "ata.pdf" ? "pdf" : "other" }),
+  );
+  const file = { name: "contrato.pdf", bytes: textPdf("Contrato", 1) };
+  await app.launch({ documents: [{ ...file, listing: listing({ attachments }) }] });
+  await app.page.keyboard.press("Control+Shift+a");
+  const seals = app.workspace.locator(".attachment-ext");
+  await expect(seals).toHaveCount(names.length);
+  await expect(seals.first()).toHaveCSS("font-size", "11px");
+  const covered = await seals.evaluateAll((nodes) =>
+    nodes.map((seal) => {
+      const { left, right, bottom } = seal.getBoundingClientRect();
+      const row = seal.closest(".attachment");
+      const box = (selector: string) => row?.querySelector(selector)?.getBoundingClientRect();
+      const [check, text] = [box(".attachment-check input"), box(".attachment-text")];
+      const low = row?.getBoundingClientRect().bottom ?? 0;
+      return left < (check?.right ?? 0) || right > (text?.left ?? 0) || bottom > low;
+    }),
+  );
+  expect(covered).toEqual(names.map(() => false));
+});

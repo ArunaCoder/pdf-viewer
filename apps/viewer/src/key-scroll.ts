@@ -39,6 +39,17 @@ export function followKeyScroll(container: HTMLElement, by: Point): void {
   roll = { container, from: at, to, height: container.scrollHeight, slack, pending: true };
 }
 
+/** Rola `container` em `by` pixels como o navegador faria, pela tecla que não chegou a ele. */
+export function scrollByKey(container: HTMLElement, by: Point): void {
+  followKeyScroll(container, by);
+  if (roll) animate(container, roll.to);
+}
+
+function animate(container: HTMLElement, { x, y }: Point): void {
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  container.scrollTo({ left: x, top: y, behavior: still ? "instant" : "smooth" });
+}
+
 function watch(container: HTMLElement): void {
   if (watched.has(container)) return;
   if (!watched.has(document.documentElement)) {
@@ -71,8 +82,7 @@ function settle(container: HTMLElement): void {
     return;
   }
   roll.pending = false;
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  container.scrollTo({ left: to.x, top: to.y, behavior: still ? "instant" : "smooth" });
+  animate(container, to);
 }
 
 /** Se `container` ainda está entre a saída e o destino: um salto ou o zoom o tiram do caminho. */

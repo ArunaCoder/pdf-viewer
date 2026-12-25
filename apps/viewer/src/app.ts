@@ -8,7 +8,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { showAbout } from "./about-dialog";
 import { mountAnnouncer } from "./announcer";
 import { appearanceEntries } from "./appearance-menu";
-import { BLOCKED_KEYS, type CommandsOf, commandOf, isCommandOf } from "./commands";
+import { BLOCKED_KEYS, type CommandId, type CommandsOf, commandOf, isCommandOf } from "./commands";
 import { installContextMenu } from "./context-menu";
 import { limitCopyTo } from "./copy";
 import { DocumentView } from "./document-view";
@@ -50,6 +50,7 @@ import { receiveSettings } from "./settings";
 import { showSettings } from "./settings-dialog";
 import { comboOf } from "./shortcuts";
 import { showShortcuts } from "./shortcuts-dialog";
+import { SpaceHand } from "./space-hand";
 import { SplitScreen } from "./split-screen";
 import { type TabActions, type TabSet, tabEntries, tabListEntries } from "./tab-menus";
 import { cycleIndex, indexAfterClose, insertionIndex, moveItem, restoredOrder } from "./tab-order";
@@ -170,6 +171,11 @@ export class App {
     views: () => this.views,
     active: () => this.active,
     turned: () => this.split.render(),
+  });
+
+  /** O espaço: o toque desce uma tela, e a tecla segurada arrasta a página. */
+  private readonly space = new SpaceHand<DocumentView>((view) => {
+    if (view === this.active) scroll(view, "pageDown", { released: true });
   });
 
   constructor(private readonly mount: HTMLElement) {
@@ -393,7 +399,7 @@ export class App {
   /** A aba do documento `info`, escondida e ainda fora da faixa. */
   private create(info: DocumentInfo): DocumentView {
     const view = new DocumentView(info, {
-      openDocument: (opened, found) => this.add(opened, true, { found }),
+      openDocument: (opened, found, front) => this.add(opened, front, { found }),
       changed: (changed) => this.changed(changed),
       close: (closing) => void this.close(closing),
       activate: (chosen) => this.activate(chosen),
@@ -694,6 +700,7 @@ export class App {
       fitWidth: (view) => view.setScale("page-width"),
       rotateRight: (view) => view.rotate(90),
       rotateLeft: (view) => view.rotate(-90),
+      nightMode: (view) => view.setNightMode(!view.state.nightMode),
       split: () => this.split.toggle(),
       scrollTogether: () => this.split.toggleLink(),
       sidebar: (view) => view.setSidebar(!view.state.sidebarShown),
@@ -733,12 +740,12 @@ export class App {
     const combo = comboOf(event);
     if (event.key === "Tab" || event.key === "F6") markNavigation("keyboard");
     if (this.screen.takesKey(event, combo)) return;
-    const id = commandOf(combo);
+    const id = commandAt(event.target, combo);
     if (id === undefined) {
       const undone = combo === "escape" && this.escape(event);
       if (undone || BLOCKED_KEYS.has(combo)) event.preventDefault();
     } else if (isCommandOf(id, "reading")) {
-      if (!this.isTaken(event, combo) && this.read(id)) event.preventDefault();
+      if (!this.isTaken(event, combo) && this.read(id, combo)) event.preventDefault();
     } else {
       // Mesmo quando não há o que fazer, a tecla não chega ao navegador: ele imprimiria,
       // buscaria ou ampliaria a interface do app no lugar do documento.
@@ -782,9 +789,13 @@ export class App {
   }
 
   /** Executa o comando de leitura; `false` quando a tecla fica para o navegador. */
-  private read(id: CommandsOf<"reading">): boolean {
+  private read(id: CommandsOf<"reading">, combo: string): boolean {
     // Sem documento lido, o Ctrl+A do navegador selecionaria os textos da interface.
     if (!this.active?.state.loaded) return id === "selectAll";
+    if (combo === "space") {
+      this.space.press(this.active);
+      return true;
+    }
     return this.readingCommands[id](this.active) !== false;
   }
 
@@ -819,9 +830,18 @@ export class App {
   }
 }
 
-function scroll(view: DocumentView, gesture: ScrollGesture): boolean {
+/** O comando da tecla; num campo, a letra e o sinal são texto. */
+function commandAt(target: EventTarget | null, combo: string): CommandId | undefined {
+  return combo.length === 1 && isTypingTarget(target) ? undefined : commandOf(combo);
+}
+
+function scroll(
+  view: DocumentView,
+  gesture: ScrollGesture,
+  options: { released?: boolean } = {},
+): boolean {
   const { HORIZONTAL, PAGE } = viewerLib.ScrollMode;
-  return scrollDocument(view, gesture, { horizontal: HORIZONTAL, page: PAGE });
+  return scrollDocument(view, gesture, { horizontal: HORIZONTAL, page: PAGE }, options);
 }
 
 function markNavigation(by: "keyboard" | "pointer"): void {

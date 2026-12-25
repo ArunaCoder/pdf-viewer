@@ -3,7 +3,7 @@
 // de rolagem.
 
 import type { ScrollPane } from "./linked-scroll";
-import { offsetOf, placeAt, type Sheets } from "./page-place";
+import { offsetOf, placeAt, type Sheets, startOf } from "./page-place";
 import { type PDFViewer, viewerLib } from "./pdfjs";
 
 /** Quanto falta, em páginas, para a seguinte já contar: o pdf.js para um fio antes dela. */
@@ -26,6 +26,32 @@ export class ScrollPlace implements ScrollPane {
   moveTo(place: number): void {
     if (this.viewer.scrollMode === viewerLib.ScrollMode.PAGE) this.turnTo(place);
     else this.offset = offsetOf(this.sheets, place);
+  }
+
+  /** Mostra o começo do documento, com a folga antes da primeira página. O pdf.js, que não a
+   * conhece, leva a página ao alto da área. */
+  toStart(): void {
+    this.offset = this.start;
+    // Em fila horizontal, a folga também é a de cima.
+    if (this.sideways) this.container.scrollTop = 0;
+  }
+
+  /** Faz `change`, que muda o zoom ou o tamanho da área; quem estava no começo continua nele. */
+  keepStart(change: () => void): void {
+    const atStart = this.atStart;
+    change();
+    if (atStart) this.toStart();
+  }
+
+  private get atStart(): boolean {
+    const { viewer } = this;
+    if (viewer.scrollMode === viewerLib.ScrollMode.PAGE && this.shownPages.first > 0) return false;
+    return this.offset <= this.start + 1;
+  }
+
+  private get start(): number {
+    const { clientHeight, clientWidth } = this.container;
+    return startOf(this.sheets, this.sideways ? clientWidth : clientHeight);
   }
 
   /** De uma página por vez: a página de `place` e, se ela não cabe inteira, a altura nela. */
