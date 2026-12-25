@@ -145,6 +145,27 @@ fn a_signature_says_who_when_and_why_and_covers_the_whole_file() -> TestResult {
 }
 
 /// Quase todo gerador grava o campo e a anotação que o desenha na página num objeto só.
+/// O nome da faixa pode ter letras trocadas pelo código delas, e continua sendo o mesmo nome.
+#[test]
+fn a_range_named_with_codes_is_still_a_signature() -> TestResult {
+    let whole = String::from_utf8(signed_once()?.bytes)?;
+    for (name, count) in [
+        ("/Byte#52ange", 1),
+        ("/#42yteRange", 1),
+        ("/ByteRang#65", 1),
+        ("/#42#79#74#65#52#61#6e#67#65", 1),
+        ("/ByteRange#73", 0),
+        ("/Byte#53ange", 0),
+        ("/Byte#5", 0),
+    ] {
+        // As posições do arquivo mudam com o tamanho do nome, e aqui só importa que ele se ache.
+        let bytes = whole.replace("/ByteRange", name).into_bytes();
+        let signatures = signatures::read(&bytes, None)?;
+        assert_eq!(signatures.found.len(), count, "{name}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_field_that_is_its_own_annotation_is_read() -> TestResult {
     let mut pdf = Revisions::new();

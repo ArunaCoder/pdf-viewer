@@ -258,23 +258,7 @@ impl<'a> Parser<'a> {
         let raw = self.rest().get(..length).unwrap_or_default();
         self.at += length;
         self.take_room(length)?;
-        if !raw.contains(&b'#') {
-            return Ok(raw.to_vec());
-        }
-        let mut name = Vec::with_capacity(length);
-        let mut rest = raw;
-        while let Some((&byte, after)) = rest.split_first() {
-            let escaped = match (byte, after) {
-                (b'#', [high, low, after @ ..]) => {
-                    hex_digit(*high).zip(hex_digit(*low)).map(|(h, l)| (h * 16 + l, after))
-                }
-                _ => None,
-            };
-            let (byte, after) = escaped.unwrap_or((byte, after));
-            name.push(byte);
-            rest = after;
-        }
-        Ok(name)
+        Ok(decode_name(raw))
     }
 
     fn literal_string(&mut self) -> Parsed<Vec<u8>> {
@@ -442,6 +426,22 @@ impl<'a> Parser<'a> {
         }
         found
     }
+}
+
+/// O nome escrito em `raw`, sem a barra: `#42` é a letra de código 42 (PDF 32000-1 §7.3.5).
+pub fn decode_name(raw: &[u8]) -> Vec<u8> {
+    let mut name = Vec::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some((&byte, after)) = rest.split_first() {
+        let escaped = match (byte, after) {
+            (b'#', [high, low, after @ ..]) => hex_digit(*high).zip(hex_digit(*low)).map(|(h, l)| (h * 16 + l, after)),
+            _ => None,
+        };
+        let (byte, after) = escaped.unwrap_or((byte, after));
+        name.push(byte);
+        rest = after;
+    }
+    name
 }
 
 fn hex_digit(byte: u8) -> Option<u8> {
