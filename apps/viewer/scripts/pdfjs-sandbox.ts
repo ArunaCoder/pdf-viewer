@@ -9,6 +9,82 @@ interface Fix {
   to: string;
 }
 
+/// As listas de opções. As opções são as do arquivo, que a pessoa vê: o código que as troca é
+/// contado como erro, e a lista fica com as que tem, para a conta ser com o que está na tela. O
+/// valor que não é opção também se conta, em vez de sumir; ele vale na lista em que se escreve, e
+/// no que já veio no arquivo. No pdf.js, o vazio não desfazia a escolha, e escolher pela posição
+/// deixava a lista sem valor nenhum.
+const LISTS = `Object.defineProperties(Field.prototype, Object.getOwnPropertyDescriptors({
+  clearItems() {
+    this._setItems([]);
+  },
+  deleteItemAt() {
+    this._setItems(this._list().slice(1));
+  },
+  insertItemAt(name) {
+    const items = this._list();
+    if (name && !items.some(({ displayValue }) => displayValue === name)) {
+      this._setItems([...items, { displayValue: name, exportValue: name }]);
+    }
+  },
+  setItems(items) {
+    const text = value => value?.toString() || "";
+    this._setItems(Array.from(items, item => {
+      const [displayValue, exportValue] = Array.isArray(item) ? item : [item, item];
+      return { displayValue: text(displayValue), exportValue: text(exportValue) };
+    }));
+  },
+  get currentValueIndices() {
+    return this._isChoice ? this._currentValueIndices : 0;
+  },
+  set currentValueIndices(indices) {
+    if (!this._isChoice) {
+      return;
+    }
+    const asked = (Array.isArray(indices) ? indices : [indices]).filter(i => i !== -1);
+    if (!asked.every(i => Number.isInteger(i) && this._items[i])) {
+      this._refuse();
+      return;
+    }
+    this.value = asked.map(i => this._items[i].exportValue);
+    this._send({ id: this._id, siblings: this._siblings, value: this._value });
+  },
+  _list() {
+    if (!this._isChoice) {
+      throw new Error("Not a choice widget");
+    }
+    return this._items;
+  },
+  _setItems(items) {
+    const same = (one, other) => one.displayValue === other?.displayValue && one.exportValue === other.exportValue;
+    const now = this._list();
+    if (items.length !== now.length || !now.every((item, i) => same(item, items[i]))) {
+      this._refuse();
+    }
+  },
+  _setChoiceValue(value) {
+    const options = this._items.map(({ exportValue }) => exportValue);
+    const asked = (Array.isArray(value) ? value : [value])
+      .map(one => String(one ?? ""))
+      .filter(one => one !== "" || options.includes(one));
+    const known = asked.every(one => options.includes(one));
+    const fits = this.multipleSelection ? known : asked.length < 2 && (known || this._acceptsText);
+    const comesFromFile = this._value === null;
+    if (!fits && !comesFromFile) {
+      this._refuse();
+    } else if (this.multipleSelection) {
+      this._value = options.filter(option => asked.includes(option));
+      this._currentValueIndices = options.flatMap((option, i) => asked.includes(option) ? [i] : []);
+    } else {
+      this._value = asked[0] ?? "";
+      this._currentValueIndices = options.indexOf(this._value);
+    }
+  },
+  _refuse() {
+    this._send({ command: "error", value: "the list stays as it is" });
+  }
+}));`;
+
 /// Um total errado é pior que nenhum: o que o pdf.js lê, soma ou mostra errado, e a correção.
 const FIXES: Fix[] = [
   // Só é número o que está escrito como o do PDF: espaço e `0x10` também viravam um. O que a
@@ -129,6 +205,16 @@ const FIXES: Fix[] = [
   }
 }
 class ProxyHandler {`,
+  },
+  {
+    from: "class RadioButtonField extends Field {",
+    to: `${LISTS}
+class RadioButtonField extends Field {`,
+  },
+  {
+    from: "this._items = data.items || [];",
+    to: `this._items = data.items || [];
+    this._acceptsText = data.acceptsText === true;`,
   },
   {
     from: `["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]`,

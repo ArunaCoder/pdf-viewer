@@ -1,27 +1,15 @@
 import type { Signature } from "../src/ipc";
 import { expect, test, type ViewerApp } from "./app";
-import { guide, input, line, money, savedFields } from "./calculated-form";
+import { guide, input, line, money, notice, savedFields, sent, type } from "./calculated-form";
 import { buildPdf, type FieldScripts, type FormField } from "./pdf";
 import { goToPage, pageAt } from "./view";
 
 const open = (app: ViewerApp, bytes = guide()) =>
   app.launch({ documents: [{ name: "guia.pdf", bytes }] });
-const notice = (app: ViewerApp) =>
-  app.workspace.getByRole("region", { name: "Cálculos do formulário" });
 const toast = (app: ViewerApp, text: string) => app.page.locator(".toast", { hasText: text });
 /** Quantos documentos têm o motor dos cálculos ligado. */
 const engines = (app: ViewerApp): number =>
   app.page.workers().filter((worker) => worker.url().includes("form-engine")).length;
-
-async function type(app: ViewerApp, name: string, text: string): Promise<void> {
-  await input(app, name).fill(text);
-  await input(app, name).press("Tab");
-}
-
-async function sent(app: ViewerApp, command: string, count = 1): Promise<Buffer> {
-  await expect.poll(async () => (await app.calls(command)).length).toBe(count);
-  return Buffer.from((await app.calls(command)).at(-1)?.body ?? "", "base64");
-}
 
 test("os totais se refazem na ordem do documento, com número brasileiro, e vão no arquivo salvo", async ({
   app,

@@ -46,7 +46,7 @@ export interface FieldUpdate {
 
 export interface EngineResult {
   updates: FieldUpdate[];
-  /** Algum código do documento terminou em erro. */
+  /** Algum código do documento terminou em erro, ou pediu a uma lista o que ela não aceita. */
   failed: boolean;
 }
 
@@ -122,8 +122,13 @@ export class FormEngineCore {
   }
 
   private run(sandbox: Sandbox, { sync, events }: EngineStep): EngineResult {
-    if (sync.length > 0) this.dispatch(sandbox, [{ id: "doc", name: SYNC, value: sync }]);
-    return this.dispatch(sandbox, events.length > 0 ? events : [{ id: "doc", name: CALCULATE }]);
+    const synced =
+      sync.length === 0 || !this.dispatch(sandbox, [{ id: "doc", name: SYNC, value: sync }]).failed;
+    const { updates, failed } = this.dispatch(
+      sandbox,
+      events.length > 0 ? events : [{ id: "doc", name: CALCULATE }],
+    );
+    return { updates, failed: failed || !synced };
   }
 
   private dispatch(sandbox: Sandbox, events: object[]): EngineResult {
