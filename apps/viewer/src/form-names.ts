@@ -10,8 +10,13 @@ type FieldObjects = Awaited<ReturnType<PDFDocumentProxy["getFieldObjects"]>>;
 
 interface FieldObject {
   id?: string;
-  /** No botão de um grupo, a opção que ele é. */
   exportValues?: string | null;
+}
+
+interface Known {
+  name: string;
+  /** No botão de um grupo, a opção que ele é. */
+  option: string | null;
 }
 
 export function nameFormFields(bus: EventBus, read: () => Promise<FieldObjects>): void {
@@ -23,29 +28,31 @@ export function nameFormFields(bus: EventBus, read: () => Promise<FieldObjects>)
 
 async function nameAll(fields: HTMLElement[], read: () => Promise<FieldObjects>): Promise<void> {
   // Sem essa leitura, falta só a opção dos grupos e o nome dos botões.
-  const objects = await read().catch(() => null);
+  const known = byId(await read().catch(() => null));
   for (const field of fields) {
     if (field.hasAttribute("aria-label")) continue;
-    const name = field.closest("section")?.title || ownName(field, objects);
+    const name = field.closest("section")?.title || ownName(field, known);
     if (name !== "") field.setAttribute("aria-label", name);
   }
 }
 
 /** O nome que o arquivo usa para o campo; na opção de um grupo, com a opção que ela é. */
-function ownName(field: HTMLElement, objects: FieldObjects): string {
-  const id = field.closest("section")?.dataset.annotationId;
-  const [fullName, own] = find(objects, id);
-  const name = lastPart(field.getAttribute("name") ?? fullName);
-  const choice = field.getAttribute("type") === "radio" ? own.exportValues : null;
+function ownName(field: HTMLElement, known: Map<string | undefined, Known>): string {
+  const own = known.get(field.closest("section")?.dataset.annotationId);
+  const name = lastPart(field.getAttribute("name") ?? own?.name ?? "");
+  const choice = field.getAttribute("type") === "radio" ? own?.option : null;
   return name !== "" && choice ? `${name}: ${choice}` : name;
 }
 
-function find(objects: FieldObjects, id: string | undefined): [name: string, FieldObject] {
+/** Uma passada só pelos campos do documento, que podem ser muitos. */
+function byId(objects: FieldObjects): Map<string | undefined, Known> {
+  const known = new Map<string | undefined, Known>();
   for (const [name, widgets] of objects ?? []) {
-    const own = (widgets as FieldObject[]).find((widget) => widget.id === id);
-    if (own) return [name, own];
+    for (const widget of widgets as FieldObject[]) {
+      known.set(widget.id, { name, option: widget.exportValues ?? null });
+    }
   }
-  return ["", {}];
+  return known;
 }
 
 /** `formulario[0].pagina1[0].nome[0]` é o campo `nome`. */
