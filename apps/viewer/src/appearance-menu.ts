@@ -3,7 +3,7 @@
 import type { DocumentView } from "./document-view";
 import { changeSettings, type Settings, settings } from "./settings";
 import { THEME_NAMES } from "./theme";
-import type { MenuEntry } from "./ui";
+import { commandEntry, type MenuEntry } from "./ui";
 
 type ThemeChoice = Settings["appearance"]["theme"];
 
@@ -21,13 +21,12 @@ export function appearanceEntries(
     })),
     { separator: true },
     { heading: "Página" },
-    {
-      label: "Leitura noturna",
+    commandEntry("nightMode", {
       icon: "moon",
       kind: "toggle",
       disabled: !view?.state.loaded,
       checked: view?.state.nightMode === true,
       run: () => view?.setNightMode(!view.state.nightMode),
-    },
+    }),
   ];
 }

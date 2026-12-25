@@ -1,4 +1,4 @@
-//! Gera um PDF de amostra para conferir o visualizador à mão: páginas com texto, sumário e
+//! Gera um PDF de amostra para conferir o Violeta à mão: páginas com texto, sumário e
 //! anexos dos três caminhos — árvore de nomes, arquivos associados (`/AF`) e anotação de
 //! clipe na página —, de todos os tipos que o painel trata (PDF, imagem, texto, página da web,
 //! executável).
@@ -157,14 +157,14 @@ fn attach_all(doc: &mut Document) -> Result<(), Box<dyn Error>> {
         },
         File {
             name: "pagina.html",
-            description: "Página da web — o visualizador pergunta antes de abrir",
+            description: "Página da web — o Violeta pergunta antes de abrir",
             mime: "text/html",
             content: b"<!doctype html><title>Amostra</title><p>Uma pagina de amostra.",
             relationship: None,
         },
         File {
             name: "atualizador.exe",
-            description: "Programa anexado — o visualizador não o executa",
+            description: "Programa anexado — o Violeta não o executa",
             mime: "application/octet-stream",
             content: b"MZ\x90\x00 fake",
             relationship: None,

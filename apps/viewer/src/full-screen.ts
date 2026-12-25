@@ -166,7 +166,8 @@ export class FullScreen {
       this.presented.setDrawer(false);
       return true;
     }
-    const ofWindow = command !== undefined && !isCommandOf(command, "reading");
+    // O sinal que se digita, mesmo sendo de um comando da janela, é antes do campo.
+    const ofWindow = command !== undefined && !isCommandOf(command, "reading") && combo.length > 1;
     if (!ofWindow && combo !== "escape" && ownsKey(event.target as Element, combo)) return true;
     const action = presentationAction(combo);
     if (action || command || BLOCKED_KEYS.has(combo)) event.preventDefault();

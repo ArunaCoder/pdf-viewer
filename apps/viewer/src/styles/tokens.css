@@ -22,6 +22,7 @@
   --text-hero: clamp(40px, 6vw, 76px);
 
   /* ── Forma ──────────────────────────────────────────────────────────────── */
+  --radius-2xs: 3px;
   --radius-xs: 6px;
   --radius-sm: 9px;
   --radius-md: 12px;
@@ -52,6 +53,11 @@
   --dur-fast: 120ms;
   --dur-med: 200ms;
   --dur-slow: 360ms;
+  /* A espera antes de um movimento, para quem só passou por ali não o ver. */
+  --dur-linger: 400ms;
+  --dur-spin: 0.8s;
+  --dur-pulse: 2.4s;
+  --dur-float: 6s;
 
   /* ── Acento: a família violeta, igual nos dois temas ────────────────────── */
   --violet-300: #c4b5fd;
@@ -67,6 +73,39 @@
   --gradient-brand: linear-gradient(135deg, #6d28d9 0%, #9333ea 52%, #c026d3 100%);
   --gradient-brand-soft: linear-gradient(135deg, rgb(124 58 237 / 0.22), rgb(217 70 239 / 0.14));
   --badge: #a21caf;
+
+  /* ── Contornos: o da caixa sob o ponteiro, o do que está ligado e os dos avisos ────────── */
+  --accent-line: rgb(167 139 250 / 0.4);
+  --accent-line-soft: rgb(167 139 250 / 0.25);
+  --danger-line: color-mix(in srgb, var(--danger) 40%, transparent);
+  --warning-line: color-mix(in srgb, var(--warning) 40%, transparent);
+  --ring: 0 0 0 1px var(--accent-ring);
+  --ring-danger: 0 0 0 1px var(--danger);
+
+  /* ── Luz: o violeta que sobra em volta do que está em evidência, igual nos dois temas ───── */
+  --glow-hover: 0 0 0 1px rgb(217 70 239 / 0.55), 0 14px 40px -10px rgb(217 70 239 / 0.75);
+  --glow-spot: 0 0 10px rgb(217 70 239 / 0.85);
+  --glow-current: 0 0 0 2px var(--purple-500), 0 8px 28px -6px rgb(168 85 247 / 0.65);
+  --glow-modal: 0 0 120px -40px rgb(168 85 247 / 0.6);
+  --glow-drop: 0 0 80px -10px rgb(168 85 247 / 0.7);
+  --glow-hero: 0 30px 80px -20px rgb(168 85 247 / 0.85), 0 0 120px -20px rgb(217 70 239 / 0.6);
+  --glow-pulse: 0 0 0 6px rgb(217 70 239 / 0.25);
+  --edge-light: 0 0 0 1px rgb(255 255 255 / 0.12) inset;
+  --shadow-drawer: -24px 0 60px -30px rgb(0 0 0 / 0.6);
+
+  /* ── Seleção de texto: na interface e sobre o papel ─────────────────────── */
+  --selection: rgb(168 85 247 / 0.35);
+  --selection-paper: rgb(124 58 237 / 0.35);
+
+  /* ── O que fica por trás: o véu sobre a janela, o xadrez da transparência ── */
+  --veil: rgb(8 5 15 / 0.6);
+  --checker: #1a1326;
+  --light-wash: rgb(255 255 255 / 0.05);
+
+  /* ── O fundo do ícone de cada tipo de anexo ─────────────────────────────── */
+  --kind-pdf-soft: linear-gradient(160deg, rgb(244 63 94 / 0.22), rgb(217 70 239 / 0.16));
+  --kind-image-soft: linear-gradient(160deg, rgb(56 189 248 / 0.2), rgb(139 92 246 / 0.18));
+  --kind-text-soft: linear-gradient(160deg, rgb(52 211 153 / 0.2), rgb(139 92 246 / 0.16));
 
   /* ── Papel: a folha da prévia de documento, clara nos dois temas, como a página do PDF ── */
   --paper: #ffffff;
@@ -112,7 +151,6 @@
   --text-on-accent: #ffffff;
 
   --accent: var(--violet-500);
-  --accent-strong: var(--violet-600);
   --accent-text: var(--violet-300);
   --accent-soft: rgb(139 92 246 / 0.16);
   /* O anel de foco é opaco: é ele que diz onde o teclado está, sobre qualquer superfície. */
@@ -168,7 +206,6 @@
   --text-on-accent: #ffffff;
 
   --accent: var(--violet-600);
-  --accent-strong: var(--violet-700);
   --accent-text: var(--violet-700);
   --accent-soft: rgb(124 58 237 / 0.1);
   --accent-ring: #7c3aed;
@@ -206,5 +243,7 @@
     --dur-fast: 0ms;
     --dur-med: 0ms;
     --dur-slow: 0ms;
+    /* O giro diz que há trabalho em andamento; devagar, continua dizendo. */
+    --dur-spin: 2.4s;
   }
 }

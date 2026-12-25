@@ -75,6 +75,12 @@ describe("comboOf", () => {
     expect(comboOf(key(" "))).toBe("space");
     expect(comboOf(key("o", { metaKey: true }))).toBe("ctrl+o");
   });
+
+  it("o ponto de interrogação vale pelo sinal, com Shift ou com AltGr", () => {
+    expect(comboOf(key("?", { shiftKey: true }))).toBe("?");
+    expect(comboOf(key("?", { ctrlKey: true, altKey: true }))).toBe("?");
+    expect(comboOf(key("?", { ctrlKey: true, shiftKey: true }))).toBe("ctrl+shift+?");
+  });
 });
 
 describe("erros do IPC", () => {

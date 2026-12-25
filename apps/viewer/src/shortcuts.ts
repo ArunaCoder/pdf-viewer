@@ -9,8 +9,13 @@ export interface KeyLike {
   altKey: boolean;
 }
 
-/** A combinação da tecla: modificadores em ordem fixa, tecla em minúsculas. */
+/**
+ * A combinação da tecla: modificadores em ordem fixa, tecla em minúsculas. O `?` vale pelo sinal, e
+ * não pelas teclas que o escrevem: conforme o teclado, ele sai com Shift ou com AltGr, que é
+ * Ctrl e Alt juntos.
+ */
 export function comboOf(event: KeyLike): string {
+  if (event.key === "?" && event.ctrlKey === event.altKey && !event.metaKey) return "?";
   const parts: string[] = [];
   if (event.ctrlKey || event.metaKey) parts.push("ctrl");
   if (event.altKey) parts.push("alt");

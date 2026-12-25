@@ -1,7 +1,9 @@
 import type { Locator } from "@playwright/test";
 
+import { selectBetween } from "./annotating";
 import { expect, test, type ViewerApp } from "./app";
 import { buildPdf, type PdfSpec, textPdf } from "./pdf";
+import { goToPage } from "./view";
 
 declare global {
   interface Window {
@@ -55,6 +57,7 @@ test("sobre a seleção: copiar e buscar o trecho", async ({ app }) => {
   await rightClick(line, { x: 10, y: 8 });
   await expect(items(app)).toHaveText([
     "Copiar",
+    "Copiar com referência",
     "Buscar no documento",
     "Amarelo",
     "Verde",
@@ -70,6 +73,50 @@ test("sobre a seleção: copiar e buscar o trecho", async ({ app }) => {
   await choose(app, "Buscar no documento");
   await expect(app.page.getByRole("searchbox")).toHaveValue("limite");
   await expect(app.page.locator(".search-count")).toHaveText("1 de 2");
+});
+
+test.describe("copiar com referência", () => {
+  const pages = [
+    { lines: ["Capa"] },
+    { lines: ["O limite de crédito", "vale por um ano."] },
+    { lines: ["E pode ser revisto."] },
+  ];
+
+  /** Copia o que está selecionado, com o ponteiro sobre `line`. */
+  async function quote(app: ViewerApp, line: string): Promise<string> {
+    await rightClick(app.workspace.getByText(line, { exact: true }), { x: 10, y: 8 });
+    await choose(app, "Copiar com referência");
+    await expect(app.page.getByText("Trecho copiado com a referência.")).toBeVisible();
+    return app.clipboard();
+  }
+
+  test("leva o trecho, o arquivo e a página, numa linha só", async ({ app }) => {
+    await open(app, { pages });
+    await goToPage(app, 2);
+    await selectBetween(app, "O limite de crédito", "vale por um ano.");
+    expect(await quote(app, "O limite de crédito")).toBe(
+      '"O limite de crédito vale por um ano." (parecer.pdf, p. 2)',
+    );
+  });
+
+  test("usa o rótulo que o documento dá às páginas, e diz as duas de um trecho partido", async ({
+    app,
+  }) => {
+    await open(app, { pages, pageLabels: "<< /Nums [0 << /S /r >> 1 << /S /D /St 12 >>] >>" });
+    await goToPage(app, "12");
+    await selectBetween(app, "vale por um ano.", "E pode ser revisto.");
+    expect(await quote(app, "vale por um ano.")).toBe(
+      '"vale por um ano. E pode ser revisto." (parecer.pdf, p. 12-13)',
+    );
+  });
+
+  test("com o documento inteiro selecionado, não há trecho a citar", async ({ app }) => {
+    await open(app, { pages });
+    await app.page.keyboard.press("Control+a");
+    await rightClick(app.workspace.getByText("Capa", { exact: true }), { x: 10, y: 8 });
+    await expect(items(app).first()).toHaveText("Copiar");
+    await expect(items(app).filter({ hasText: "referência" })).toHaveCount(0);
+  });
 });
 
 test("sobre um link: abrir pelo Rust, copiar o endereço ou ir ao destino", async ({ app }) => {

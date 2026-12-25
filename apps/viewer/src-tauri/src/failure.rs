@@ -73,7 +73,7 @@ fn message(failure: Failure, log_dir: Option<&Path>) -> String {
         }
         Failure::Startup => {
             "O Violeta PDF não conseguiu iniciar.\n\n\
-             Reinicie o computador e tente de novo. Se continuar, reinstale o programa: seus \
+             Reinicie o computador e tente de novo. Se continuar, reinstale o Violeta: seus \
              arquivos não são afetados."
         }
         Failure::Crash => {
@@ -103,7 +103,7 @@ mod tests {
         let failure = of_startup(&tauri::Error::WindowLabelAlreadyExists("main".to_owned()));
         assert_eq!(failure, Failure::Startup);
         let text = message(failure, Some(Path::new("C:\\logs")));
-        assert!(text.contains("reinstale"));
+        assert!(text.contains("reinstale o Violeta"));
         assert!(text.ends_with("C:\\logs"));
     }
 

@@ -182,12 +182,12 @@ test("cada lado tem a barra lateral dele, com as páginas dele", async ({ app })
   await app.launch({ documents });
   await divide(app);
   await app.page.keyboard.press("F4");
-  await expect(side(app, "parecer.pdf").locator(".sidebar")).toBeVisible();
-  await expect(side(app, "minuta.pdf").locator(".sidebar")).toBeHidden();
+  await expect(side(app, "parecer.pdf").locator(".sidebar-root")).toBeVisible();
+  await expect(side(app, "minuta.pdf").locator(".sidebar-root")).toBeHidden();
   await beside(app).locator(".split-name").click();
   await app.page.keyboard.press("F4");
-  await expect(side(app, "parecer.pdf").locator(".sidebar")).toBeVisible();
-  await expect(side(app, "minuta.pdf").locator(".sidebar")).toBeVisible();
+  await expect(side(app, "parecer.pdf").locator(".sidebar-root")).toBeVisible();
+  await expect(side(app, "minuta.pdf").locator(".sidebar-root")).toBeVisible();
   await side(app, "minuta.pdf").locator(".thumb").nth(2).click();
   await expect(pageField(app)).toHaveValue("3");
   expect((await readingPoint(app, reading(app, "parecer.pdf"))).page).toBe(1);
@@ -218,7 +218,7 @@ test("com a barra lateral aberta, as ferramentas de anotação continuam à mão
   await app.page.keyboard.press("Control+e");
   await pickTool(app, "Texto");
   const tools = await boxOf(bar(app));
-  const panel = await boxOf(app.workspace.locator(".sidebar"));
+  const panel = await boxOf(app.workspace.locator(".sidebar-root"));
   expect(panel.y).toBeGreaterThanOrEqual(tools.y + tools.height);
   expect(panel.height).toBeGreaterThan(500);
 });

@@ -1,7 +1,7 @@
 import type { ViewerApp } from "./app";
 import { expect, test } from "./app";
 import { buildPdf, textPdf } from "./pdf";
-import { pageField, settle } from "./view";
+import { area, goToPage, pageField, settle } from "./view";
 
 const field = (app: ViewerApp) => app.page.getByRole("searchbox", { name: "Buscar no documento" });
 const count = (app: ViewerApp) => app.page.locator(".search-count");
@@ -124,4 +124,79 @@ test("o resultado que chega com a aba oculta aparece quando ela volta", async ({
   await settle(app);
   await app.page.keyboard.press("Alt+ArrowLeft");
   await expect(pageField(app)).toHaveValue("1");
+});
+
+test.describe("sair da busca", () => {
+  const rect = { x: 60, y: 600, width: 200, height: 24 };
+  const links = [{ rect, url: "https://exemplo.com.br" }];
+  const pages = Array.from({ length: 6 }, (_, index) => ({
+    lines: ["Cláusula", index === 3 ? "O foro eleito é o de Olinda." : "Nada consta."],
+    links,
+  }));
+
+  /** O que está selecionado, o texto em foco e a página dele. */
+  const place = (app: ViewerApp) =>
+    app.page.evaluate(() => ({
+      selected: document.getSelection()?.toString() ?? "",
+      focused: document.activeElement?.textContent ?? "",
+      page: document.activeElement?.closest<HTMLElement>(".page")?.dataset.pageNumber,
+    }));
+
+  test("deixa a leitura e o Tab na ocorrência, que fica selecionada", async ({ app }) => {
+    await app.launch({ documents: [{ name: "contrato.pdf", bytes: buildPdf({ pages }) }] });
+    await app.page.keyboard.press("Control+f");
+    await field(app).fill("foro eleito");
+    await field(app).press("Enter");
+    await expect(pageField(app)).toHaveValue("4");
+    await settle(app);
+    const top = await area(app).evaluate(({ scrollTop }) => scrollTop);
+    await field(app).press("Escape");
+    await expect(app.workspace.locator(".highlight")).toHaveCount(0);
+    expect(await place(app)).toEqual({
+      selected: "foro eleito",
+      focused: "O foro eleito é o de Olinda.",
+      page: "4",
+    });
+    expect(await area(app).evaluate(({ scrollTop }) => scrollTop), "a página não rola").toBe(top);
+    await app.page.keyboard.press("Tab");
+    expect(await place(app), "o Tab segue para o link da mesma página").toMatchObject({
+      page: "4",
+    });
+    await expect(app.workspace.locator(".page[data-page-number='4'] a")).toBeFocused();
+  });
+
+  test("a ocorrência que passa de uma linha à outra fica inteira na seleção", async ({ app }) => {
+    const split = [{ lines: ["Fica eleito o foro da", "comarca de", "Olinda para tudo."] }];
+    await app.launch({ documents: [{ name: "a.pdf", bytes: buildPdf({ pages: split }) }] });
+    await field(app).fill("foro da comarca de Olinda");
+    await expect(count(app)).toHaveText("1 de 1");
+    await settle(app);
+    await field(app).press("Escape");
+    const { selected, focused } = await place(app);
+    expect(selected.split(/\s+/).join(" ")).toBe("foro da comarca de Olinda");
+    expect(focused).toBe("Fica eleito o foro da");
+  });
+
+  test("quem já rolou para longe da ocorrência continua onde está", async ({ app }) => {
+    await app.launch({ documents: [{ name: "contrato.pdf", bytes: buildPdf({ pages }) }] });
+    await field(app).fill("foro eleito");
+    await expect(pageField(app)).toHaveValue("4");
+    await settle(app);
+    await goToPage(app, 1);
+    await settle(app);
+    await app.page.keyboard.press("Control+f");
+    await field(app).press("Escape");
+    await expect(area(app)).toBeFocused();
+    expect((await place(app)).selected).toBe("");
+  });
+
+  test("com uma ferramenta de anotar, nada fica selecionado para ela marcar", async ({ app }) => {
+    await app.launch({ documents: [{ name: "contrato.pdf", bytes: buildPdf({ pages }) }] });
+    await app.page.keyboard.press("Control+e");
+    await field(app).fill("Cláusula");
+    await expect(count(app)).toHaveText("1 de 6");
+    await field(app).press("Escape");
+    await expect(area(app)).toBeFocused();
+    expect((await place(app)).selected).toBe("");
+  });
 });

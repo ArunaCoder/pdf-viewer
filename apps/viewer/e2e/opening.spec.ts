@@ -2,8 +2,9 @@
 
 import type { AttachmentListing, ReadingView } from "../src/ipc";
 import { attachment, expect, type LaunchOptions, listing, test, type ViewerApp } from "./app";
-import { textPdf } from "./pdf";
-import { area, pageAt, pageField, settle } from "./view";
+import { buildPdf, textPdf } from "./pdf";
+import { divide, reading } from "./split";
+import { area, chooseZoom, goToPage, pageAt, pageField, settle } from "./view";
 
 const PORTFOLIO = {
   portfolio: true,
@@ -150,3 +151,98 @@ for (const [what, openAction] of [
     await expect(pageField(app)).toHaveValue("1");
   });
 }
+
+test.describe("o começo do documento", () => {
+  /** Quanto se vê da área acima da primeira página, e abaixo dela, quando ela cabe inteira. */
+  const margins = async (app: ViewerApp, within = area(app)) => {
+    await settle(app, within);
+    return within.evaluate((element) => {
+      const sheet = element.querySelector(".page")?.getBoundingClientRect() ?? new DOMRect();
+      const top = element.getBoundingClientRect().top + element.clientTop;
+      return { above: sheet.top - top, below: top + element.clientHeight - sheet.bottom };
+    });
+  };
+  /** A folga de cima inteira: a do documento e a da página, em `viewer.css`. */
+  const GAP = 40;
+
+  test("aparece com a folga de cima, e o Home volta a ela", async ({ app }) => {
+    await app.launch({ documents: [{ name: "a.pdf", bytes: textPdf("A", 6) }] });
+    expect((await margins(app)).above).toBeCloseTo(GAP, 0);
+    await app.page.keyboard.press("n");
+    await expect(pageField(app)).toHaveValue("2");
+    await app.page.keyboard.press("p");
+    expect((await margins(app)).above, "a página anterior é a primeira").toBeCloseTo(GAP, 0);
+    await app.page.keyboard.press("End");
+    await app.page.keyboard.press("Home");
+    await expect(pageField(app)).toHaveValue("1");
+    expect((await margins(app)).above).toBeCloseTo(GAP, 0);
+  });
+
+  test("também lado a lado e no documento de uma página", async ({ app }) => {
+    await app.launch({
+      documents: [
+        { name: "a.pdf", bytes: textPdf("A", 1) },
+        { name: "b.pdf", bytes: textPdf("B", 5) },
+      ],
+      settings: { reading: { spreadMode: "odd" } },
+    });
+    expect((await margins(app)).above).toBeCloseTo(GAP, 0);
+    await app.tab("a.pdf").click();
+    await app.waitForPage();
+    expect((await margins(app)).above, "a que carregou atrás da outra").toBeCloseTo(GAP, 0);
+  });
+
+  test("com a página inteira pedida, ela aparece inteira, no meio da área", async ({ app }) => {
+    const wide = buildPdf({ pages: [{ size: [900, 500] }, { size: [900, 500] }] });
+    await app.launch({
+      documents: [
+        { name: "a.pdf", bytes: textPdf("A", 1) },
+        { name: "b.pdf", bytes: wide },
+      ],
+      settings: { reading: { zoom: "page-fit" } },
+    });
+    await app.tab("a.pdf").click();
+    await app.waitForPage();
+    const { above, below } = await margins(app);
+    expect(above).toBeGreaterThan(0);
+    expect(above).toBeCloseTo(below, -1);
+    expect(below, "nada se corta embaixo").toBeGreaterThanOrEqual(0);
+
+    await chooseZoom(app, "Ajustar à largura");
+    expect((await margins(app)).above, "e a folga volta com a largura").toBeCloseTo(GAP, 0);
+  });
+
+  test("continua à vista quando a tela se divide", async ({ app }) => {
+    const documents = ["a.pdf", "b.pdf"].map((name) => ({ name, bytes: textPdf(name, 5) }));
+    await app.launch({ documents });
+    await divide(app);
+    for (const { name } of documents) {
+      expect((await margins(app, reading(app, name))).above, name).toBeCloseTo(GAP, 0);
+    }
+  });
+
+  test("quem deixou o documento no começo o reabre nele, e quem o deixou adiante, lá", async ({
+    app,
+  }) => {
+    await app.launch({ documents: [{ name: "a.pdf", bytes: textPdf("A", 6) }] });
+    const saved = async () =>
+      (await app.calls("remember_view")).at(-1)?.args.view as ReadingView | undefined;
+    await expect.poll(async () => (await saved())?.page).toBe(1);
+    const start = (await saved())?.top ?? 0;
+    await app.page.reload();
+    await app.waitForPage();
+    expect((await margins(app)).above).toBeCloseTo(GAP, 0);
+
+    await area(app).evaluate((element) => element.scrollBy(0, 25));
+    await expect.poll(async () => (await saved())?.top ?? start).toBeLessThan(start);
+    await app.page.reload();
+    await app.waitForPage();
+    expect((await margins(app)).above, "a folga pela metade").toBeCloseTo(GAP - 25, 0);
+
+    await goToPage(app, 3);
+    await expect.poll(async () => (await saved())?.page).toBe(3);
+    await app.page.reload();
+    await app.waitForPage();
+    await expect(pageField(app)).toHaveValue("3");
+  });
+});
