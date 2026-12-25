@@ -171,6 +171,19 @@ test("mudar o espaço de cada um não desfaz a diferença", async ({ app }) => {
   expect(after.long - after.short).toBeCloseTo(before.long - before.short, 1);
 });
 
+test("o que se acomoda à janela que cresceu não leva o outro consigo", async ({ app }) => {
+  await app.page.setViewportSize({ width: 1360, height: 640 });
+  await start(app);
+  await toggle(app).click();
+  await wheel(app, "curto.pdf", 9000);
+  const before = await places(app);
+  await app.page.setViewportSize({ width: 1360, height: 900 });
+  await app.page.waitForTimeout(400);
+  const after = await places(app);
+  expect(after.short, "no fim, ele recua com a área que cresceu").toBeLessThan(before.short - 0.1);
+  expect(after.long).toBe(before.long);
+});
+
 test("em uma página por vez, virar a de um vira a do outro", async ({ app }) => {
   await start(app);
   await chooseView(app, "Uma página por vez");

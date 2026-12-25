@@ -20,6 +20,9 @@ export class ViewportFit {
   private timer = 0;
   private hidden = true;
   private changing = false;
+  /** O tamanho da área a que o documento já se acomodou. */
+  private height = 0;
+  private width = 0;
 
   /**
    * `scaleValue` é o zoom escolhido na aba, aplicado ou à espera de ela aparecer. `busy` diz se
@@ -51,10 +54,14 @@ export class ViewportFit {
     if (isFit(value)) this.center();
   }
 
-  /** A área mudou de tamanho, e o documento ainda se acomoda nela: o que ele rola agora não é a
-   * pessoa rolando. */
+  /**
+   * A área mudou de tamanho, e o documento ainda se acomoda nela: o que ele rola agora não é a
+   * pessoa rolando. O tamanho se confere aqui porque a rolagem que o navegador encurta, na área
+   * que cresceu, é avisada antes de o `ResizeObserver` rodar.
+   */
   get adjusting(): boolean {
-    return this.changing;
+    const { offsetHeight, offsetWidth } = this.container;
+    return this.changing || offsetHeight !== this.height || offsetWidth !== this.width;
   }
 
   /** Se a página já vai de um lado ao outro da área, seja qual for o zoom que a deixou assim. */
@@ -92,7 +99,7 @@ export class ViewportFit {
 
   private refit(): void {
     if (this.container.clientWidth === 0 || this.viewer.pagesCount === 0) {
-      this.changing = false;
+      this.settle();
       return;
     }
     if (this.busy()) {
@@ -104,8 +111,14 @@ export class ViewportFit {
     if (isFit(value) || this.viewer.currentScaleValue !== value) this.apply();
     // Com zoom fixo nada muda de tamanho, mas podem ter entrado páginas na área visível.
     this.viewer.update();
-    this.changing = false;
+    this.settle();
     this.refitted();
+  }
+
+  private settle(): void {
+    this.changing = false;
+    this.height = this.container.offsetHeight;
+    this.width = this.container.offsetWidth;
   }
 
   /** Num documento de larguras variadas, a página ajustada fica no meio da área. */
