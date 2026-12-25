@@ -21,6 +21,9 @@ O que muda para quem usa o Violeta PDF, da versão mais nova para a mais antiga.
 - Prévia de documentos `.docx` e `.odt` anexados, com a numeração das cláusulas e o aviso do que não aparece.
 - Muitos anexos de uma vez: filtrar, ordenar, marcar vários e salvar só os marcados. O que pode executar código já aparece marcado na lista.
 - Buscar dentro dos anexos: o painel diz em quais arquivos um nome, um número ou um trecho aparece, quantas vezes, e abre o arquivo naquele ponto. O que não pôde ser buscado aparece à parte, com o motivo.
+- Relação dos anexos numa planilha, com nome, tipo, tamanho, datas, descrição e o SHA-256 de cada um, de todos ou só dos marcados. O que não pôde ser lido inteiro vai com o motivo no lugar do SHA-256.
+- Abrir de uma vez, em abas, os PDFs anexados: todos ou só os marcados. O que não abrir é dito, com o motivo.
+- O aviso de que um arquivo foi salvo tem "Mostrar na pasta".
 - O portfólio PDF abre direto nos arquivos, com as pastas, e o documento abre como ele pede na primeira vez.
 - Propriedades dizem a segurança do documento, as restrições do autor e os padrões que ele diz seguir.
 - A busca mostra a lista das ocorrências na barra lateral, com o trecho em volta e a página de cada uma, e pode diferenciar acentos e destacar só a ocorrência atual.

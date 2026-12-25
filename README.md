@@ -27,14 +27,16 @@ Visualizador de PDF para Windows (Rust + Tauri 2) que lê **e entrega** os arqui
   - lista com tipo, tamanho, descrição e página de origem, que aguenta milhares de arquivos, com filtro, ordem e seleção de vários; o que pode executar código já aparece marcado nela;
   - **busca no conteúdo**, a partir de três anexos: PDF, `.docx`, `.odt`, texto, HTML e XML, com as mesmas regras da busca no documento. Mostra em quais arquivos o termo aparece, quantas vezes e um trecho, e abre cada um na primeira ocorrência. Imagem, planilha, arquivo com senha, digitalizado, danificado ou grande demais fica numa lista de não buscados, com o motivo, e "não aparece em nenhum" só é dito quando todos foram lidos por inteiro;
   - **portfólio PDF** abre direto nos arquivos, com as pastas e o arquivo inicial em destaque;
-  - **pré-visualização** de imagem e texto; anexo PDF abre **em nova aba** (e os anexos dele também);
+  - **pré-visualização** de imagem e texto; anexo PDF abre **em nova aba** (e os anexos dele também), um por vez ou todos os PDFs juntos;
   - **pré-visualização de leitura** de `.docx` e `.odt` — títulos, numeração das cláusulas, tabelas, caixas de texto, notas, cabeçalho e rodapé, alterações controladas e imagens —, que avisa o que não mostra e o número que não pôde calcular, com o formato decidido pelo conteúdo, macros só avisadas e nada externo buscado;
   - **salvar** um, no lugar escolhido, ou vários numa pasta — os selecionados ou **todos** —, sem sobrescrever arquivo existente;
+  - **relação em CSV**, de todos ou dos selecionados, que o Excel em português abre com dois cliques: nome, tipo, tamanho, datas como o PDF as declara, descrição, situação e SHA-256. O anexo que não pôde ser lido inteiro vai sem SHA-256 e com o motivo, e a lista incompleta diz isso no próprio arquivo;
   - **abrir com o aplicativo padrão**: recusado para o que executa código, inclusive Office com macro e imagem de disco; páginas da web, compactados e Office antigo abrem só depois de uma confirmação. A cópia aberta é somente leitura, e a que alguém editou nunca é apagada pelo app;
   - **conferência** contra o tamanho e o MD5 que o PDF declara, com aviso quando o anexo está danificado ou incompleto;
   - arquivos citados mas não embutidos aparecem à parte, e a lista que não pôde ser lida inteira diz isso.
 - **Impressão** com as páginas, a folha e o ajuste escolhidos no app; campos preenchidos, anotações e rotação vão para o papel, e a restrição do autor é respeitada.
 - **Extrair páginas** para um PDF novo, pelos números do próprio documento ou selecionadas nas miniaturas, e **juntar PDFs** na ordem escolhida. O original nunca muda; antes de gravar, o app diz o que o arquivo novo perde (assinaturas, sumário, senha), e a restrição do autor é respeitada.
+- **Mostrar na pasta** no aviso de tudo o que se grava numa cópia ou num arquivo novo: cópia, páginas extraídas, texto, anexos e a relação deles.
 - **Menu do botão direito** próprio, sobre seleção, link, página, aba e campo de texto.
 - **Abre como o documento pede** na primeira vez — sumário, anexos, páginas lado a lado, página inicial — e, depois, como foi deixado. Imprimir, tela cheia, link e script ao abrir ficam sem efeito.
 - **Propriedades**: metadados, idioma, senha, restrições do autor e os padrões que o arquivo diz seguir (PDF/A, PDF/UA, PDF/X), sempre como declaração dele: o app não os confere.
